@@ -4,6 +4,7 @@ An application skeleton for tailoring resumes and cover letters to job descripti
 
 ## Run & Operate
 
+- Canonical GitHub repository: https://github.com/cfornesa/resume-cover-letter-tailoring-tool
 - `pnpm test` — run the Node.js smoke-test suite
 - `pnpm --filter @workspace/api-server run dev` — run the API server
 - `pnpm --filter @workspace/resume-tailoring run dev` — run the React frontend
