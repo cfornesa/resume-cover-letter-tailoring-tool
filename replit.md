@@ -1,15 +1,17 @@
-# [Project name]
+# Resume & Cover Letter Tailoring Tool
 
-_Replace the heading above with the project's name, and this line with one sentence describing what this app does for users._
+An application skeleton for tailoring resumes and cover letters to job descriptions with a React frontend and stateless Node.js backend.
 
 ## Run & Operate
 
-- `pnpm --filter @workspace/api-server run dev` — run the API server (port 5000)
+- `pnpm test` — run the Node.js smoke-test suite
+- `pnpm --filter @workspace/api-server run dev` — run the API server
+- `pnpm --filter @workspace/resume-tailoring run dev` — run the React frontend
 - `pnpm run typecheck` — full typecheck across all packages
 - `pnpm run build` — typecheck + build all packages
 - `pnpm --filter @workspace/api-spec run codegen` — regenerate API hooks and Zod schemas from the OpenAPI spec
 - `pnpm --filter @workspace/db run push` — push DB schema changes (dev only)
-- Required env: `DATABASE_URL` — Postgres connection string
+- Required env: `DATABASE_URL` — Postgres connection string for the shared workspace backend
 
 ## Stack
 
@@ -22,23 +24,31 @@ _Replace the heading above with the project's name, and this line with one sente
 
 ## Where things live
 
-_Populate as you build — short repo map plus pointers to the source-of-truth file for DB schema, API contracts, theme files, etc._
+- `artifacts/resume-tailoring` — React/Vite frontend
+- `artifacts/api-server` — Node.js/Express backend
+- `lib/api-spec/openapi.yaml` — API contract source of truth
+- `_docs` — workflow, testing, design, and task documentation
 
 ## Architecture decisions
 
-_Populate as you build — non-obvious choices a reader couldn't infer from the code (3-5 bullets)._
+- The project uses pnpm workspaces and TypeScript throughout the application.
+- The frontend is client-heavy; future user data belongs in browser storage, not a server database.
+- The backend remains stateless and is reserved for transient provider requests.
+- The initial build is intentionally a skeleton; product behavior is implemented one groomed GitHub issue at a time.
 
 ## Product
 
-_Describe the high-level user-facing capabilities of this app once they exist._
+The planned product helps users tailor resumes and cover letters to a job description, analyze ATS keyword gaps, and export generated documents.
 
 ## User preferences
 
-_Populate as you build — explicit user instructions worth remembering across sessions._
+- Use Node.js for the frontend and backend; do not introduce Python tooling.
+- Use pnpm workspace commands for dependency installation and scripts.
 
 ## Gotchas
 
-_Populate as you build — sharp edges, "always run X before Y" rules._
+- Do not implement backlog behavior before the corresponding GitHub issue has been groomed.
+- Read `_docs/testing-guidelines.md` before writing tests and `_docs/design-system.md` before changing UI.
 
 ## Pointers
 
