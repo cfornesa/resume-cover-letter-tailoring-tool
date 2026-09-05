@@ -162,6 +162,44 @@
 .enter-up-delay { animation: enter-up 600ms 110ms cubic-bezier(.22,.8,.25,1) both; }
 .enter-up-delay-2 { animation: enter-up 600ms 180ms cubic-bezier(.22,.8,.25,1) both; }
 .pulse-dot { animation: pulse-dot 2.4s ease-in-out infinite; }
+.library-input,
+.library-textarea {
+  width: 100%;
+  border: 1px solid hsl(var(--input));
+  border-radius: 0.65rem;
+  background: hsl(var(--background) / 0.72);
+  color: hsl(var(--foreground));
+  font-size: 0.875rem;
+  outline: none;
+  transition: border-color 160ms ease, box-shadow 160ms ease;
+}
+.library-input { min-height: 2.5rem; padding: 0.55rem 0.75rem; }
+.library-textarea { min-height: 5rem; resize: vertical; padding: 0.7rem 0.75rem; line-height: 1.5; }
+.library-input:focus,
+.library-textarea:focus { border-color: hsl(var(--primary) / 0.7); box-shadow: 0 0 0 4px hsl(var(--primary) / 0.1); }
+.library-button {
+  display: inline-flex;
+  min-height: 2.35rem;
+  align-items: center;
+  justify-content: center;
+  gap: 0.45rem;
+  border: 1px solid hsl(var(--primary-border));
+  border-radius: 0.55rem;
+  background: hsl(var(--primary));
+  padding: 0.5rem 0.8rem;
+  color: hsl(var(--primary-foreground));
+  font-size: 0.75rem;
+  font-weight: 800;
+  transition: transform 160ms ease, opacity 160ms ease, background 160ms ease;
+}
+.library-button:hover { transform: translateY(-1px); }
+.library-button:disabled { cursor: not-allowed; opacity: 0.55; }
+.library-button-secondary { border-color: hsl(var(--border)); background: hsl(var(--secondary)); color: hsl(var(--secondary-foreground)); }
+.library-button-danger { border-color: hsl(var(--destructive-border)); background: hsl(var(--destructive)); color: hsl(var(--destructive-foreground)); }
+.library-button-small { min-height: 2rem; padding: 0.35rem 0.6rem; font-size: 0.68rem; }
+.library-icon-button { display: inline-flex; height: 2rem; width: 2rem; align-items: center; justify-content: center; border: 1px solid hsl(var(--border)); border-radius: 0.5rem; color: hsl(var(--muted-foreground)); transition: background 160ms ease, color 160ms ease; }
+.library-icon-button:hover { background: hsl(var(--secondary)); color: hsl(var(--foreground)); }
+.library-icon-button-danger:hover { background: hsl(var(--destructive) / 0.1); color: hsl(var(--destructive)); }
 @keyframes enter-up { from { opacity: 0; transform: translateY(10px); } to { opacity: 1; transform: translateY(0); } }
 @keyframes pulse-dot { 0%, 100% { opacity: .45; transform: scale(.92); } 50% { opacity: 1; transform: scale(1); } }
 

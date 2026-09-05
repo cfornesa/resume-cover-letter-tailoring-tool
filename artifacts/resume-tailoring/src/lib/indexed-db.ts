@@ -57,8 +57,12 @@ export type UpdateGenerationInput = Partial<
 >;
 
 export type WorkspaceDraftInput = Partial<
-  Omit<WorkspaceDraft, "id" | "updatedAt">
->;
+  Omit<WorkspaceDraft, "id" | "updatedAt" | "profileId" | "resumeId" | "jdId">
+> & {
+  profileId?: string | null;
+  resumeId?: string | null;
+  jdId?: string | null;
+};
 
 export interface LocalStoreOptions {
   indexedDB?: IDBFactory;
@@ -574,14 +578,13 @@ export function createLocalStore(options: LocalStoreOptions = {}): LocalStore {
         input.jobDescriptionText ?? existing?.jobDescriptionText ?? "",
       updatedAt: now(),
     };
-    if (input.profileId ?? existing?.profileId) {
-      draft.profileId = input.profileId ?? existing?.profileId;
-    }
-    if (input.resumeId ?? existing?.resumeId) {
-      draft.resumeId = input.resumeId ?? existing?.resumeId;
-    }
-    if (input.jdId ?? existing?.jdId) {
-      draft.jdId = input.jdId ?? existing?.jdId;
+    for (const key of ["profileId", "resumeId", "jdId"] as const) {
+      if (key in input) {
+        if (input[key]) draft[key] = input[key];
+        else delete draft[key];
+      } else if (existing?.[key]) {
+        draft[key] = existing[key];
+      }
     }
     await putRecord(LOCAL_STORE_NAMES.drafts, draft);
     return draft;

@@ -1,0 +1,620 @@
+import { useEffect, useMemo, useState, type ReactNode } from 'react';
+import type {
+  Generation,
+  JobDescription,
+  Profile,
+  Resume,
+} from '@workspace/api-zod';
+import { Link } from 'wouter';
+import {
+  ArrowLeft,
+  Check,
+  FileText,
+  History,
+  Pencil,
+  Plus,
+  RotateCcw,
+  Trash2,
+  UserRound,
+  X,
+} from 'lucide-react';
+import {
+  createProfile,
+  createResume,
+  deleteJobDescription,
+  deleteProfile,
+  deleteResume,
+  getWorkspaceDraft,
+  listGenerations,
+  listJobDescriptions,
+  listProfiles,
+  listResumes,
+  localStore,
+  saveWorkspaceDraft,
+  updateProfile,
+  updateResume,
+  type CreateProfileInput,
+} from '@/lib/indexed-db';
+
+type LibraryTab = 'profiles' | 'resumes' | 'jobs' | 'generations';
+type ProfileFormState = {
+  name: string;
+  skills: string;
+  achievements: string;
+  workHistory: string;
+  education: string;
+};
+type ResumeFormState = {
+  profileId: string;
+  rawText: string;
+  source: 'paste' | 'upload';
+};
+type DeleteTarget =
+  | { kind: 'profile'; record: Profile }
+  | { kind: 'resume'; record: Resume }
+  | { kind: 'job'; record: JobDescription }
+  | undefined;
+
+const emptyProfile: ProfileFormState = {
+  name: '',
+  skills: '',
+  achievements: '',
+  workHistory: '',
+  education: '',
+};
+
+const emptyResume: ResumeFormState = {
+  profileId: '',
+  rawText: '',
+  source: 'paste',
+};
+
+function dateLabel(value: string) {
+  return new Intl.DateTimeFormat(undefined, {
+    month: 'short',
+    day: 'numeric',
+    year: 'numeric',
+  }).format(new Date(value));
+}
+
+function excerpt(value: string, length = 130) {
+  const clean = value.replace(/\s+/g, ' ').trim();
+  return clean.length > length ? `${clean.slice(0, length).trim()}…` : clean;
+}
+
+function profileToForm(profile?: Profile): ProfileFormState {
+  if (!profile) return emptyProfile;
+  return {
+    name: profile.name,
+    skills: profile.skills.join(', '),
+    achievements: profile.achievements.join('\n'),
+    workHistory: profile.workHistory
+      .map((entry) =>
+        [
+          entry.company,
+          entry.title,
+          entry.startDate ?? '',
+          entry.endDate ?? '',
+          entry.bullets.join('; '),
+        ].join(' | '),
+      )
+      .join('\n'),
+    education: profile.education
+      .map((entry) =>
+        [entry.institution, entry.degree, entry.field ?? '', entry.startDate ?? '', entry.endDate ?? ''].join(
+          ' | ',
+        ),
+      )
+      .join('\n'),
+  };
+}
+
+function formToProfile(input: ProfileFormState): CreateProfileInput {
+  const workHistory = input.workHistory
+    .split('\n')
+    .map((line) => line.trim())
+    .filter(Boolean)
+    .map((line) => {
+      const [company, title, startDate, endDate, bullets = ''] = line
+        .split('|')
+        .map((part) => part.trim());
+      return {
+        company,
+        title,
+        ...(startDate ? { startDate } : {}),
+        ...(endDate ? { endDate } : {}),
+        bullets: bullets
+          .split(';')
+          .map((bullet) => bullet.trim())
+          .filter(Boolean),
+      };
+    })
+    .filter((entry) => entry.company && entry.title);
+
+  const education = input.education
+    .split('\n')
+    .map((line) => line.trim())
+    .filter(Boolean)
+    .map((line) => {
+      const [institution, degree, field, startDate, endDate] = line
+        .split('|')
+        .map((part) => part.trim());
+      return {
+        institution,
+        degree,
+        ...(field ? { field } : {}),
+        ...(startDate ? { startDate } : {}),
+        ...(endDate ? { endDate } : {}),
+      };
+    })
+    .filter((entry) => entry.institution && entry.degree);
+
+  return {
+    name: input.name.trim(),
+    skills: input.skills
+      .split(',')
+      .map((skill) => skill.trim())
+      .filter(Boolean),
+    achievements: input.achievements
+      .split('\n')
+      .map((achievement) => achievement.trim())
+      .filter(Boolean),
+    workHistory,
+    education,
+  };
+}
+
+function Modal({
+  title,
+  description,
+  onClose,
+  children,
+}: {
+  title: string;
+  description?: string;
+  onClose: () => void;
+  children: ReactNode;
+}) {
+  return (
+    <div className="fixed inset-0 z-50 flex items-center justify-center bg-foreground/35 p-4 backdrop-blur-sm">
+      <div
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby="library-dialog-title"
+        className="max-h-[90dvh] w-full max-w-2xl overflow-y-auto rounded-2xl border border-border bg-card p-5 shadow-2xl sm:p-7"
+      >
+        <div className="flex items-start justify-between gap-4">
+          <div>
+            <h2 id="library-dialog-title" className="font-serif text-2xl font-semibold tracking-[-0.02em]">
+              {title}
+            </h2>
+            {description && <p className="mt-2 text-sm leading-6 text-muted-foreground">{description}</p>}
+          </div>
+          <button type="button" onClick={onClose} aria-label="Close dialog" className="rounded-lg p-2 text-muted-foreground hover:bg-secondary hover:text-foreground">
+            <X className="h-4 w-4" />
+          </button>
+        </div>
+        <div className="mt-6">{children}</div>
+      </div>
+    </div>
+  );
+}
+
+function Field({
+  label,
+  hint,
+  children,
+}: {
+  label: string;
+  hint?: string;
+  children: ReactNode;
+}) {
+  return (
+    <label className="grid gap-2 text-sm font-semibold">
+      <span>{label}</span>
+      {children}
+      {hint && <span className="text-xs font-normal leading-5 text-muted-foreground">{hint}</span>}
+    </label>
+  );
+}
+
+function ProfileForm({
+  profile,
+  onClose,
+  onSaved,
+}: {
+  profile?: Profile;
+  onClose: () => void;
+  onSaved: () => void;
+}) {
+  const [form, setForm] = useState(() => profileToForm(profile));
+  const [error, setError] = useState('');
+  const [saving, setSaving] = useState(false);
+
+  const update = (key: keyof ProfileFormState, value: string) =>
+    setForm((current) => ({ ...current, [key]: value }));
+
+  const submit = async (event: React.FormEvent) => {
+    event.preventDefault();
+    if (!form.name.trim()) {
+      setError('Add a name so this profile is easy to find later.');
+      return;
+    }
+    setSaving(true);
+    setError('');
+    try {
+      const input = formToProfile(form);
+      if (profile) await updateProfile(profile.id, input);
+      else await createProfile(input);
+      onSaved();
+    } catch (caught) {
+      setError(caught instanceof Error ? caught.message : 'The profile could not be saved.');
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  return (
+    <form className="grid gap-4" onSubmit={submit}>
+      <Field label="Profile name">
+        <input autoFocus value={form.name} onChange={(event) => update('name', event.target.value)} placeholder="e.g. Product design profile" className="library-input" />
+      </Field>
+      <Field label="Skills" hint="Separate skills with commas.">
+        <input value={form.skills} onChange={(event) => update('skills', event.target.value)} placeholder="Research, Figma, facilitation" className="library-input" />
+      </Field>
+      <Field label="Achievements" hint="One achievement per line.">
+        <textarea value={form.achievements} onChange={(event) => update('achievements', event.target.value)} placeholder="Reduced onboarding drop-off by 28%" className="library-textarea min-h-24" />
+      </Field>
+      <Field label="Work history" hint="One per line: Company | Title | Start | End | Bullet; another bullet">
+        <textarea value={form.workHistory} onChange={(event) => update('workHistory', event.target.value)} placeholder="Acme | Product Designer | 2021 | Present | Led discovery; Shipped..." className="library-textarea min-h-28" />
+      </Field>
+      <Field label="Education" hint="One per line: Institution | Degree | Field | Start | End">
+        <textarea value={form.education} onChange={(event) => update('education', event.target.value)} placeholder="State University | B.A. | Design | 2015 | 2019" className="library-textarea min-h-24" />
+      </Field>
+      {error && <p role="alert" className="rounded-lg bg-destructive/10 px-3 py-2 text-sm text-destructive">{error}</p>}
+      <div className="flex flex-col-reverse gap-2 pt-2 sm:flex-row sm:justify-end">
+        <button type="button" onClick={onClose} className="library-button library-button-secondary">Cancel</button>
+        <button type="submit" disabled={saving} className="library-button">{saving ? 'Saving…' : profile ? 'Save changes' : 'Create profile'}</button>
+      </div>
+    </form>
+  );
+}
+
+function ResumeForm({
+  resume,
+  profiles,
+  onClose,
+  onSaved,
+}: {
+  resume?: Resume;
+  profiles: Profile[];
+  onClose: () => void;
+  onSaved: () => void;
+}) {
+  const [form, setForm] = useState<ResumeFormState>(() =>
+    resume ? { profileId: resume.profileId, rawText: resume.rawText, source: resume.source } : { ...emptyResume, profileId: profiles[0]?.id ?? '' },
+  );
+  const [error, setError] = useState('');
+  const [saving, setSaving] = useState(false);
+
+  const submit = async (event: React.FormEvent) => {
+    event.preventDefault();
+    if (!form.profileId) return setError('Choose a profile for this resume.');
+    if (!form.rawText.trim()) return setError('Add some resume text before saving.');
+    setSaving(true);
+    setError('');
+    try {
+      if (resume) await updateResume(resume.id, { profileId: form.profileId, rawText: form.rawText.trim(), source: form.source });
+      else await createResume({ profileId: form.profileId, rawText: form.rawText.trim(), source: form.source });
+      onSaved();
+    } catch (caught) {
+      setError(caught instanceof Error ? caught.message : 'The resume could not be saved.');
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  return (
+    <form className="grid gap-4" onSubmit={submit}>
+      <Field label="Profile">
+        <select value={form.profileId} onChange={(event) => setForm((current) => ({ ...current, profileId: event.target.value }))} className="library-input">
+          <option value="">Choose a profile</option>
+          {profiles.map((profile) => <option key={profile.id} value={profile.id}>{profile.name}</option>)}
+        </select>
+      </Field>
+      <Field label="Resume text" hint="This stays in this browser and is only sent to the provider when you use a future tailoring action.">
+        <textarea autoFocus={!resume} value={form.rawText} onChange={(event) => setForm((current) => ({ ...current, rawText: event.target.value }))} placeholder="Paste the resume you want to reuse…" className="library-textarea min-h-64" />
+      </Field>
+      <Field label="Source">
+        <select value={form.source} onChange={(event) => setForm((current) => ({ ...current, source: event.target.value as ResumeFormState['source'] }))} className="library-input">
+          <option value="paste">Pasted text</option>
+          <option value="upload">Imported file</option>
+        </select>
+      </Field>
+      {error && <p role="alert" className="rounded-lg bg-destructive/10 px-3 py-2 text-sm text-destructive">{error}</p>}
+      <div className="flex flex-col-reverse gap-2 pt-2 sm:flex-row sm:justify-end">
+        <button type="button" onClick={onClose} className="library-button library-button-secondary">Cancel</button>
+        <button type="submit" disabled={saving || profiles.length === 0} className="library-button">{saving ? 'Saving…' : resume ? 'Save changes' : 'Save resume'}</button>
+      </div>
+    </form>
+  );
+}
+
+function RecordActions({
+  onUse,
+  onEdit,
+  onDelete,
+}: {
+  onUse: () => void;
+  onEdit?: () => void;
+  onDelete?: () => void;
+}) {
+  return (
+    <div className="flex shrink-0 flex-wrap items-center justify-end gap-2">
+      <button type="button" onClick={onUse} className="library-button library-button-small library-button-secondary"><RotateCcw className="h-3.5 w-3.5" /> Use</button>
+      {onEdit && <button type="button" onClick={onEdit} aria-label="Edit saved item" className="library-icon-button"><Pencil className="h-3.5 w-3.5" /></button>}
+      {onDelete && <button type="button" onClick={onDelete} aria-label="Delete saved item" className="library-icon-button library-icon-button-danger"><Trash2 className="h-3.5 w-3.5" /></button>}
+    </div>
+  );
+}
+
+function LibraryRow({
+  icon,
+  title,
+  meta,
+  description,
+  actions,
+}: {
+  icon: ReactNode;
+  title: string;
+  meta: string;
+  description?: string;
+  actions: React.ReactNode;
+}) {
+  return (
+    <article className="flex flex-col gap-4 rounded-xl border border-border/80 bg-background/50 p-4 sm:flex-row sm:items-start sm:justify-between">
+      <div className="flex min-w-0 gap-3">
+        <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-primary/10 text-primary">{icon}</div>
+        <div className="min-w-0">
+          <h3 className="truncate text-sm font-bold">{title}</h3>
+          <p className="mt-1 text-[11px] text-muted-foreground">{meta}</p>
+          {description && <p className="mt-2 max-w-2xl text-sm leading-5 text-muted-foreground">{description}</p>}
+        </div>
+      </div>
+      {actions}
+    </article>
+  );
+}
+
+function ConfirmDelete({
+  target,
+  relatedResumes,
+  relatedGenerations,
+  onCancel,
+  onConfirm,
+}: {
+  target: DeleteTarget;
+  relatedResumes: number;
+  relatedGenerations: number;
+  onCancel: () => void;
+  onConfirm: () => void;
+}) {
+  if (!target) return null;
+  const isProfile = target.kind === 'profile';
+  const isJob = target.kind === 'job';
+  const relatedLabel = isProfile
+    ? `${relatedResumes} resume${relatedResumes === 1 ? '' : 's'} and ${relatedGenerations} generated result${relatedGenerations === 1 ? '' : 's'}`
+    : `${relatedGenerations} generated result${relatedGenerations === 1 ? '' : 's'}`;
+  return (
+    <Modal title={`Delete ${isProfile ? 'profile' : isJob ? 'job description' : 'resume'}?`} onClose={onCancel}>
+      <div className="grid gap-4">
+        <p className="text-sm leading-6 text-muted-foreground">
+          You are about to permanently remove <strong className="text-foreground">{isProfile ? target.record.name : isJob ? excerpt(target.record.jdText, 52) : 'this saved resume'}</strong> from this browser.
+        </p>
+        {isProfile || isJob ? (
+          <div className="rounded-xl border border-destructive/20 bg-destructive/5 p-4 text-sm leading-6 text-destructive">
+            This also removes {relatedLabel}. {isProfile ? 'Other job descriptions stay available.' : 'The linked job description stays available.'}
+          </div>
+        ) : (
+          <div className="rounded-xl border border-border bg-secondary/50 p-4 text-sm leading-6 text-muted-foreground">
+            This removes only the saved resume. Your profile, job descriptions, and generated results stay available.
+          </div>
+        )}
+        <div className="flex flex-col-reverse gap-2 sm:flex-row sm:justify-end">
+          <button type="button" onClick={onCancel} className="library-button library-button-secondary">Keep it</button>
+          <button type="button" onClick={onConfirm} className="library-button library-button-danger">Delete permanently</button>
+        </div>
+      </div>
+    </Modal>
+  );
+}
+
+export function LibraryPage() {
+  const [tab, setTab] = useState<LibraryTab>('profiles');
+  const [profiles, setProfiles] = useState<Profile[]>([]);
+  const [resumes, setResumes] = useState<Resume[]>([]);
+  const [jobs, setJobs] = useState<JobDescription[]>([]);
+  const [generations, setGenerations] = useState<Generation[]>([]);
+  const [activeDraft, setActiveDraft] = useState<{ profileId?: string; resumeId?: string; jdId?: string }>({});
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState('');
+  const [profileForm, setProfileForm] = useState<Profile | null | undefined>(undefined);
+  const [resumeForm, setResumeForm] = useState<Resume | null | undefined>(undefined);
+  const [deleteTarget, setDeleteTarget] = useState<DeleteTarget>();
+
+  const profileById = useMemo(() => new Map(profiles.map((profile) => [profile.id, profile])), [profiles]);
+  const jobById = useMemo(() => new Map(jobs.map((job) => [job.id, job])), [jobs]);
+
+  const refresh = async () => {
+    setLoading(true);
+    setError('');
+    try {
+      const [nextProfiles, nextResumes, nextJobs, nextGenerations, draft] = await Promise.all([
+        listProfiles(),
+        listResumes(),
+        listJobDescriptions(),
+        listGenerations(),
+        getWorkspaceDraft(),
+      ]);
+      setProfiles(nextProfiles);
+      setResumes(nextResumes);
+      setJobs(nextJobs);
+      setGenerations(nextGenerations);
+      setActiveDraft(draft ?? {});
+    } catch (caught) {
+      setError(caught instanceof Error ? caught.message : 'Saved items could not be loaded.');
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  useEffect(() => {
+    void refresh();
+  }, []);
+
+  const useProfile = async (profile: Profile) => {
+    const resume = resumes.find((item) => item.profileId === profile.id);
+    await saveWorkspaceDraft({
+      profileId: profile.id,
+      ...(resume ? { resumeId: resume.id, resumeText: resume.rawText } : { resumeId: null, resumeText: '' }),
+    });
+    await refresh();
+  };
+
+  const useResume = async (resume: Resume) => {
+    await saveWorkspaceDraft({ profileId: resume.profileId, resumeId: resume.id, resumeText: resume.rawText });
+    await refresh();
+  };
+
+  const useJob = async (job: JobDescription) => {
+    await saveWorkspaceDraft({ jdId: job.id, jobDescriptionText: job.jdText });
+    await refresh();
+  };
+
+  const useGeneration = async (generation: Generation) => {
+    const [profile, job] = await Promise.all([localStore.getProfile(generation.profileId), localStore.getJobDescription(generation.jdId)]);
+    if (!profile || !job) {
+      setError('This generated result is missing its profile or job description and cannot be restored.');
+      return;
+    }
+    await saveWorkspaceDraft({
+      profileId: profile.id,
+      resumeId: null,
+      jdId: job.id,
+      resumeText: generation.content,
+      jobDescriptionText: job.jdText,
+    });
+    await refresh();
+  };
+
+  const confirmDelete = async () => {
+    if (!deleteTarget) return;
+    const { kind, record } = deleteTarget;
+    try {
+      const draft = await getWorkspaceDraft();
+      if (kind === 'profile') {
+        await deleteProfile(record.id);
+        if (draft?.profileId === record.id) {
+          await saveWorkspaceDraft({ profileId: null, resumeId: null, resumeText: '' });
+        }
+      } else if (kind === 'resume') {
+        await deleteResume(record.id);
+        if (draft?.resumeId === record.id) await saveWorkspaceDraft({ resumeId: null, resumeText: '' });
+      } else if (kind === 'job') {
+        await deleteJobDescription(record.id);
+        if (draft?.jdId === record.id) await saveWorkspaceDraft({ jdId: null, jobDescriptionText: '' });
+      }
+      setDeleteTarget(undefined);
+      await refresh();
+    } catch (caught) {
+      setError(caught instanceof Error ? caught.message : 'The item could not be deleted.');
+    }
+  };
+
+  const relatedResumes = deleteTarget?.kind === 'profile'
+    ? resumes.filter((resume) => resume.profileId === deleteTarget.record.id).length
+    : 0;
+  const relatedGenerations = deleteTarget?.kind === 'profile'
+    ? generations.filter((generation) => generation.profileId === deleteTarget.record.id).length
+    : deleteTarget?.kind === 'job'
+      ? generations.filter((generation) => generation.jdId === deleteTarget.record.id).length
+      : 0;
+
+  const tabItems: Array<{ id: LibraryTab; label: string; count: number }> = [
+    { id: 'profiles', label: 'Profiles', count: profiles.length },
+    { id: 'resumes', label: 'Resumes', count: resumes.length },
+    { id: 'jobs', label: 'Job descriptions', count: jobs.length },
+    { id: 'generations', label: 'Generated results', count: generations.length },
+  ];
+
+  return (
+    <>
+      <main className="mx-auto max-w-[1440px] px-5 pb-20 pt-8 sm:px-8 lg:px-12">
+        <header className="enter-up flex flex-col gap-6 border-b border-border/80 pb-8 lg:flex-row lg:items-end lg:justify-between">
+          <div>
+            <div className="mb-4 flex items-center gap-2 text-[11px] font-semibold uppercase tracking-[0.18em] text-muted-foreground">
+              <span className="h-2 w-2 rounded-full bg-accent" /> Workspace / Library
+            </div>
+            <h1 className="max-w-2xl font-serif text-4xl font-semibold leading-[1.08] tracking-[-0.03em] sm:text-5xl">Keep the useful parts close.</h1>
+            <p className="mt-4 max-w-xl text-sm leading-6 text-muted-foreground sm:text-base">Profiles, source material, parsed roles, and previous drafts stay in this browser so you can return to them when the next application takes shape.</p>
+          </div>
+        </header>
+
+        <section className="enter-up-delay mt-8 rounded-2xl border border-border bg-card/75 p-4 shadow-[var(--shadow-soft)] sm:p-6">
+          <div className="flex flex-col gap-4 border-b border-border/70 pb-4 sm:flex-row sm:items-center sm:justify-between">
+            <div>
+              <p className="label-caps">Saved locally</p>
+              <p className="mt-1 text-sm text-muted-foreground">{loading ? 'Restoring your library…' : `${profiles.length + resumes.length + jobs.length + generations.length} saved items`}</p>
+            </div>
+            <Link href="/" className="inline-flex items-center gap-2 text-sm font-bold text-primary hover:gap-3"><ArrowLeft className="h-4 w-4" /> Back to workspace</Link>
+          </div>
+          <div role="tablist" aria-label="Saved library sections" className="mt-4 grid grid-cols-2 gap-2 sm:flex sm:flex-wrap">
+            {tabItems.map((item) => (
+              <button key={item.id} type="button" role="tab" aria-selected={tab === item.id} onClick={() => setTab(item.id)} className={`rounded-lg px-3 py-2 text-left text-xs font-bold transition sm:text-sm ${tab === item.id ? 'bg-primary text-primary-foreground' : 'bg-secondary/65 text-muted-foreground hover:bg-secondary hover:text-foreground'}`}>
+                {item.label} <span className={tab === item.id ? 'text-primary-foreground/70' : 'text-muted-foreground/70'}>({item.count})</span>
+              </button>
+            ))}
+          </div>
+        </section>
+
+        {error && <div role="alert" className="mt-5 rounded-xl border border-destructive/20 bg-destructive/5 px-4 py-3 text-sm text-destructive">{error}</div>}
+
+        <section className="enter-up-delay-2 mt-5 rounded-2xl border border-border bg-card/75 p-4 shadow-[var(--shadow-soft)] sm:p-6">
+          <div className="mb-5 flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+            <div>
+              <p className="label-caps">Your archive</p>
+              <h2 className="mt-1 font-serif text-2xl font-semibold tracking-[-0.02em]">{tabItems.find((item) => item.id === tab)?.label}</h2>
+            </div>
+            {(tab === 'profiles' || tab === 'resumes') && (
+              <button type="button" onClick={() => tab === 'profiles' ? setProfileForm(null) : setResumeForm(null)} className="library-button self-start"><Plus className="h-4 w-4" /> New {tab === 'profiles' ? 'profile' : 'resume'}</button>
+            )}
+          </div>
+          {loading ? <p className="py-10 text-center text-sm text-muted-foreground">Loading your saved items…</p> : (
+            <div className="grid gap-3">
+              {tab === 'profiles' && profiles.map((profile) => {
+                const resumeCount = resumes.filter((resume) => resume.profileId === profile.id).length;
+                const generationCount = generations.filter((generation) => generation.profileId === profile.id).length;
+                return <LibraryRow key={profile.id} icon={<UserRound className="h-4 w-4" />} title={profile.name} meta={`Updated ${dateLabel(profile.updatedAt)} · ${profile.skills.length} skills · ${resumeCount} resume${resumeCount === 1 ? '' : 's'} · ${generationCount} result${generationCount === 1 ? '' : 's'}`} description={profile.achievements[0] ? excerpt(profile.achievements[0]) : 'Structured profile ready to reuse across applications.'} actions={<RecordActions onUse={() => void useProfile(profile)} onEdit={() => setProfileForm(profile)} onDelete={() => setDeleteTarget({ kind: 'profile', record: profile })} />} />;
+              })}
+              {tab === 'resumes' && resumes.map((resume) => <LibraryRow key={resume.id} icon={<FileText className="h-4 w-4" />} title={`${profileById.get(resume.profileId)?.name ?? 'Unlinked profile'} resume`} meta={`Saved ${dateLabel(resume.createdAt)} · ${resume.source === 'paste' ? 'Pasted text' : 'Imported file'} · ${resume.rawText.length.toLocaleString()} characters`} description={excerpt(resume.rawText)} actions={<RecordActions onUse={() => void useResume(resume)} onEdit={() => setResumeForm(resume)} onDelete={() => setDeleteTarget({ kind: 'resume', record: resume })} />} />)}
+              {tab === 'jobs' && jobs.map((job) => {
+                const resultCount = generations.filter((generation) => generation.jdId === job.id).length;
+                return <LibraryRow key={job.id} icon={<History className="h-4 w-4" />} title={`${job.parsedResult.industry} · ${job.parsedResult.seniorityLevel}`} meta={`Saved ${dateLabel(job.createdAt)} · ${job.parsedResult.requiredKeywords.length} required keywords · ${resultCount} result${resultCount === 1 ? '' : 's'}`} description={excerpt(job.jdText)} actions={<RecordActions onUse={() => void useJob(job)} onDelete={() => setDeleteTarget({ kind: 'job', record: job })} />} />;
+              })}
+              {tab === 'generations' && generations.map((generation) => <LibraryRow key={generation.id} icon={<Check className="h-4 w-4" />} title={`${generation.type === 'coverLetter' ? 'Cover letter' : 'Tailored resume'} · ${profileById.get(generation.profileId)?.name ?? 'Unlinked profile'}`} meta={`Generated ${dateLabel(generation.createdAt)} · ${jobById.get(generation.jdId)?.parsedResult.industry ?? 'Saved role'}`} description={excerpt(generation.content)} actions={<RecordActions onUse={() => void useGeneration(generation)} />} />)}
+              {((tab === 'profiles' && profiles.length === 0) || (tab === 'resumes' && resumes.length === 0) || (tab === 'jobs' && jobs.length === 0) || (tab === 'generations' && generations.length === 0)) && (
+                <div className="rounded-xl border border-dashed border-border p-8 text-center">
+                  <p className="font-serif text-xl font-semibold">Nothing saved here yet.</p>
+                  <p className="mx-auto mt-2 max-w-md text-sm leading-6 text-muted-foreground">{tab === 'profiles' ? 'Create a profile once, then reuse its context for every role.' : tab === 'resumes' ? 'Save a resume under a profile to make your source material reusable.' : tab === 'jobs' ? 'Parsed job descriptions will appear here when the tailoring flow is connected.' : 'Generated resumes and cover letters will appear here after a successful generation.'}</p>
+                </div>
+              )}
+            </div>
+          )}
+        </section>
+      </main>
+      {profileForm !== undefined && <Modal title={profileForm ? 'Edit profile' : 'Create a profile'} description="Keep the structured details you want to reuse across applications." onClose={() => setProfileForm(undefined)}><ProfileForm profile={profileForm ?? undefined} onClose={() => setProfileForm(undefined)} onSaved={() => { setProfileForm(undefined); void refresh(); }} /></Modal>}
+      {resumeForm !== undefined && <Modal title={resumeForm ? 'Edit saved resume' : 'Save a resume'} description={profiles.length ? 'Attach this source material to a saved profile.' : 'Create a profile first so this resume has a home.'} onClose={() => setResumeForm(undefined)}><ResumeForm resume={resumeForm ?? undefined} profiles={profiles} onClose={() => setResumeForm(undefined)} onSaved={() => { setResumeForm(undefined); void refresh(); }} /></Modal>}
+      <ConfirmDelete target={deleteTarget} relatedResumes={relatedResumes} relatedGenerations={relatedGenerations} onCancel={() => setDeleteTarget(undefined)} onConfirm={() => void confirmDelete()} />
+    </>
+  );
+}

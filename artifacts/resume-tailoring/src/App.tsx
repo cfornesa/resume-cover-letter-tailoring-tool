@@ -4,6 +4,7 @@ import { ErrorBoundary } from '@/components/error-boundary';
 import { Toaster } from '@/components/ui/toaster';
 import { TooltipProvider } from '@/components/ui/tooltip';
 import NotFound from '@/pages/not-found';
+import { LibraryPage } from '@/components/library-page';
 import { useHealthCheck } from '@workspace/api-client-react';
 import {
   getWorkspaceDraft,
@@ -247,6 +248,7 @@ function Sidebar({ mobile = false, onClose }: { mobile?: boolean; onClose?: () =
         <p className="px-3 text-[10px] font-semibold uppercase tracking-[0.2em] text-sidebar-foreground/45">Workspace</p>
         <nav className="mt-3 space-y-1">
           <NavItem href="/" label="Workspace" icon={<LayoutDashboard className="h-4 w-4" />} active={location === '/'} onClick={onClose} testId="link-workspace" />
+          <NavItem href="/library" label="Saved library" icon={<History className="h-4 w-4" />} active={location === '/library'} onClick={onClose} testId="link-library" />
           <NavItem href="/settings" label="Settings" icon={<Settings2 className="h-4 w-4" />} active={location === '/settings'} onClick={onClose} testId="link-settings" />
         </nav>
         <div className="my-7 h-px bg-sidebar-border" />
@@ -305,7 +307,7 @@ function OutputCard({ resumePresent, jobPresent, onAddResume }: { resumePresent:
 }
 
 function HistoryCard() {
-  return <section className="rounded-2xl border border-border bg-card/70 p-5 sm:p-6"><div className="flex items-start justify-between"><div><p className="label-caps">04 · Settings & history</p><h2 className="mt-2 font-serif text-2xl font-semibold tracking-[-0.02em]">Nothing in the archive</h2></div><History className="h-5 w-5 text-muted-foreground/70" /></div><div className="mt-5 flex items-center gap-4 rounded-xl border border-dashed border-border bg-background/45 p-4"><div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-muted text-muted-foreground"><Clock3 className="h-4 w-4" /></div><p className="text-xs leading-5 text-muted-foreground">Saved applications and previous drafts will collect here after the workflow arrives.</p></div></section>;
+  return <section className="rounded-2xl border border-border bg-card/70 p-5 sm:p-6"><div className="flex items-start justify-between"><div><p className="label-caps">04 · Saved library</p><h2 className="mt-2 font-serif text-2xl font-semibold tracking-[-0.02em]">Keep your best starting points.</h2></div><History className="h-5 w-5 text-muted-foreground/70" /></div><div className="mt-5 flex items-center gap-4 rounded-xl border border-dashed border-border bg-background/45 p-4"><div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-muted text-muted-foreground"><Clock3 className="h-4 w-4" /></div><p className="text-xs leading-5 text-muted-foreground">Profiles, resumes, parsed roles, and generated results stay available for the next application.</p></div><Link href="/library" data-testid="link-library-card" className="mt-5 inline-flex items-center gap-2 text-xs font-bold text-primary transition hover:gap-3">Open saved library <ChevronRight className="h-3.5 w-3.5" /></Link></section>;
 }
 
 function SettingsCard() {
@@ -316,6 +318,12 @@ function SettingsPage() {
   const [mobileNavOpen, setMobileNavOpen] = useState(false);
   const health = useHealthCheck();
   return <AppFrame mobileNavOpen={mobileNavOpen} onCloseNav={() => setMobileNavOpen(false)} health={health}><main className="mx-auto max-w-4xl px-5 py-10 sm:px-8 lg:px-12"><div className="mb-8 flex items-center justify-between lg:hidden"><span className="label-caps">Settings</span><button type="button" data-testid="button-open-mobile-nav-settings" onClick={() => setMobileNavOpen(true)} className="rounded-lg border border-border bg-card p-2"><PanelLeft className="h-4 w-4" /></button></div><div className="enter-up max-w-2xl"><p className="label-caps">Configuration / Planned</p><h1 className="mt-3 font-serif text-5xl font-semibold tracking-[-0.04em]">The thoughtful bits come next.</h1><p className="mt-5 text-base leading-7 text-muted-foreground">Provider settings and writing preferences will make this workspace yours. They are deliberately not active yet, so there are no keys to add and nothing to save.</p></div><div className="enter-up-delay mt-10 grid gap-5"><PlannedSetting title="Writing preferences" text="Voice, length, and point-of-view controls for your tailored drafts." icon={<PenLine className="h-5 w-5" />} /><PlannedSetting title="Provider connection" text="A clear place to choose a provider when integrations are ready. No credentials are requested in this preview." icon={<LockKeyhole className="h-5 w-5" />} /><PlannedSetting title="Workspace history" text="Saved applications, source materials, and previous drafts will eventually be organized here." icon={<History className="h-5 w-5" />} /></div><Link href="/" data-testid="link-back-workspace" className="mt-9 inline-flex items-center gap-2 text-sm font-bold text-primary hover:gap-3 transition">Back to workspace <ChevronRight className="h-4 w-4" /></Link></main></AppFrame>;
+}
+
+function LibraryRoute() {
+  const [mobileNavOpen, setMobileNavOpen] = useState(false);
+  const health = useHealthCheck();
+  return <AppFrame mobileNavOpen={mobileNavOpen} onCloseNav={() => setMobileNavOpen(false)} health={health}><div className="relative"><button type="button" data-testid="button-open-mobile-nav-library" onClick={() => setMobileNavOpen(true)} className="fixed right-5 top-[4.5rem] z-10 inline-flex h-10 items-center gap-2 rounded-lg border border-border bg-card px-3 text-sm font-semibold shadow-sm lg:hidden"><Menu className="h-4 w-4" /> Menu</button><LibraryPage /></div></AppFrame>;
 }
 
 function PlannedSetting({ title, text, icon }: { title: string; text: string; icon: ReactNode }) {
@@ -329,6 +337,7 @@ function Router() {
     <RoutedErrorBoundary>
       <Switch>
         <Route path="/" component={Home} />
+        <Route path="/library" component={LibraryRoute} />
         <Route path="/settings" component={SettingsPage} />
         <Route component={NotFound} />
       </Switch>
