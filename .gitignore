@@ -47,3 +47,8 @@ Thumbs.db
 # Replit
 .cache/
 .local/
+
+# Replit chat uploads are transient workspace attachments, not project files.
+# Keep them out of parity snapshots while still comparing any intentionally
+# tracked project assets under this directory.
+/attached_assets/
