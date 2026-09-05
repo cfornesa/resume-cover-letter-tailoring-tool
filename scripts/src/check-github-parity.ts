@@ -2,6 +2,7 @@ import { createHash } from "node:crypto";
 import { lstat, readFile, readlink } from "node:fs/promises";
 import { dirname, isAbsolute, relative, resolve, sep } from "node:path";
 import { spawnSync } from "node:child_process";
+import { fileURLToPath } from "node:url";
 import { ReplitConnectors } from "@replit/connectors-sdk";
 
 const DEFAULT_REPOSITORY = "cfornesa/resume-cover-letter-tailoring-tool";
@@ -44,22 +45,22 @@ type Options = {
   entrypoints: string[];
 };
 
-type WorkspaceFile = {
+export type WorkspaceFile = {
   bytes: Buffer;
   sha: string;
 };
 
-type WorkspaceSnapshot = {
+export type WorkspaceSnapshot = {
   files: Map<string, WorkspaceFile>;
   unreadable: Map<string, string>;
 };
 
-type RemoteSnapshot = {
+export type RemoteSnapshot = {
   files: Map<string, string>;
   unsupported: string[];
 };
 
-type ByteCheck = {
+export type ByteCheck = {
   path: string;
   ok: boolean;
   workspaceBytes?: number;
@@ -182,7 +183,7 @@ function trackedAndUnignoredPaths(repositoryRoot: string): string[] {
   return output.split("\0").filter(Boolean).map(normalizeRepositoryPath);
 }
 
-function gitBlobSha(bytes: Buffer): string {
+export function gitBlobSha(bytes: Buffer): string {
   const header = Buffer.from(`blob ${bytes.byteLength}\0`);
   return createHash("sha1")
     .update(Buffer.concat([header, bytes]))
@@ -263,7 +264,7 @@ async function githubJson<T>(
   }
 }
 
-async function snapshotRemote(
+export async function snapshotRemote(
   client: ReplitConnectors,
   repository: Repository,
   ref: string,
@@ -313,7 +314,7 @@ function contentApiPath(
   );
 }
 
-function decodeBase64Content(content: string): Buffer {
+export function decodeBase64Content(content: string): Buffer {
   const compact = content.replaceAll(/\s+/g, "");
   if (
     !compact ||
@@ -332,7 +333,7 @@ function decodeBase64Content(content: string): Buffer {
   return bytes;
 }
 
-async function checkEntrypoint(
+export async function checkEntrypoint(
   client: ReplitConnectors,
   repository: Repository,
   ref: string,
@@ -405,7 +406,7 @@ function printByteChecks(checks: ByteCheck[]): void {
   }
 }
 
-function compareSnapshots(
+export function compareSnapshots(
   workspace: WorkspaceSnapshot,
   remote: RemoteSnapshot,
 ): {
@@ -507,4 +508,9 @@ async function main(): Promise<void> {
   }
 }
 
-void main();
+if (
+  process.argv[1] &&
+  resolve(process.argv[1]) === fileURLToPath(import.meta.url)
+) {
+  void main();
+}
