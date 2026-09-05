@@ -691,6 +691,215 @@ async function setTextarea(client, sessionId, testId, value) {
   );
 }
 
+async function setControlValue(client, sessionId, testId, value) {
+  const encodedId = JSON.stringify(testId);
+  const encodedValue = JSON.stringify(value);
+  await evaluate(
+    client,
+    sessionId,
+    `(() => {
+      const element = document.querySelector('[data-testid=' + ${encodedId} + ']');
+      if (!element) throw new Error("Control was not found: " + ${encodedId});
+      const prototype = element instanceof HTMLTextAreaElement
+        ? HTMLTextAreaElement.prototype
+        : HTMLInputElement.prototype;
+      const setter = Object.getOwnPropertyDescriptor(prototype, "value").set;
+      setter.call(element, ${encodedValue});
+      element.dispatchEvent(new Event("input", { bubbles: true }));
+      element.dispatchEvent(new Event("change", { bubbles: true }));
+      return element.value;
+    })()`,
+  );
+}
+
+async function clickTestId(client, sessionId, testId) {
+  const encodedId = JSON.stringify(testId);
+  await evaluate(
+    client,
+    sessionId,
+    `(() => {
+      const element = document.querySelector('[data-testid=' + ${encodedId} + ']');
+      if (!element) throw new Error("Element was not found: " + ${encodedId});
+      element.click();
+      return true;
+    })()`,
+  );
+}
+
+async function waitForTestId(client, sessionId, testId, timeout = 5_000) {
+  const encodedId = JSON.stringify(testId);
+  await evaluate(
+    client,
+    sessionId,
+    `new Promise((resolve, reject) => {
+      const deadline = Date.now() + ${timeout};
+      const check = () => {
+        if (document.querySelector('[data-testid=' + ${encodedId} + ']')) {
+          resolve(true);
+          return;
+        }
+        if (Date.now() >= deadline) {
+          reject(new Error("Timed out waiting for element: " + ${encodedId}));
+          return;
+        }
+        setTimeout(check, 20);
+      };
+      check();
+    })`,
+  );
+}
+
+async function waitForTestIdText(
+  client,
+  sessionId,
+  testId,
+  expectedText,
+  timeout = 5_000,
+) {
+  const encodedId = JSON.stringify(testId);
+  const encodedText = JSON.stringify(expectedText);
+  await evaluate(
+    client,
+    sessionId,
+    `new Promise((resolve, reject) => {
+      const deadline = Date.now() + ${timeout};
+      const check = () => {
+        const element = document.querySelector('[data-testid=' + ${encodedId} + ']');
+        if (element && element.textContent.includes(${encodedText})) {
+          resolve(true);
+          return;
+        }
+        if (Date.now() >= deadline) {
+          reject(new Error("Timed out waiting for element text: " + ${encodedId}));
+          return;
+        }
+        setTimeout(check, 20);
+      };
+      check();
+    })`,
+  );
+}
+
+async function waitForPageText(
+  client,
+  sessionId,
+  expectedText,
+  timeout = 5_000,
+) {
+  const encodedText = JSON.stringify(expectedText);
+  await evaluate(
+    client,
+    sessionId,
+    `new Promise((resolve, reject) => {
+      const deadline = Date.now() + ${timeout};
+      const check = () => {
+        if (document.body.textContent.includes(${encodedText})) {
+          resolve(true);
+          return;
+        }
+        if (Date.now() >= deadline) {
+          reject(new Error("Timed out waiting for page text."));
+          return;
+        }
+        setTimeout(check, 20);
+      };
+      check();
+    })`,
+  );
+}
+
+async function waitForMissingTestId(client, sessionId, testId, timeout = 5_000) {
+  const encodedId = JSON.stringify(testId);
+  await evaluate(
+    client,
+    sessionId,
+    `new Promise((resolve, reject) => {
+      const deadline = Date.now() + ${timeout};
+      const check = () => {
+        if (!document.querySelector('[data-testid=' + ${encodedId} + ']')) {
+          resolve(true);
+          return;
+        }
+        if (Date.now() >= deadline) {
+          reject(new Error("Timed out waiting for element to disappear: " + ${encodedId}));
+          return;
+        }
+        setTimeout(check, 20);
+      };
+      check();
+    })`,
+  );
+}
+
+async function installJobDescriptionMock(client, sessionId) {
+  await evaluate(
+    client,
+    sessionId,
+    `(() => {
+      const realFetch = window.fetch.bind(window);
+      window.__jdMock = {
+        mode: "success",
+        requests: [],
+      };
+      window.fetch = async (input, init) => {
+        const url = typeof input === "string" ? input : input.url;
+        if (!url.endsWith("/api/parse-jd")) {
+          return realFetch(input, init);
+        }
+        const body = typeof init?.body === "string" ? JSON.parse(init.body) : {};
+        window.__jdMock.requests.push(body);
+        if (window.__jdMock.mode === "loading") {
+          return new Promise(() => {});
+        }
+        if (window.__jdMock.mode === "failure") {
+          return new Response(JSON.stringify({
+            error: {
+              code: "provider_error",
+              message: "Mock provider unavailable",
+              provider: "openai",
+              retryable: true,
+            },
+          }), {
+            status: 502,
+            headers: { "content-type": "application/json" },
+          });
+        }
+        return new Response(JSON.stringify({
+          requiredKeywords: ["TypeScript", "React"],
+          preferredKeywords: ["GraphQL"],
+          industry: "Technology",
+          seniorityLevel: "Senior",
+        }), {
+          status: 200,
+          headers: { "content-type": "application/json" },
+        });
+      };
+      return true;
+    })()`,
+  );
+}
+
+async function setJobDescriptionMockMode(client, sessionId, mode) {
+  const encodedMode = JSON.stringify(mode);
+  await evaluate(
+    client,
+    sessionId,
+    `(() => {
+      if (!window.__jdMock) throw new Error("Job-description mock is not installed.");
+      window.__jdMock.mode = ${encodedMode};
+      return window.__jdMock.mode;
+    })()`,
+  );
+}
+
+async function readJobDescriptionMockRequests(client, sessionId) {
+  return evaluate(
+    client,
+    sessionId,
+    `window.__jdMock?.requests ?? []`,
+  );
+}
+
 async function readTextareas(client, sessionId) {
   return evaluate(
     client,
@@ -856,6 +1065,236 @@ test("persists workspace drafts through a real browser reload without API submis
       submittedDraft,
       false,
       "draft text must remain in IndexedDB and never be sent to the API",
+    );
+  } finally {
+    await client?.close();
+    await stopProcess(browser);
+    await stopProcess(appProcess);
+    await rm(browserProfile, {
+      recursive: true,
+      force: true,
+      maxRetries: 10,
+      retryDelay: 100,
+    });
+  }
+});
+
+test("covers the job-description workflow with a mocked provider", async () => {
+  const appPort = await getFreePort();
+  const appProcess = spawn(
+    "pnpm",
+    ["--filter", "@workspace/resume-tailoring", "run", "dev"],
+    {
+      env: {
+        ...process.env,
+        BASE_PATH: "/",
+        PORT: String(appPort),
+        NODE_ENV: "test",
+      },
+      detached: true,
+      stdio: "ignore",
+    },
+  );
+  const browserProfile = await mkdtemp(join(tmpdir(), "jd-browser-"));
+  let browser;
+  let client;
+  let clientSessionId;
+
+  try {
+    await waitForHttp(`http://127.0.0.1:${appPort}/`);
+    ({
+      browser,
+      client,
+      sessionId: clientSessionId,
+    } = await launchBrowser(`http://127.0.0.1:${appPort}/`, browserProfile));
+    const sessionId = clientSessionId;
+    await installJobDescriptionMock(client, sessionId);
+
+    const jobDescription =
+      "Senior frontend engineer to build reliable TypeScript and React products.";
+    await setTextarea(client, sessionId, "textarea-job-description", jobDescription);
+
+    // A submission without a configured provider is rejected before any request.
+    await clickTestId(client, sessionId, "button-parse-job-description");
+    await waitForTestIdText(
+      client,
+      sessionId,
+      "job-description-feedback",
+      "Add a provider API key",
+    );
+
+    // Configure a transient test key through the same settings UI users use.
+    await clickTestId(client, sessionId, "link-settings");
+    await waitForTestId(client, sessionId, "input-api-key");
+    await setControlValue(client, sessionId, "input-api-key", "test-provider-key");
+    await clickTestId(client, sessionId, "button-save-settings");
+    await waitForPageText(
+      client,
+      sessionId,
+      "Provider settings saved",
+    );
+    await clickTestId(client, sessionId, "link-back-workspace");
+    await waitForTestId(client, sessionId, "button-parse-job-description");
+
+    // Client-side validation disables submission for whitespace-only input.
+    await setTextarea(client, sessionId, "textarea-job-description", "   ");
+    const validationState = await evaluate(
+      client,
+      sessionId,
+      `document.querySelector('[data-testid="button-parse-job-description"]')?.disabled`,
+    );
+    assert.equal(validationState, true);
+    await setTextarea(client, sessionId, "textarea-job-description", jobDescription);
+
+    // The loading state can be canceled without losing the source text.
+    await setJobDescriptionMockMode(client, sessionId, "loading");
+    await clickTestId(client, sessionId, "button-parse-job-description");
+    await waitForTestIdText(
+      client,
+      sessionId,
+      "button-parse-job-description",
+      "Parsing…",
+    );
+    await clickTestId(client, sessionId, "button-cancel-job-description");
+    await waitForTestIdText(
+      client,
+      sessionId,
+      "job-description-feedback",
+      "Parsing canceled",
+    );
+    assert.deepEqual(await readTextareas(client, sessionId), {
+      resume: "",
+      jobDescription,
+    });
+
+    // Provider failure is rendered as a safe message, then a retry succeeds.
+    await setJobDescriptionMockMode(client, sessionId, "failure");
+    await clickTestId(client, sessionId, "button-parse-job-description");
+    await waitForTestIdText(
+      client,
+      sessionId,
+      "job-description-feedback",
+      "Mock provider unavailable",
+    );
+    await setJobDescriptionMockMode(client, sessionId, "success");
+    await clickTestId(client, sessionId, "button-parse-job-description");
+    await waitForTestId(client, sessionId, "parsed-job-description");
+    await waitForTestIdText(
+      client,
+      sessionId,
+      "job-description-feedback",
+      "parsed and saved",
+    );
+
+    const parsedValues = await evaluate(
+      client,
+      sessionId,
+      `({
+        industry: document.querySelector('[data-testid="input-jd-industry"]')?.value,
+        seniority: document.querySelector('[data-testid="input-jd-seniority"]')?.value,
+        required: document.querySelector('[data-testid="textarea-jd-required-keywords"]')?.value,
+        preferred: document.querySelector('[data-testid="textarea-jd-preferred-keywords"]')?.value,
+      })`,
+    );
+    assert.deepEqual(parsedValues, {
+      industry: "Technology",
+      seniority: "Senior",
+      required: "TypeScript, React",
+      preferred: "GraphQL",
+    });
+
+    await setControlValue(client, sessionId, "input-jd-industry", "Product technology");
+    await setControlValue(
+      client,
+      sessionId,
+      "textarea-jd-required-keywords",
+      "TypeScript, React, Accessibility",
+    );
+    await clickTestId(client, sessionId, "button-save-jd-corrections");
+    await waitForTestIdText(
+      client,
+      sessionId,
+      "job-description-feedback",
+      "corrections were saved",
+    );
+
+    const historyId = await evaluate(
+      client,
+      sessionId,
+      `document.querySelector('[data-testid^="button-restore-jd-"]')?.dataset.testid.replace("button-restore-jd-", "")`,
+    );
+    assert.ok(historyId);
+    assert.equal(
+      await evaluate(
+        client,
+        sessionId,
+        `document.querySelector('[data-testid="job-description-history"]')?.children.length`,
+      ),
+      1,
+    );
+
+    // Reset clears the active workspace while retaining the saved history.
+    await clickTestId(client, sessionId, "button-reset-job-description");
+    await waitForMissingTestId(client, sessionId, "parsed-job-description");
+    assert.deepEqual(await readTextareas(client, sessionId), {
+      resume: "",
+      jobDescription: "",
+    });
+    assert.equal(
+      await evaluate(
+        client,
+        sessionId,
+        `document.querySelector('[data-testid="job-description-history"]')?.children.length`,
+      ),
+      1,
+    );
+
+    // Restoring returns both source text and the edited normalized insights.
+    await clickTestId(client, sessionId, `button-restore-jd-${historyId}`);
+    await waitForTestIdText(
+      client,
+      sessionId,
+      "job-description-feedback",
+      "Saved job description restored",
+    );
+    await waitForTestId(client, sessionId, "parsed-job-description");
+    assert.deepEqual(await readTextareas(client, sessionId), {
+      resume: "",
+      jobDescription,
+    });
+    assert.deepEqual(
+      await evaluate(
+        client,
+        sessionId,
+        `({
+          industry: document.querySelector('[data-testid="input-jd-industry"]')?.value,
+          required: document.querySelector('[data-testid="textarea-jd-required-keywords"]')?.value,
+        })`,
+      ),
+      {
+        industry: "Product technology",
+        required: "TypeScript, React, Accessibility",
+      },
+    );
+
+    // Explicit deletion removes the saved record and clears the active JD.
+    await clickTestId(client, sessionId, `button-delete-jd-${historyId}`);
+    await waitForMissingTestId(client, sessionId, "job-description-history");
+    await waitForMissingTestId(client, sessionId, "parsed-job-description");
+    assert.deepEqual(await readTextareas(client, sessionId), {
+      resume: "",
+      jobDescription: "",
+    });
+
+    const requests = await readJobDescriptionMockRequests(client, sessionId);
+    assert.ok(requests.length >= 3);
+    assert.equal(
+      requests.some((request) => request.apiKey === "test-provider-key"),
+      true,
+    );
+    assert.equal(
+      JSON.stringify(requests).includes("raw-upstream-provider-payload"),
+      false,
     );
   } finally {
     await client?.close();
