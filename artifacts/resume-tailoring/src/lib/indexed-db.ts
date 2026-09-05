@@ -8,6 +8,7 @@ import type {
   Resume,
   ResumeSource,
 } from "@workspace/api-zod";
+import { JobDescriptionSchema } from "@workspace/api-zod";
 
 export const LOCAL_DATABASE_NAME = "draftline-local";
 export const LOCAL_DATABASE_VERSION = 1;
@@ -422,8 +423,12 @@ export function createLocalStore(options: LocalStoreOptions = {}): LocalStore {
   const createJobDescription = async (
     input: CreateJobDescriptionInput,
   ): Promise<JobDescription> => {
+    const validatedInput = JobDescriptionSchema.omit({
+      id: true,
+      createdAt: true,
+    }).parse(input);
     const jobDescription: JobDescription = {
-      ...input,
+      ...validatedInput,
       id: idFactory(),
       createdAt: now(),
     };
@@ -449,12 +454,16 @@ export function createLocalStore(options: LocalStoreOptions = {}): LocalStore {
     if (!existing) {
       throw new Error(`Job description "${id}" was not found.`);
     }
+    const validatedInput = JobDescriptionSchema.partial()
+      .pick({ jdText: true, parsedResult: true })
+      .parse(input);
     const jobDescription: JobDescription = {
       ...existing,
-      ...input,
+      ...validatedInput,
       id: existing.id,
       createdAt: existing.createdAt,
     };
+    JobDescriptionSchema.parse(jobDescription);
     await putRecord(LOCAL_STORE_NAMES.jdHistory, jobDescription);
     return jobDescription;
   };

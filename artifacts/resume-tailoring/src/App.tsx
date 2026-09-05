@@ -11,20 +11,32 @@ import { Toaster } from '@/components/ui/toaster';
 import { TooltipProvider } from '@/components/ui/tooltip';
 import NotFound from '@/pages/not-found';
 import { LibraryPage } from '@/components/library-page';
-import { useHealthCheck } from '@workspace/api-client-react';
-import type { Profile } from '@workspace/api-zod';
-import { ResumePasteInputSchema } from '@workspace/api-zod';
+import {
+  useHealthCheck,
+  useParseJobDescription,
+} from '@workspace/api-client-react';
+import {
+  ParsedJobDescriptionSchema,
+  ParseJobDescriptionRequestSchema,
+  ResumePasteInputSchema,
+  type ParsedJobDescription,
+  type Profile,
+} from '@workspace/api-zod';
 import {
   importResumeFile,
   ResumeImportError,
 } from '@/lib/resume-import';
 import {
   createResume,
+  createJobDescription,
+  deleteJobDescription,
   deleteResume,
   getResume,
   getWorkspaceDraft,
+  listJobDescriptions,
   listProfiles,
   saveWorkspaceDraft,
+  updateJobDescription as updateStoredJobDescription,
   updateResume as updateStoredResume,
 } from '@/lib/indexed-db';
 import {
@@ -61,6 +73,24 @@ import {
 
 const queryClient = new QueryClient();
 
+function safeParseErrorMessage(error: unknown): string {
+  if (typeof error === 'object' && error !== null && 'data' in error) {
+    const data = (error as { data?: unknown }).data;
+    if (
+      typeof data === 'object' &&
+      data !== null &&
+      'error' in data &&
+      typeof (data as { error?: unknown }).error === 'object' &&
+      (data as { error: { message?: unknown } }).error !== null &&
+      typeof (data as { error: { message?: unknown } }).error.message ===
+        'string'
+    ) {
+      return (data as { error: { message: string } }).error.message;
+    }
+  }
+  return 'The job description could not be parsed. Check your provider settings and try again.';
+}
+
 function Home() {
   const [resume, setResume] = useState('');
   const [resumeId, setResumeId] = useState<string>();
@@ -68,6 +98,16 @@ function Home() {
   const [profiles, setProfiles] = useState<Profile[]>([]);
   const [activeProfileId, setActiveProfileId] = useState<string>();
   const [jobDescription, setJobDescription] = useState('');
+  const [jobDescriptionId, setJobDescriptionId] = useState<string>();
+  const [parsedJobDescription, setParsedJobDescription] =
+    useState<ParsedJobDescription>();
+  const [jobDescriptionHistory, setJobDescriptionHistory] = useState<
+    Awaited<ReturnType<typeof listJobDescriptions>>
+  >([]);
+  const [jobDescriptionFeedback, setJobDescriptionFeedback] = useState<{
+    kind: 'success' | 'error';
+    message: string;
+  }>();
   const [draftHydrated, setDraftHydrated] = useState(false);
   const [storageError, setStorageError] = useState(false);
   const [resumeFeedback, setResumeFeedback] = useState<{
@@ -81,9 +121,11 @@ function Home() {
   const draftHydratedRef = useRef(false);
   const resumeInteractionRef = useRef(false);
   const jobDescriptionInteractionRef = useRef(false);
+  const parseAttemptRef = useRef(0);
   const latestDraftRef = useRef({
     profileId: undefined as string | undefined,
     resumeId: undefined as string | undefined,
+    jdId: undefined as string | undefined,
     resumeText: '',
     jobDescriptionText: '',
   });
@@ -95,16 +137,24 @@ function Home() {
   latestDraftRef.current = {
     profileId: activeProfileId,
     resumeId,
+    jdId: jobDescriptionId,
     resumeText: resume,
     jobDescriptionText: jobDescription,
   };
 
+  const parseJobDescriptionMutation = useParseJobDescription();
+
   useEffect(() => {
     let mounted = true;
-    void Promise.all([getWorkspaceDraft(), listProfiles()])
-      .then(async ([draft, nextProfiles]) => {
+    void Promise.all([
+      getWorkspaceDraft(),
+      listProfiles(),
+      listJobDescriptions(),
+    ])
+      .then(async ([draft, nextProfiles, nextJobDescriptions]) => {
         if (!mounted) return;
         setProfiles(nextProfiles);
+        setJobDescriptionHistory(nextJobDescriptions);
         const profileId =
           draft?.profileId &&
           nextProfiles.some((profile) => profile.id === draft.profileId)
@@ -122,6 +172,14 @@ function Home() {
         }
         if (!jobDescriptionInteractionRef.current) {
           setJobDescription(draft?.jobDescriptionText ?? '');
+        }
+        const savedJobDescription = draft?.jdId
+          ? nextJobDescriptions.find((item) => item.id === draft.jdId)
+          : undefined;
+        if (savedJobDescription && !jobDescriptionInteractionRef.current) {
+          setJobDescriptionId(savedJobDescription.id);
+          setJobDescription(savedJobDescription.jdText);
+          setParsedJobDescription(savedJobDescription.parsedResult);
         }
       })
       .catch(() => {
@@ -215,7 +273,7 @@ function Home() {
         draftSaveTimerRef.current = null;
       }
     };
-  }, [draftHydrated, flushDraft, jobDescription, resume]);
+  }, [draftHydrated, flushDraft, jobDescription, jobDescriptionId, resume]);
 
   useEffect(() => {
     const flushOnPageHide = () => {
@@ -248,6 +306,7 @@ function Home() {
     latestDraftRef.current = {
       profileId: latestDraftRef.current.profileId,
       resumeId: latestDraftRef.current.resumeId,
+      jdId: latestDraftRef.current.jdId,
       resumeText: value,
       jobDescriptionText: latestDraftRef.current.jobDescriptionText,
     };
@@ -256,9 +315,11 @@ function Home() {
   const updateJobDescription = (value: string) => {
     jobDescriptionInteractionRef.current = true;
     setJobDescription(value);
+    setJobDescriptionFeedback(undefined);
     latestDraftRef.current = {
       profileId: latestDraftRef.current.profileId,
       resumeId: latestDraftRef.current.resumeId,
+      jdId: latestDraftRef.current.jdId,
       resumeText: latestDraftRef.current.resumeText,
       jobDescriptionText: value,
     };
@@ -272,6 +333,7 @@ function Home() {
     latestDraftRef.current = {
       profileId: profileId || undefined,
       resumeId: undefined,
+      jdId: latestDraftRef.current.jdId,
       resumeText: latestDraftRef.current.resumeText,
       jobDescriptionText: latestDraftRef.current.jobDescriptionText,
     };
@@ -280,6 +342,209 @@ function Home() {
       profileId: profileId || null,
       resumeId: null,
     }).catch(() => setStorageError(true));
+  };
+
+  const submitJobDescription = async () => {
+    const providerSettings =
+      providerSettingsStore.getTransientProviderRequestSettings();
+    if (!providerSettings) {
+      setJobDescriptionFeedback({
+        kind: 'error',
+        message:
+          'Add a provider API key in Settings before parsing this job description.',
+      });
+      return;
+    }
+
+    const parsedRequest = ParseJobDescriptionRequestSchema.safeParse({
+      jdText: jobDescription,
+      ...providerSettings,
+    });
+    if (!parsedRequest.success) {
+      setJobDescriptionFeedback({
+        kind: 'error',
+        message: !jobDescription.trim()
+          ? 'Paste a job description before parsing.'
+          : parsedRequest.error.issues[0]?.message ??
+            'Add a valid job description before parsing.',
+      });
+      return;
+    }
+
+    const attempt = parseAttemptRef.current + 1;
+    parseAttemptRef.current = attempt;
+    setJobDescriptionFeedback(undefined);
+
+    try {
+      const response = await parseJobDescriptionMutation.mutateAsync({
+        data: parsedRequest.data,
+      });
+      if (parseAttemptRef.current !== attempt) return;
+
+      const normalizedResult = ParsedJobDescriptionSchema.parse(response);
+      const saved = jobDescriptionId
+        ? await updateStoredJobDescription(jobDescriptionId, {
+            jdText: parsedRequest.data.jdText,
+            parsedResult: normalizedResult,
+          })
+        : await createJobDescription({
+            jdText: parsedRequest.data.jdText,
+            parsedResult: normalizedResult,
+          });
+      if (parseAttemptRef.current !== attempt) return;
+
+      setJobDescription(saved.jdText);
+      setJobDescriptionId(saved.id);
+      setParsedJobDescription(saved.parsedResult);
+      setJobDescriptionHistory((current) => [
+        saved,
+        ...current.filter((item) => item.id !== saved.id),
+      ]);
+      await saveWorkspaceDraft({
+        jdId: saved.id,
+        jobDescriptionText: saved.jdText,
+      });
+      setStorageError(false);
+      setJobDescriptionFeedback({
+        kind: 'success',
+        message: 'Job description parsed and saved in this browser.',
+      });
+    } catch (caught) {
+      if (parseAttemptRef.current !== attempt) return;
+      setJobDescriptionFeedback({
+        kind: 'error',
+        message: safeParseErrorMessage(caught),
+      });
+    }
+  };
+
+  const cancelJobDescriptionParse = () => {
+    parseAttemptRef.current += 1;
+    parseJobDescriptionMutation.reset();
+    setJobDescriptionFeedback({
+      kind: 'success',
+      message: 'Parsing canceled. Your job description is still here to retry.',
+    });
+  };
+
+  const resetJobDescription = async () => {
+    parseAttemptRef.current += 1;
+    parseJobDescriptionMutation.reset();
+    setJobDescription('');
+    setJobDescriptionId(undefined);
+    setParsedJobDescription(undefined);
+    setJobDescriptionFeedback(undefined);
+    jobDescriptionInteractionRef.current = true;
+    try {
+      await saveWorkspaceDraft({
+        jdId: null,
+        jobDescriptionText: '',
+      });
+      setStorageError(false);
+    } catch {
+      setStorageError(true);
+    }
+  };
+
+  const updateParsedJobDescription = (
+    key: keyof ParsedJobDescription,
+    value: string,
+  ) => {
+    setParsedJobDescription((current) => {
+      if (!current) return current;
+      if (key === 'requiredKeywords' || key === 'preferredKeywords') {
+        return {
+          ...current,
+          [key]: value
+            .split(/[\n,]/)
+            .map((item) => item.trim())
+            .filter(Boolean),
+        };
+      }
+      return { ...current, [key]: value };
+    });
+    setJobDescriptionFeedback(undefined);
+  };
+
+  const saveParsedCorrections = async () => {
+    if (!jobDescriptionId || !parsedJobDescription) return;
+    const parsed = ParsedJobDescriptionSchema.safeParse(parsedJobDescription);
+    if (!parsed.success) {
+      setJobDescriptionFeedback({
+        kind: 'error',
+        message:
+          parsed.error.issues[0]?.message ??
+          'Correct the parsed insights before saving.',
+      });
+      return;
+    }
+
+    try {
+      const saved = await updateStoredJobDescription(jobDescriptionId, {
+        parsedResult: parsed.data,
+      });
+      setParsedJobDescription(saved.parsedResult);
+      setJobDescriptionHistory((current) =>
+        current.map((item) => (item.id === saved.id ? saved : item)),
+      );
+      setJobDescriptionFeedback({
+        kind: 'success',
+        message: 'Your corrections were saved locally.',
+      });
+      setStorageError(false);
+    } catch (caught) {
+      setStorageError(true);
+      setJobDescriptionFeedback({
+        kind: 'error',
+        message:
+          caught instanceof Error
+            ? caught.message
+            : 'The corrections could not be saved.',
+      });
+    }
+  };
+
+  const restoreJobDescription = async (
+    savedJobDescription: Awaited<ReturnType<typeof listJobDescriptions>>[number],
+  ) => {
+    parseAttemptRef.current += 1;
+    parseJobDescriptionMutation.reset();
+    jobDescriptionInteractionRef.current = true;
+    setJobDescriptionId(savedJobDescription.id);
+    setJobDescription(savedJobDescription.jdText);
+    setParsedJobDescription(savedJobDescription.parsedResult);
+    setJobDescriptionFeedback({
+      kind: 'success',
+      message: 'Saved job description restored.',
+    });
+    try {
+      await saveWorkspaceDraft({
+        jdId: savedJobDescription.id,
+        jobDescriptionText: savedJobDescription.jdText,
+      });
+      setStorageError(false);
+    } catch {
+      setStorageError(true);
+    }
+  };
+
+  const removeJobDescription = async (id: string) => {
+    try {
+      await deleteJobDescription(id);
+      setJobDescriptionHistory((current) =>
+        current.filter((item) => item.id !== id),
+      );
+      if (jobDescriptionId === id) {
+        await resetJobDescription();
+      }
+      setStorageError(false);
+    } catch {
+      setStorageError(true);
+      setJobDescriptionFeedback({
+        kind: 'error',
+        message: 'The saved job description could not be deleted.',
+      });
+    }
   };
   const savePastedResume = async () => {
     const parsed = ResumePasteInputSchema.safeParse({
@@ -633,9 +898,75 @@ function Home() {
                   className="min-h-36 w-full resize-y rounded-xl border border-dashed border-accent/30 bg-background/65 p-4 text-sm leading-6 text-foreground outline-none transition placeholder:text-muted-foreground/70 focus:border-accent/70 focus:ring-4 focus:ring-accent/10"
                 />
                 <div className="mt-3 flex items-center justify-between gap-3 text-[11px] text-muted-foreground">
-                   <span>{jobDescription.length > 0 ? draftStatus : 'No role added'}</span>
-                  <span className="font-mono">{jobDescription.length > 0 ? `${jobDescription.length} characters` : 'Awaiting input'}</span>
+                  <span>{jobDescription.length > 0 ? draftStatus : 'No role added'}</span>
+                  <span className="font-mono">
+                    {jobDescription.length > 0
+                      ? `${jobDescription.length} characters`
+                      : 'Awaiting input'}
+                  </span>
                 </div>
+                {jobDescriptionFeedback && (
+                  <p
+                    role={jobDescriptionFeedback.kind === 'error' ? 'alert' : 'status'}
+                    aria-live="polite"
+                    className={`mt-4 rounded-xl px-4 py-3 text-sm ${
+                      jobDescriptionFeedback.kind === 'error'
+                        ? 'bg-destructive/10 text-destructive'
+                        : 'bg-primary/10 text-primary'
+                    }`}
+                    data-testid="job-description-feedback"
+                  >
+                    {jobDescriptionFeedback.message}
+                  </p>
+                )}
+                <div className="mt-4 flex flex-wrap gap-2">
+                  <button
+                    type="button"
+                    onClick={() => void submitJobDescription()}
+                    disabled={
+                      parseJobDescriptionMutation.isPending ||
+                      !jobDescription.trim()
+                    }
+                    data-testid="button-parse-job-description"
+                    className="rounded-lg bg-accent px-3 py-2 text-xs font-bold text-accent-foreground transition hover:bg-accent/90 disabled:cursor-not-allowed disabled:opacity-50"
+                  >
+                    {parseJobDescriptionMutation.isPending
+                      ? 'Parsing…'
+                      : parsedJobDescription
+                        ? 'Parse again'
+                        : 'Parse job description'}
+                  </button>
+                  {parseJobDescriptionMutation.isPending && (
+                    <button
+                      type="button"
+                      onClick={cancelJobDescriptionParse}
+                      data-testid="button-cancel-job-description"
+                      className="rounded-lg border border-border px-3 py-2 text-xs font-semibold text-muted-foreground transition hover:border-destructive/30 hover:text-destructive"
+                    >
+                      Cancel
+                    </button>
+                  )}
+                  <button
+                    type="button"
+                    onClick={() => void resetJobDescription()}
+                    disabled={
+                      parseJobDescriptionMutation.isPending ||
+                      (!jobDescription && !parsedJobDescription)
+                    }
+                    data-testid="button-reset-job-description"
+                    className="rounded-lg border border-border px-3 py-2 text-xs font-semibold text-muted-foreground transition hover:border-destructive/30 hover:text-destructive disabled:cursor-not-allowed disabled:opacity-40"
+                  >
+                    Reset
+                  </button>
+                </div>
+
+                {parsedJobDescription && (
+                  <ParsedJobDescriptionEditor
+                    value={parsedJobDescription}
+                    onChange={updateParsedJobDescription}
+                    onSave={() => void saveParsedCorrections()}
+                  />
+                )}
               </InputCard>
             </div>
 
@@ -663,7 +994,12 @@ function Home() {
           </section>
 
           <section className="enter-up-delay-2 mt-8 grid gap-5 lg:grid-cols-[1fr_1fr]">
-            <HistoryCard />
+            <HistoryCard
+              history={jobDescriptionHistory}
+              activeId={jobDescriptionId}
+              onRestore={(item) => void restoreJobDescription(item)}
+              onDelete={(id) => void removeJobDescription(id)}
+            />
             <SettingsCard />
           </section>
         </main>
@@ -775,8 +1111,175 @@ function OutputCard({ resumePresent, jobPresent, onAddResume }: { resumePresent:
   </article>;
 }
 
-function HistoryCard() {
-  return <section className="rounded-2xl border border-border bg-card/70 p-5 sm:p-6"><div className="flex items-start justify-between"><div><p className="label-caps">04 · Saved library</p><h2 className="mt-2 font-serif text-2xl font-semibold tracking-[-0.02em]">Keep your best starting points.</h2></div><History className="h-5 w-5 text-muted-foreground/70" /></div><div className="mt-5 flex items-center gap-4 rounded-xl border border-dashed border-border bg-background/45 p-4"><div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-muted text-muted-foreground"><Clock3 className="h-4 w-4" /></div><p className="text-xs leading-5 text-muted-foreground">Profiles, resumes, parsed roles, and generated results stay available for the next application.</p></div><Link href="/library" data-testid="link-library-card" className="mt-5 inline-flex items-center gap-2 text-xs font-bold text-primary transition hover:gap-3">Open saved library <ChevronRight className="h-3.5 w-3.5" /></Link></section>;
+function ParsedJobDescriptionEditor({
+  value,
+  onChange,
+  onSave,
+}: {
+  value: ParsedJobDescription;
+  onChange: (key: keyof ParsedJobDescription, value: string) => void;
+  onSave: () => void;
+}) {
+  return (
+    <section
+      className="mt-5 rounded-xl border border-primary/15 bg-primary/[0.035] p-4"
+      aria-labelledby="parsed-insights-title"
+      data-testid="parsed-job-description"
+    >
+      <div className="flex flex-wrap items-start justify-between gap-3">
+        <div>
+          <p className="label-caps">Parsed insights</p>
+          <h3 id="parsed-insights-title" className="mt-1 text-sm font-bold">
+            Review what the role is asking for
+          </h3>
+        </div>
+        <span className="rounded-full bg-primary/10 px-2.5 py-1 text-[10px] font-bold uppercase tracking-[0.14em] text-primary">
+          Saved locally
+        </span>
+      </div>
+      <div className="mt-4 grid gap-3 sm:grid-cols-2">
+        <label className="text-xs font-semibold text-muted-foreground">
+          Industry
+          <input
+            value={value.industry}
+            onChange={(event) => onChange('industry', event.target.value)}
+            data-testid="input-jd-industry"
+            className="mt-1.5 w-full rounded-lg border border-border bg-background px-3 py-2 text-sm font-normal text-foreground outline-none focus:border-primary/60 focus:ring-4 focus:ring-primary/10"
+          />
+        </label>
+        <label className="text-xs font-semibold text-muted-foreground">
+          Seniority
+          <input
+            value={value.seniorityLevel}
+            onChange={(event) =>
+              onChange('seniorityLevel', event.target.value)
+            }
+            data-testid="input-jd-seniority"
+            className="mt-1.5 w-full rounded-lg border border-border bg-background px-3 py-2 text-sm font-normal text-foreground outline-none focus:border-primary/60 focus:ring-4 focus:ring-primary/10"
+          />
+        </label>
+        <label className="text-xs font-semibold text-muted-foreground sm:col-span-2">
+          Required keywords
+          <textarea
+            value={value.requiredKeywords.join(', ')}
+            onChange={(event) =>
+              onChange('requiredKeywords', event.target.value)
+            }
+            data-testid="textarea-jd-required-keywords"
+            className="mt-1.5 min-h-20 w-full resize-y rounded-lg border border-border bg-background px-3 py-2 text-sm font-normal leading-5 text-foreground outline-none focus:border-primary/60 focus:ring-4 focus:ring-primary/10"
+          />
+          <span className="mt-1 block text-[11px] font-normal">
+            Separate keywords with commas or new lines.
+          </span>
+        </label>
+        <label className="text-xs font-semibold text-muted-foreground sm:col-span-2">
+          Preferred keywords
+          <textarea
+            value={value.preferredKeywords.join(', ')}
+            onChange={(event) =>
+              onChange('preferredKeywords', event.target.value)
+            }
+            data-testid="textarea-jd-preferred-keywords"
+            className="mt-1.5 min-h-20 w-full resize-y rounded-lg border border-border bg-background px-3 py-2 text-sm font-normal leading-5 text-foreground outline-none focus:border-primary/60 focus:ring-4 focus:ring-primary/10"
+          />
+        </label>
+      </div>
+      <button
+        type="button"
+        onClick={onSave}
+        data-testid="button-save-jd-corrections"
+        className="mt-3 rounded-lg border border-primary/25 bg-background px-3 py-2 text-xs font-bold text-primary transition hover:border-primary/50"
+      >
+        Save corrections
+      </button>
+    </section>
+  );
+}
+
+function HistoryCard({
+  history,
+  activeId,
+  onRestore,
+  onDelete,
+}: {
+  history: Awaited<ReturnType<typeof listJobDescriptions>>;
+  activeId?: string;
+  onRestore: (
+    item: Awaited<ReturnType<typeof listJobDescriptions>>[number],
+  ) => void;
+  onDelete: (id: string) => void;
+}) {
+  return (
+    <section className="rounded-2xl border border-border bg-card/70 p-5 sm:p-6">
+      <div className="flex items-start justify-between">
+        <div>
+          <p className="label-caps">04 · Saved library</p>
+          <h2 className="mt-2 font-serif text-2xl font-semibold tracking-[-0.02em]">
+            Keep your best starting points.
+          </h2>
+        </div>
+        <History className="h-5 w-5 text-muted-foreground/70" />
+      </div>
+      {history.length === 0 ? (
+        <div className="mt-5 flex items-center gap-4 rounded-xl border border-dashed border-border bg-background/45 p-4">
+          <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-muted text-muted-foreground">
+            <Clock3 className="h-4 w-4" />
+          </div>
+          <p className="text-xs leading-5 text-muted-foreground">
+            Parse a role to keep its insights available for the next
+            application.
+          </p>
+        </div>
+      ) : (
+        <div className="mt-5 space-y-2" data-testid="job-description-history">
+          {history.map((item) => (
+            <div
+              key={item.id}
+              className={`rounded-xl border p-3 ${
+                item.id === activeId
+                  ? 'border-primary/35 bg-primary/[0.05]'
+                  : 'border-border bg-background/45'
+              }`}
+            >
+              <p className="line-clamp-2 text-xs leading-5 text-foreground">
+                {item.jdText}
+              </p>
+              <div className="mt-2 flex flex-wrap items-center justify-between gap-2">
+                <span className="text-[10px] text-muted-foreground">
+                  {item.parsedResult.industry} · {item.parsedResult.seniorityLevel}
+                </span>
+                <div className="flex gap-2">
+                  <button
+                    type="button"
+                    onClick={() => onRestore(item)}
+                    data-testid={`button-restore-jd-${item.id}`}
+                    className="text-[11px] font-bold text-primary hover:underline"
+                  >
+                    Restore
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => onDelete(item.id)}
+                    data-testid={`button-delete-jd-${item.id}`}
+                    className="text-[11px] font-bold text-muted-foreground hover:text-destructive"
+                  >
+                    Delete
+                  </button>
+                </div>
+              </div>
+            </div>
+          ))}
+        </div>
+      )}
+      <Link
+        href="/library"
+        data-testid="link-library-card"
+        className="mt-5 inline-flex items-center gap-2 text-xs font-bold text-primary transition hover:gap-3"
+      >
+        Open saved library <ChevronRight className="h-3.5 w-3.5" />
+      </Link>
+    </section>
+  );
 }
 
 function SettingsCard() {

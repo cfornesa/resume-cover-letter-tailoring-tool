@@ -605,7 +605,7 @@ export function LibraryPage() {
               {((tab === 'profiles' && profiles.length === 0) || (tab === 'resumes' && resumes.length === 0) || (tab === 'jobs' && jobs.length === 0) || (tab === 'generations' && generations.length === 0)) && (
                 <div className="rounded-xl border border-dashed border-border p-8 text-center">
                   <p className="font-serif text-xl font-semibold">Nothing saved here yet.</p>
-                  <p className="mx-auto mt-2 max-w-md text-sm leading-6 text-muted-foreground">{tab === 'profiles' ? 'Create a profile once, then reuse its context for every role.' : tab === 'resumes' ? 'Save a resume under a profile to make your source material reusable.' : tab === 'jobs' ? 'Parsed job descriptions will appear here when the tailoring flow is connected.' : 'Generated resumes and cover letters will appear here after a successful generation.'}</p>
+                  <p className="mx-auto mt-2 max-w-md text-sm leading-6 text-muted-foreground">{tab === 'profiles' ? 'Create a profile once, then reuse its context for every role.' : tab === 'resumes' ? 'Save a resume under a profile to make your source material reusable.' : tab === 'jobs' ? 'Parsed job descriptions will appear here after you save a role from the workspace.' : 'Generated resumes and cover letters will appear here after a successful generation.'}</p>
                 </div>
               )}
             </div>
