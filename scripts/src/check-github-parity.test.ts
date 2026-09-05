@@ -607,6 +607,155 @@ test("retains tracked project assets under the ignored attachment directory", as
   }
 });
 
+test("the parity CLI reports edited bytes for a force-tracked ignored asset", async () => {
+  const projectRoot = resolve(dirname(fileURLToPath(import.meta.url)), "../..");
+  const repositoryRoot = await mkdtemp(
+    join(tmpdir(), "github-parity-cli-tracked-attachments-"),
+  );
+  const gitInit = spawnSync("git", ["init", "--quiet"], {
+    cwd: repositoryRoot,
+    encoding: "utf8",
+  });
+
+  try {
+    assert.equal(gitInit.status, 0, gitInit.stderr);
+    const gitignore = await readFile(join(projectRoot, ".gitignore"));
+    const workflow = Buffer.from("name: GitHub parity\n");
+    const originalBytes = Buffer.from("committed project asset");
+    const changedBytes = Buffer.from("edited project asset");
+    const assetRepositoryPath = "attached_assets/project-asset.txt";
+    const assetPath = join(repositoryRoot, assetRepositoryPath);
+    const summaryFile = join(repositoryRoot, "summary.md");
+    const fetchPreload = join(repositoryRoot, "github-fixture.cjs");
+
+    await writeFile(join(repositoryRoot, ".gitignore"), gitignore);
+    await mkdir(join(repositoryRoot, ".github", "workflows"), {
+      recursive: true,
+    });
+    await writeFile(
+      join(repositoryRoot, ".github", "workflows", "github-parity.yml"),
+      workflow,
+    );
+    await mkdir(join(repositoryRoot, "attached_assets"), { recursive: true });
+    await writeFile(assetPath, originalBytes);
+
+    const gitAdd = spawnSync(
+      "git",
+      [
+        "add",
+        "--",
+        ".gitignore",
+        ".github/workflows/github-parity.yml",
+      ],
+      {
+        cwd: repositoryRoot,
+        encoding: "utf8",
+      },
+    );
+    assert.equal(gitAdd.status, 0, gitAdd.stderr);
+    const forceGitAdd = spawnSync(
+      "git",
+      ["add", "--force", "--", assetRepositoryPath],
+      {
+        cwd: repositoryRoot,
+        encoding: "utf8",
+      },
+    );
+    assert.equal(forceGitAdd.status, 0, forceGitAdd.stderr);
+    await writeFile(assetPath, changedBytes);
+
+    const remoteTree = {
+      truncated: false,
+      tree: [
+        {
+          path: ".gitignore",
+          type: "blob",
+          sha: gitBlobSha(gitignore),
+        },
+        {
+          path: ".github/workflows/github-parity.yml",
+          type: "blob",
+          sha: gitBlobSha(workflow),
+        },
+        {
+          path: assetRepositoryPath,
+          type: "blob",
+          sha: gitBlobSha(originalBytes),
+        },
+      ],
+    };
+    await writeFile(
+      fetchPreload,
+      [
+        `const remoteTree = ${JSON.stringify(remoteTree)};`,
+        `const assetContent = ${JSON.stringify(originalBytes.toString("base64"))};`,
+        "globalThis.fetch = async (input) => {",
+        "  const url = String(input);",
+        "  if (url.includes('/git/trees/')) {",
+        "    return new Response(JSON.stringify(remoteTree), {",
+        "      status: 200,",
+        "      headers: { 'content-type': 'application/json' },",
+        "    });",
+        "  }",
+        "  if (url.includes('/contents/attached_assets/project-asset.txt')) {",
+        "    return new Response(JSON.stringify({",
+        "      type: 'file',",
+        "      encoding: 'base64',",
+        "      content: assetContent,",
+        "    }), {",
+        "      status: 200,",
+        "      headers: { 'content-type': 'application/json' },",
+        "    });",
+        "  }",
+        "  throw new Error(`Unexpected GitHub fixture request: ${url}`);",
+        "};",
+        "",
+      ].join("\n"),
+    );
+
+    const scriptsRoot = resolve(dirname(fileURLToPath(import.meta.url)), "..");
+    const parityScript = resolve(scriptsRoot, "src/check-github-parity.ts");
+    const tsxBinary = resolve(scriptsRoot, "node_modules/.bin/tsx");
+    const result = spawnSync(
+      tsxBinary,
+      [
+        parityScript,
+        "--repo",
+        "owner/repository",
+        "--ref",
+        "main",
+        "--entrypoint",
+        assetRepositoryPath,
+        "--summary",
+        summaryFile,
+      ],
+      {
+        cwd: repositoryRoot,
+        encoding: "utf8",
+        env: {
+          ...process.env,
+          GITHUB_ACTIONS: "true",
+          GITHUB_TOKEN: "fixture-token",
+          NODE_OPTIONS: `--require ${fetchPreload}`,
+        },
+      },
+    );
+    const output = `${result.stdout}${result.stderr}`;
+    const summary = await readFile(summaryFile, "utf8");
+
+    assert.equal(result.status, 1, output);
+    assert.match(output, /Mismatched Git blob SHAs \(1\):/);
+    assert.match(output, /attached_assets\/project-asset\.txt/);
+    assert.match(output, /FAIL attached_assets\/project-asset\.txt/);
+    assert.match(summary, /\*\*Result: failed\*\*/);
+    assert.match(summary, /### Mismatched Git blob SHAs \(1\)/);
+    assert.match(summary, /### Byte-check failures \(1\)/);
+    assert.match(summary, /`attached_assets\/project-asset\.txt`/);
+  } finally {
+    await rm(repositoryRoot, { recursive: true, force: true });
+  }
+});
+
 test("selects the local connector outside Actions and the fetch client in Actions", async () => {
   const localCalls: unknown[][] = [];
   const localClient: GithubClient = {
