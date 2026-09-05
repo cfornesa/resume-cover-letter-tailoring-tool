@@ -1,6 +1,867 @@
-import assert from 'node:assert/strict';
-import test from 'node:test';
+import assert from "node:assert/strict";
+import { access, mkdtemp, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { spawn } from "node:child_process";
+import { createServer } from "node:net";
+import { join } from "node:path";
+import test from "node:test";
 
-test('the Node.js test harness is configured', () => {
-  assert.equal(true, true);
+const TEST_API_KEY = "test-provider-key";
+const RAW_UPSTREAM_PAYLOAD = "raw-upstream-provider-payload";
+
+class DevToolsClient {
+  constructor(url) {
+    this.nextId = 0;
+    this.pending = new Map();
+    this.listeners = new Map();
+    this.socket = new WebSocket(url);
+    this.ready = new Promise((resolve, reject) => {
+      this.socket.addEventListener("open", resolve, { once: true });
+      this.socket.addEventListener("error", reject, { once: true });
+    });
+    this.socket.addEventListener("message", (event) => {
+      const message = JSON.parse(event.data);
+      if (message.id !== undefined) {
+        const pending = this.pending.get(message.id);
+        if (!pending) return;
+        this.pending.delete(message.id);
+        if (message.error) {
+          pending.reject(
+            new Error(`${message.error.message} (${message.error.code})`),
+          );
+        } else {
+          pending.resolve(message.result);
+        }
+        return;
+      }
+
+      const listeners = this.listeners.get(message.method);
+      if (!listeners) return;
+      for (const listener of [...listeners]) listener(message);
+    });
+  }
+
+  async send(method, params = {}, sessionId) {
+    await this.ready;
+    const id = ++this.nextId;
+    const result = new Promise((resolve, reject) => {
+      this.pending.set(id, { resolve, reject });
+    });
+    this.socket.send(JSON.stringify({ id, method, params, sessionId }));
+    return result;
+  }
+
+  waitForEvent(method, sessionId, timeout = 10_000) {
+    return waitForEvent(this, method, sessionId, timeout);
+  }
+
+  async close() {
+    await this.ready.catch(() => undefined);
+    this.socket.close();
+  }
+}
+
+function getFreePort() {
+  return new Promise((resolve, reject) => {
+    const server = createServer();
+    server.once("error", reject);
+    server.listen(0, "127.0.0.1", () => {
+      const address = server.address();
+      if (!address || typeof address === "string") {
+        server.close();
+        reject(new Error("Could not determine a free port."));
+        return;
+      }
+      server.close((error) => {
+        if (error) reject(error);
+        else resolve(address.port);
+      });
+    });
+  });
+}
+
+async function waitForHttp(url, timeout = 15_000) {
+  const deadline = Date.now() + timeout;
+  let lastError;
+  while (Date.now() < deadline) {
+    try {
+      const response = await fetch(url);
+      if (response.ok) return;
+      lastError = new Error(`HTTP ${response.status} from ${url}`);
+    } catch (error) {
+      lastError = error;
+    }
+    await new Promise((resolve) => setTimeout(resolve, 100));
+  }
+  throw lastError ?? new Error(`Timed out waiting for ${url}.`);
+}
+
+async function stopProcess(processHandle) {
+  if (!processHandle || processHandle.exitCode !== null) return;
+  const exited = new Promise((resolve) => processHandle.once("exit", resolve));
+  try {
+    process.kill(-processHandle.pid, "SIGTERM");
+  } catch {
+    processHandle.kill("SIGTERM");
+  }
+  await Promise.race([
+    exited,
+    new Promise((resolve) => setTimeout(resolve, 1_000)),
+  ]);
+  if (processHandle.exitCode === null) {
+    try {
+      process.kill(-processHandle.pid, "SIGKILL");
+    } catch {
+      processHandle.kill("SIGKILL");
+    }
+  }
+}
+
+async function evaluate(client, sessionId, expression) {
+  const result = await client.send(
+    "Runtime.evaluate",
+    {
+      expression,
+      awaitPromise: true,
+      returnByValue: true,
+    },
+    sessionId,
+  );
+  if (result.exceptionDetails) {
+    throw new Error(
+      result.exceptionDetails.exception?.description ??
+        result.exceptionDetails.text ??
+        "Browser evaluation failed.",
+    );
+  }
+  return result.result?.value;
+}
+
+async function launchBrowser(url, userDataDir) {
+  const chromiumPath = process.env.CHROMIUM_PATH ?? "/repl/tools/bin/chromium";
+  await access(chromiumPath);
+  const remoteDebuggingPort = await getFreePort();
+  const browser = spawn(
+    chromiumPath,
+    [
+      "--headless=new",
+      "--no-sandbox",
+      "--disable-gpu",
+      "--disable-dev-shm-usage",
+      `--remote-debugging-port=${remoteDebuggingPort}`,
+      `--user-data-dir=${userDataDir}`,
+      "about:blank",
+    ],
+    { detached: true, stdio: "ignore" },
+  );
+  const browserEndpoint = `http://127.0.0.1:${remoteDebuggingPort}/json/version`;
+  try {
+    await waitForHttp(browserEndpoint);
+    const version = await (await fetch(browserEndpoint)).json();
+    const client = new DevToolsClient(version.webSocketDebuggerUrl);
+    const { targetId } = await client.send("Target.createTarget", {
+      url: "about:blank",
+    });
+    const { sessionId } = await client.send("Target.attachToTarget", {
+      targetId,
+      flatten: true,
+    });
+    await client.send("Page.enable", {}, sessionId);
+    await client.send("Runtime.enable", {}, sessionId);
+    const loaded = client.waitForEvent("Page.loadEventFired", sessionId);
+    await client.send("Page.navigate", { url }, sessionId);
+    await loaded;
+    return { browser, client, sessionId };
+  } catch (error) {
+    await stopProcess(browser);
+    throw error;
+  }
+}
+
+// Keep the helper local to this file so the project-level browser suite has no
+// browser automation dependency to install or maintain.
+function waitForEvent(client, method, sessionId, timeout = 10_000) {
+  return new Promise((resolve, reject) => {
+    const listeners = client.listeners.get(method) ?? new Set();
+    client.listeners.set(method, listeners);
+    const timer = setTimeout(() => {
+      listeners.delete(listener);
+      reject(new Error(`Timed out waiting for DevTools event "${method}".`));
+    }, timeout);
+    const listener = (message) => {
+      if (message.sessionId !== sessionId) return;
+      clearTimeout(timer);
+      listeners.delete(listener);
+      resolve(message.params);
+    };
+    listeners.add(listener);
+  });
+}
+
+async function reloadPage(client, sessionId, expectedDraft) {
+  const loaded = waitForEvent(client, "Page.loadEventFired", sessionId);
+  await client.send("Page.reload", { ignoreCache: true }, sessionId);
+  await loaded;
+  await waitForTestId(client, sessionId, "textarea-resume");
+  if (!expectedDraft) return;
+
+  const deadline = Date.now() + 5_000;
+  while (Date.now() < deadline) {
+    const values = await readTextareas(client, sessionId);
+    if (
+      values?.resume === expectedDraft.resumeText &&
+      values?.jobDescription === expectedDraft.jobDescriptionText
+    ) {
+      return;
+    }
+    await new Promise((resolve) => setTimeout(resolve, 50));
+  }
+  throw new Error(
+    `Timed out waiting for restored textareas ${JSON.stringify(expectedDraft)}.`,
+  );
+}
+
+async function setTextarea(client, sessionId, testId, value) {
+  const encodedId = JSON.stringify(testId);
+  const encodedValue = JSON.stringify(value);
+  await evaluate(
+    client,
+    sessionId,
+    `(() => {
+      const element = document.querySelector('[data-testid=' + ${encodedId} + ']');
+      if (!element) throw new Error("Textarea was not found: " + ${encodedId});
+      const setter = Object.getOwnPropertyDescriptor(
+        HTMLTextAreaElement.prototype,
+        "value",
+      ).set;
+      setter.call(element, ${encodedValue});
+      element.dispatchEvent(new Event("input", { bubbles: true }));
+      element.dispatchEvent(new Event("change", { bubbles: true }));
+      return element.value;
+    })()`,
+  );
+}
+
+async function setControlValue(client, sessionId, testId, value) {
+  const encodedId = JSON.stringify(testId);
+  const encodedValue = JSON.stringify(value);
+  await evaluate(
+    client,
+    sessionId,
+    `(() => {
+      const element = document.querySelector('[data-testid=' + ${encodedId} + ']');
+      if (!element) throw new Error("Control was not found: " + ${encodedId});
+      const prototype = element instanceof HTMLTextAreaElement
+        ? HTMLTextAreaElement.prototype
+        : HTMLInputElement.prototype;
+      const setter = Object.getOwnPropertyDescriptor(prototype, "value").set;
+      setter.call(element, ${encodedValue});
+      element.dispatchEvent(new Event("input", { bubbles: true }));
+      element.dispatchEvent(new Event("change", { bubbles: true }));
+      return element.value;
+    })()`,
+  );
+}
+
+async function clickTestId(client, sessionId, testId) {
+  const encodedId = JSON.stringify(testId);
+  await evaluate(
+    client,
+    sessionId,
+    `(() => {
+      const element = document.querySelector('[data-testid=' + ${encodedId} + ']');
+      if (!element) throw new Error("Element was not found: " + ${encodedId});
+      element.click();
+      return true;
+    })()`,
+  );
+}
+
+async function waitForTestId(client, sessionId, testId, timeout = 5_000) {
+  const encodedId = JSON.stringify(testId);
+  await evaluate(
+    client,
+    sessionId,
+    `new Promise((resolve, reject) => {
+      const deadline = Date.now() + ${timeout};
+      const check = () => {
+        if (document.querySelector('[data-testid=' + ${encodedId} + ']')) {
+          resolve(true);
+          return;
+        }
+        if (Date.now() >= deadline) {
+          reject(new Error("Timed out waiting for element: " + ${encodedId}));
+          return;
+        }
+        setTimeout(check, 20);
+      };
+      check();
+    })`,
+  );
+}
+
+async function waitForMissingTestId(client, sessionId, testId, timeout = 5_000) {
+  const encodedId = JSON.stringify(testId);
+  await evaluate(
+    client,
+    sessionId,
+    `new Promise((resolve, reject) => {
+      const deadline = Date.now() + ${timeout};
+      const check = () => {
+        if (!document.querySelector('[data-testid=' + ${encodedId} + ']')) {
+          resolve(true);
+          return;
+        }
+        if (Date.now() >= deadline) {
+          reject(new Error("Timed out waiting for element to disappear: " + ${encodedId}));
+          return;
+        }
+        setTimeout(check, 20);
+      };
+      check();
+    })`,
+  );
+}
+
+async function waitForTestIdText(
+  client,
+  sessionId,
+  testId,
+  expectedText,
+  timeout = 5_000,
+) {
+  const encodedId = JSON.stringify(testId);
+  const encodedText = JSON.stringify(expectedText);
+  await evaluate(
+    client,
+    sessionId,
+    `new Promise((resolve, reject) => {
+      const deadline = Date.now() + ${timeout};
+      const check = () => {
+        const element = document.querySelector('[data-testid=' + ${encodedId} + ']');
+        if (element && element.textContent.includes(${encodedText})) {
+          resolve(true);
+          return;
+        }
+        if (Date.now() >= deadline) {
+          reject(new Error("Timed out waiting for element text: " + ${encodedId}));
+          return;
+        }
+        setTimeout(check, 20);
+      };
+      check();
+    })`,
+  );
+}
+
+async function waitForPageText(client, sessionId, expectedText, timeout = 5_000) {
+  const encodedText = JSON.stringify(expectedText);
+  await evaluate(
+    client,
+    sessionId,
+    `new Promise((resolve, reject) => {
+      const deadline = Date.now() + ${timeout};
+      const check = () => {
+        if (document.body.textContent.includes(${encodedText})) {
+          resolve(true);
+          return;
+        }
+        if (Date.now() >= deadline) {
+          reject(new Error("Timed out waiting for page text."));
+          return;
+        }
+        setTimeout(check, 20);
+      };
+      check();
+    })`,
+  );
+}
+
+async function readTextareas(client, sessionId) {
+  return evaluate(
+    client,
+    sessionId,
+    `({
+      resume: document.querySelector('[data-testid="textarea-resume"]')?.value,
+      jobDescription: document.querySelector('[data-testid="textarea-job-description"]')?.value,
+    })`,
+  );
+}
+
+async function readGeneratedValue(client, sessionId, type) {
+  return evaluate(
+    client,
+    sessionId,
+    `document.querySelector('[data-testid="textarea-generated-${type}"]')?.value`,
+  );
+}
+
+async function seedSourceRecords(client, sessionId) {
+  return evaluate(
+    client,
+    sessionId,
+    `import("/src/lib/indexed-db.ts").then(async ({ createLocalStore }) => {
+      const store = createLocalStore();
+      const profile = await store.createProfile({
+        name: "Alex Candidate",
+        skills: ["TypeScript", "React"],
+        workHistory: [{
+          company: "Example Labs",
+          title: "Frontend Engineer",
+          startDate: "2021",
+          current: true,
+          bullets: ["Built reliable web products"],
+        }],
+        achievements: ["Improved product reliability"],
+        education: [],
+      });
+      const resume = await store.createResume({
+        profileId: profile.id,
+        rawText: "Alex Candidate\\nFrontend Engineer\\nTypeScript and React",
+        source: "paste",
+      });
+      await store.saveWorkspaceDraft({
+        profileId: profile.id,
+        resumeId: resume.id,
+        resumeText: resume.rawText,
+      });
+      return { profileId: profile.id, resumeId: resume.id };
+    })`,
+  );
+}
+
+async function installProviderMock(client, sessionId) {
+  await evaluate(
+    client,
+    sessionId,
+    `(() => {
+      const realFetch = window.fetch.bind(window);
+      window.__providerMock = {
+        parseMode: "success",
+        generateMode: "success",
+        atsMode: "success",
+        requests: [],
+        releaseGenerate: null,
+      };
+      const response = (body, status = 200) => new Response(
+        JSON.stringify(body),
+        { status, headers: { "content-type": "application/json" } },
+      );
+      window.fetch = async (input, init) => {
+        const url = typeof input === "string" ? input : input.url;
+        if (!url.endsWith("/api/parse-jd") &&
+            !url.endsWith("/api/generate") &&
+            !url.endsWith("/api/ats-check")) {
+          return realFetch(input, init);
+        }
+        const body = typeof init?.body === "string" ? JSON.parse(init.body) : {};
+        const operation = url.endsWith("/api/parse-jd")
+          ? "parse"
+          : url.endsWith("/api/generate")
+            ? "generate"
+            : "ats";
+        window.__providerMock.requests.push({ operation, body });
+        const mode = window.__providerMock[operation + "Mode"];
+        if (mode === "failure") {
+          return response({
+            error: {
+              code: "provider_error",
+              message: operation === "ats"
+                ? "Mock ATS provider unavailable"
+                : "Mock generation provider unavailable",
+              provider: "openai",
+              retryable: true,
+              response: "${RAW_UPSTREAM_PAYLOAD}",
+              prompt: "secret prompt should never surface",
+            },
+          }, 502);
+        }
+        if (operation === "parse") {
+          return response({
+            requiredKeywords: ["TypeScript", "React", "Kubernetes"],
+            preferredKeywords: ["GraphQL"],
+            industry: "Technology",
+            seniorityLevel: "Senior",
+          });
+        }
+        if (operation === "generate" && mode === "loading") {
+          return new Promise((resolve) => {
+            window.__providerMock.releaseGenerate = () => resolve(response({
+              type: body.type,
+              content: body.type === "resume"
+                ? "Generated resume for Alex"
+                : "Generated cover letter for Alex",
+            }));
+          });
+        }
+        if (operation === "generate") {
+          return response({
+            type: body.type,
+            content: body.type === "resume"
+              ? "Generated resume for Alex"
+              : "Generated cover letter for Alex",
+          });
+        }
+        return response({
+          matchScore: 87,
+          missingCritical: ["Kubernetes"],
+          missingPreferred: ["GraphQL"],
+          inferredIndustryGaps: ["Fintech"],
+        });
+      };
+      return true;
+    })()`,
+  );
+}
+
+async function setProviderMockModes(client, sessionId, modes) {
+  const encoded = JSON.stringify(modes);
+  await evaluate(
+    client,
+    sessionId,
+    `(() => {
+      if (!window.__providerMock) throw new Error("Provider mock is not installed.");
+      Object.assign(window.__providerMock, ${encoded});
+      return true;
+    })()`,
+  );
+}
+
+async function releaseDelayedGeneration(client, sessionId) {
+  await evaluate(
+    client,
+    sessionId,
+    `(() => {
+      if (!window.__providerMock?.releaseGenerate) {
+        throw new Error("No delayed generation is waiting for release.");
+      }
+      window.__providerMock.releaseGenerate();
+      window.__providerMock.releaseGenerate = null;
+      return true;
+    })()`,
+  );
+}
+
+async function readProviderRequests(client, sessionId) {
+  return evaluate(
+    client,
+    sessionId,
+    `window.__providerMock?.requests ?? []`,
+  );
+}
+
+async function readPageMarkup(client, sessionId) {
+  return evaluate(client, sessionId, "document.documentElement.outerHTML");
+}
+
+test("covers generation, ATS recovery, local association, and reload restoration", async () => {
+  const appPort = await getFreePort();
+  const appProcess = spawn(
+    "pnpm",
+    ["--filter", "@workspace/resume-tailoring", "run", "dev"],
+    {
+      env: {
+        ...process.env,
+        BASE_PATH: "/",
+        PORT: String(appPort),
+        NODE_ENV: "test",
+      },
+      detached: true,
+      stdio: "ignore",
+    },
+  );
+  const browserProfile = await mkdtemp(join(tmpdir(), "generation-ats-browser-"));
+  let browser;
+  let client;
+  let sessionId;
+  const consoleMessages = [];
+
+  try {
+    await waitForHttp(`http://127.0.0.1:${appPort}/`);
+    ({ browser, client, sessionId } = await launchBrowser(
+      `http://127.0.0.1:${appPort}/`,
+      browserProfile,
+    ));
+    client.listeners.set(
+      "Runtime.consoleAPICalled",
+      new Set([
+        (message) => {
+          if (message.sessionId !== sessionId) return;
+          consoleMessages.push(
+            (message.params.args ?? [])
+              .map((argument) => argument.value ?? argument.description ?? "")
+              .join(" "),
+          );
+        },
+      ]),
+    );
+
+    const sourceRecords = await seedSourceRecords(client, sessionId);
+    await reloadPage(client, sessionId);
+    await waitForTestId(client, sessionId, "select-active-profile");
+    await installProviderMock(client, sessionId);
+
+    // Configure the provider through the same transient settings path used by
+    // the product. The key is intentionally never persisted or rendered.
+    await clickTestId(client, sessionId, "link-settings");
+    await waitForTestId(client, sessionId, "input-api-key");
+    await setControlValue(client, sessionId, "input-api-key", TEST_API_KEY);
+    await clickTestId(client, sessionId, "button-save-settings");
+    await waitForPageText(client, sessionId, "Provider settings saved");
+    await clickTestId(client, sessionId, "link-back-workspace");
+    await waitForTestId(client, sessionId, "button-parse-job-description");
+
+    const activeProfile = await evaluate(
+      client,
+      sessionId,
+      `document.querySelector('[data-testid="select-active-profile"]')?.value`,
+    );
+    assert.equal(activeProfile, sourceRecords.profileId);
+    assert.deepEqual(
+      await readTextareas(client, sessionId),
+      {
+        resume: "Alex Candidate\nFrontend Engineer\nTypeScript and React",
+        jobDescription: "",
+      },
+    );
+
+    const jobDescription =
+      "Senior frontend engineer building reliable TypeScript and React products.";
+    await setTextarea(client, sessionId, "textarea-job-description", jobDescription);
+    await clickTestId(client, sessionId, "button-parse-job-description");
+    await waitForTestId(client, sessionId, "parsed-job-description");
+    await waitForTestIdText(
+      client,
+      sessionId,
+      "job-description-feedback",
+      "parsed and saved",
+    );
+
+    // Resume generation has a visible loading state before its mocked provider
+    // response is released.
+    await setProviderMockModes(client, sessionId, { generateMode: "loading" });
+    await clickTestId(client, sessionId, "button-generate-resume");
+    await waitForTestIdText(
+      client,
+      sessionId,
+      "button-generate-resume",
+      "Generating…",
+    );
+    await releaseDelayedGeneration(client, sessionId);
+    await waitForTestId(client, sessionId, "textarea-generated-resume");
+    await waitForTestIdText(
+      client,
+      sessionId,
+      "generation-feedback-resume",
+      "saved in this browser",
+    );
+
+    // Generated content is editable and must be explicitly saved before ATS.
+    await setControlValue(
+      client,
+      sessionId,
+      "textarea-generated-resume",
+      "Edited generated resume for Alex",
+    );
+    await clickTestId(client, sessionId, "button-save-generated-resume");
+    await waitForTestIdText(
+      client,
+      sessionId,
+      "generation-feedback-resume",
+      "edits were saved",
+    );
+
+    // Cover-letter generation exercises the provider error and the retry label.
+    await setProviderMockModes(client, sessionId, { generateMode: "failure" });
+    await clickTestId(client, sessionId, "button-generate-coverLetter");
+    await waitForTestIdText(
+      client,
+      sessionId,
+      "generation-feedback-coverLetter",
+      "Mock generation provider unavailable",
+    );
+    assert.equal(
+      (await evaluate(client, sessionId, "document.body.textContent"))?.includes(
+        RAW_UPSTREAM_PAYLOAD,
+      ),
+      false,
+    );
+
+    await setProviderMockModes(client, sessionId, { generateMode: "success" });
+    await waitForTestIdText(
+      client,
+      sessionId,
+      "button-generate-coverLetter",
+      "Retry cover letter",
+    );
+    await clickTestId(client, sessionId, "button-generate-coverLetter");
+    await waitForTestId(client, sessionId, "textarea-generated-coverLetter");
+    await setControlValue(
+      client,
+      sessionId,
+      "textarea-generated-coverLetter",
+      "Edited generated cover letter for Alex",
+    );
+    await clickTestId(client, sessionId, "button-save-generated-coverLetter");
+    await waitForTestIdText(
+      client,
+      sessionId,
+      "generation-feedback-coverLetter",
+      "edits were saved",
+    );
+
+    // ATS failure is recoverable; the success response renders bounded score
+    // metadata and keeps each gap category distinct.
+    await setProviderMockModes(client, sessionId, { atsMode: "failure" });
+    await clickTestId(client, sessionId, "button-analyze-ats-resume");
+    await waitForTestIdText(
+      client,
+      sessionId,
+      "ats-feedback-resume",
+      "Mock ATS provider unavailable",
+    );
+    await setProviderMockModes(client, sessionId, { atsMode: "success" });
+    await waitForTestIdText(
+      client,
+      sessionId,
+      "button-analyze-ats-resume",
+      "Retry ATS analysis",
+    );
+    await clickTestId(client, sessionId, "button-analyze-ats-resume");
+    await waitForTestId(client, sessionId, "ats-report");
+    await waitForTestIdText(
+      client,
+      sessionId,
+      "ats-feedback-resume",
+      "analysis saved",
+    );
+
+    assert.equal(
+      await evaluate(
+        client,
+        sessionId,
+        `document.querySelector('[data-testid="ats-report"] [role="progressbar"]')?.getAttribute("aria-valuenow")`,
+      ),
+      "87",
+    );
+    assert.equal(
+      await evaluate(
+        client,
+        sessionId,
+        `document.querySelector('[data-testid="ats-report"] [role="progressbar"]')?.getAttribute("aria-valuemin")`,
+      ),
+      "0",
+    );
+    assert.equal(
+      await evaluate(
+        client,
+        sessionId,
+        `document.querySelector('[data-testid="ats-report"] [role="progressbar"]')?.getAttribute("aria-valuemax")`,
+      ),
+      "100",
+    );
+    const resumeAtsText = await evaluate(
+      client,
+      sessionId,
+      `document.querySelector('[data-testid="ats-panel-resume"]')?.textContent`,
+    );
+    assert.match(resumeAtsText, /Kubernetes/);
+    assert.match(resumeAtsText, /Required keyword/);
+    assert.match(resumeAtsText, /GraphQL/);
+    assert.match(resumeAtsText, /Preferred keyword/);
+    assert.match(resumeAtsText, /Fintech/);
+    assert.match(resumeAtsText, /Industry signal/);
+    assert.equal(
+      await evaluate(
+        client,
+        sessionId,
+        `document.querySelector('[data-testid="ats-gap-group-critical"]')?.className.includes("border-accent")`,
+      ),
+      true,
+    );
+
+    // A second report proves the ATS association is per generated type, not a
+    // single report shared by both output cards.
+    await clickTestId(client, sessionId, "button-analyze-ats-coverLetter");
+    await waitForTestId(client, sessionId, "ats-report");
+    await waitForTestIdText(
+      client,
+      sessionId,
+      "ats-feedback-coverLetter",
+      "analysis saved",
+    );
+
+    const requests = await readProviderRequests(client, sessionId);
+    assert.ok(
+      requests.some(
+        (request) =>
+          request.operation === "generate" &&
+          request.body.type === "resume" &&
+          request.body.apiKey === TEST_API_KEY,
+      ),
+    );
+    assert.ok(
+      requests.some(
+        (request) =>
+          request.operation === "generate" &&
+          request.body.type === "coverLetter",
+      ),
+    );
+    assert.ok(requests.some((request) => request.operation === "ats"));
+
+    const markupBeforeReload = await readPageMarkup(client, sessionId);
+    assert.equal(markupBeforeReload.includes(TEST_API_KEY), false);
+    assert.equal(markupBeforeReload.includes(RAW_UPSTREAM_PAYLOAD), false);
+    assert.equal(
+      consoleMessages.some(
+        (message) =>
+          message.includes(TEST_API_KEY) ||
+          message.includes(RAW_UPSTREAM_PAYLOAD),
+      ),
+      false,
+      "credentials and raw upstream payloads must not reach browser logs",
+    );
+
+    // Both saved generation records and their associated ATS reports restore
+    // from IndexedDB after a real page reload.
+    await reloadPage(client, sessionId, {
+      resumeText: "Alex Candidate\nFrontend Engineer\nTypeScript and React",
+      jobDescriptionText: jobDescription,
+    });
+    await waitForTestId(client, sessionId, "textarea-generated-resume");
+    await waitForTestId(client, sessionId, "textarea-generated-coverLetter");
+    assert.equal(
+      await readGeneratedValue(client, sessionId, "resume"),
+      "Edited generated resume for Alex",
+    );
+    assert.equal(
+      await readGeneratedValue(client, sessionId, "coverLetter"),
+      "Edited generated cover letter for Alex",
+    );
+    await waitForTestIdText(
+      client,
+      sessionId,
+      "ats-panel-resume",
+      "Saved locally",
+    );
+    await waitForTestIdText(
+      client,
+      sessionId,
+      "ats-panel-coverLetter",
+      "Saved locally",
+    );
+    const restoredMarkup = await readPageMarkup(client, sessionId);
+    assert.equal(restoredMarkup.includes(TEST_API_KEY), false);
+    assert.equal(restoredMarkup.includes(RAW_UPSTREAM_PAYLOAD), false);
+  } finally {
+    await client?.close();
+    await stopProcess(browser);
+    await stopProcess(appProcess);
+    await rm(browserProfile, {
+      recursive: true,
+      force: true,
+      maxRetries: 10,
+      retryDelay: 100,
+    });
+  }
 });
