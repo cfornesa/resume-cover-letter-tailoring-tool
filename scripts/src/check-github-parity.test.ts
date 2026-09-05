@@ -1,21 +1,29 @@
 import assert from "node:assert/strict";
+import { spawnSync } from "node:child_process";
 import { test } from "node:test";
+import { dirname, resolve } from "node:path";
+import { fileURLToPath } from "node:url";
 import type { ReplitConnectors } from "@replit/connectors-sdk";
 import {
   checkEntrypoint,
   compareSnapshots,
+  createGithubClient,
   decodeBase64Content,
   gitBlobSha,
   snapshotRemote,
+  type GithubClient,
   type RemoteSnapshot,
   type WorkspaceSnapshot,
 } from "./check-github-parity.js";
 
 const repository = { owner: "owner", name: "repository" };
 
-function connectorFor(
-  response: { ok: boolean; status?: number; statusText?: string; body: unknown },
-): ReplitConnectors {
+function connectorFor(response: {
+  ok: boolean;
+  status?: number;
+  statusText?: string;
+  body: unknown;
+}): ReplitConnectors {
   return {
     proxy: async () => ({
       ok: response.ok,
@@ -26,15 +34,94 @@ function connectorFor(
   } as unknown as ReplitConnectors;
 }
 
+test("selects the local connector outside Actions and the fetch client in Actions", async () => {
+  const localCalls: unknown[][] = [];
+  const localClient: GithubClient = {
+    proxy: async (...args) => {
+      localCalls.push(args);
+      return new Response("{}", { status: 200 });
+    },
+  };
+  const localSelected = createGithubClient(
+    { GITHUB_ACTIONS: "false", GITHUB_TOKEN: "ci-token" },
+    { localClient },
+  );
+
+  assert.equal(localSelected, localClient);
+  await localSelected.proxy("github", "/local");
+  assert.deepEqual(localCalls, [["github", "/local"]]);
+
+  const requests: Array<{ input: string; init?: RequestInit }> = [];
+  const actionsSelected = createGithubClient(
+    { GITHUB_ACTIONS: "true", GITHUB_TOKEN: " ci-token " },
+    {
+      localClient,
+      fetchImplementation: async (input, init) => {
+        requests.push({ input: String(input), init });
+        return new Response("{}", { status: 200 });
+      },
+    },
+  );
+
+  assert.notEqual(actionsSelected, localClient);
+  await actionsSelected.proxy("github", "/ci");
+  assert.equal(requests.length, 1);
+});
+
+test("sends only GitHub API headers plus the short-lived CI bearer token", async () => {
+  let request: { input: string; init?: RequestInit } | undefined;
+  const client = createGithubClient(
+    { GITHUB_ACTIONS: "true", GITHUB_TOKEN: "ci-token" },
+    {
+      fetchImplementation: async (input, init) => {
+        request = { input: String(input), init };
+        return new Response("{}", { status: 200 });
+      },
+    },
+  );
+
+  await client.proxy("github", "/repos/owner/repository/git/trees/main");
+
+  assert.deepEqual(request, {
+    input: "https://api.github.com/repos/owner/repository/git/trees/main",
+    init: {
+      headers: {
+        Accept: "application/vnd.github+json",
+        "X-GitHub-Api-Version": "2022-11-28",
+        Authorization: "Bearer ci-token",
+      },
+    },
+  });
+});
+
+test("missing CI credentials fail with a nonzero result without leaking credentials", () => {
+  const scriptsRoot = resolve(dirname(fileURLToPath(import.meta.url)), "..");
+  const parityScript = resolve(scriptsRoot, "src/check-github-parity.ts");
+  const result = spawnSync("pnpm", ["exec", "tsx", parityScript], {
+    cwd: scriptsRoot,
+    encoding: "utf8",
+    env: {
+      ...process.env,
+      GITHUB_ACTIONS: "true",
+      GITHUB_TOKEN: "",
+    },
+  });
+  const output = `${result.stdout}${result.stderr}`;
+
+  assert.equal(result.status, 2);
+  assert.match(
+    output,
+    /GITHUB_TOKEN is required when parity runs in GitHub Actions/,
+  );
+  assert.doesNotMatch(output, /Bearer|Authorization|ci-token/);
+});
+
 function workspaceSnapshot(
   entries: Array<[string, string]>,
 ): WorkspaceSnapshot {
   return {
     files: new Map(
-      entries.map(([path, sha]) => [
-        path,
-        { bytes: Buffer.from(path), sha },
-      ]),
+      entries.map(([path, sha]) => [path, { bytes: Buffer.from(path), sha }]),
     ),
     unreadable: new Map(),
   };

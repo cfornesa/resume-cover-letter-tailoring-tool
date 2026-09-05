@@ -45,7 +45,17 @@ type Options = {
   entrypoints: string[];
 };
 
-type GithubClient = Pick<ReplitConnectors, "proxy">;
+export type GithubClient = Pick<ReplitConnectors, "proxy">;
+
+type GithubClientEnvironment = {
+  GITHUB_ACTIONS?: string;
+  GITHUB_TOKEN?: string;
+};
+
+type GithubClientDependencies = {
+  localClient?: GithubClient;
+  fetchImplementation?: typeof fetch;
+};
 
 export type WorkspaceFile = {
   bytes: Buffer;
@@ -244,10 +254,7 @@ function safeErrorPath(path: string): string {
   return path.replaceAll(/[\r\n\t]/g, " ");
 }
 
-async function githubJson<T>(
-  client: GithubClient,
-  path: string,
-): Promise<T> {
+async function githubJson<T>(client: GithubClient, path: string): Promise<T> {
   const response = await client.proxy(GITHUB_CONNECTOR, path, {
     headers: GITHUB_HEADERS,
   });
@@ -266,19 +273,27 @@ async function githubJson<T>(
   }
 }
 
-function createGithubClient(): GithubClient {
-  if (process.env.GITHUB_ACTIONS !== "true") {
-    return new ReplitConnectors();
+export function createGithubClient(
+  environment: GithubClientEnvironment = process.env,
+  dependencies: GithubClientDependencies = {},
+): GithubClient {
+  if (environment.GITHUB_ACTIONS !== "true") {
+    return dependencies.localClient ?? new ReplitConnectors();
   }
 
-  const token = process.env.GITHUB_TOKEN?.trim();
+  const token = environment.GITHUB_TOKEN?.trim();
   if (!token) {
-    throw new Error("GITHUB_TOKEN is required when parity runs in GitHub Actions.");
+    throw new Error(
+      "GITHUB_TOKEN is required when parity runs in GitHub Actions.",
+    );
   }
 
+  // fetchImplementation and localClient are injectable only for deterministic
+  // transport tests; production calls use the global fetch and SDK client.
+  const fetchImplementation = dependencies.fetchImplementation ?? fetch;
   return {
     proxy: async (_connectorName, path) =>
-      fetch(`https://api.github.com${path}`, {
+      fetchImplementation(`https://api.github.com${path}`, {
         headers: {
           ...GITHUB_HEADERS,
           Authorization: `Bearer ${token}`,
