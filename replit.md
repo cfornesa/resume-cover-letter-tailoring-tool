@@ -6,6 +6,7 @@ An application skeleton for tailoring resumes and cover letters to job descripti
 
 - Canonical GitHub repository: https://github.com/cfornesa/resume-cover-letter-tailoring-tool
 - `pnpm test` — run the Node.js smoke-test suite
+- `pnpm run github:parity` — compare unignored workspace files with the canonical GitHub branch
 - `pnpm --filter @workspace/api-server run dev` — run the API server
 - `pnpm --filter @workspace/resume-tailoring run dev` — run the React frontend
 - `pnpm run typecheck` — full typecheck across all packages
@@ -54,3 +55,30 @@ The planned product helps users tailor resumes and cover letters to a job descri
 ## Pointers
 
 - See the `pnpm-workspace` skill for workspace structure, TypeScript setup, and package details
+
+## GitHub parity checks
+
+Before declaring a repository sync complete, run:
+
+```sh
+pnpm run github:parity
+```
+
+The command uses the installed GitHub integration, so it does not require a
+token argument and never prints credentials. It compares every tracked or
+unignored workspace file with the recursive GitHub tree, calculates Git blob
+SHAs from the current file bytes, and reports missing, extra, unreadable, and
+stale paths. It also fetches the two static HTML entrypoints through the
+Contents API and performs an exact byte comparison after safely removing
+base64 whitespace.
+
+Useful overrides:
+
+```sh
+pnpm run github:parity -- --ref feature/my-branch
+pnpm run github:parity -- --repo owner/repository --entrypoint path/to/index.html
+```
+
+The command exits nonzero whenever parity cannot be established or any
+reported path/entrypoint differs. A successful branch push alone is not proof
+of parity; resolve the reported paths and rerun the check.

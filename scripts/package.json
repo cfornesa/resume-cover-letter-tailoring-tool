@@ -4,6 +4,7 @@
   "private": true,
   "type": "module",
   "scripts": {
+    "github:parity": "tsx ./src/check-github-parity.ts",
     "hello": "tsx ./src/hello.ts",
     "typecheck": "tsc -p tsconfig.json --noEmit"
   },
