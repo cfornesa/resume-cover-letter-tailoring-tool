@@ -80,6 +80,11 @@ bytes, and reports missing, extra, unreadable, and stale paths. It also fetches
 the two static HTML entrypoints through the Contents API and performs an exact
 byte comparison after safely removing base64 whitespace.
 
+Root-level `attached_assets/` is reserved for transient Replit chat uploads and
+is ignored by `.gitignore`, so untracked screenshots and other uploaded
+attachments do not create false parity failures. Intentionally tracked project
+assets remain part of the comparison and still report drift.
+
 Useful overrides:
 
 ```sh

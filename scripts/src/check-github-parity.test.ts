@@ -15,6 +15,7 @@ import {
   githubParityExitCode,
   gitBlobSha,
   publishGithubSummary,
+  snapshotWorkspace,
   snapshotRemote,
   validateParityWorkflowPath,
   type GithubClient,
@@ -92,6 +93,64 @@ test("reports when the parity workflow is missing from the required path", async
     await assert.rejects(
       validateParityWorkflowPath(repositoryRoot),
       /GitHub parity workflow is required at \.github\/workflows\/github-parity\.yml/,
+    );
+  } finally {
+    await rm(repositoryRoot, { recursive: true, force: true });
+  }
+});
+
+test("excludes transient Replit chat uploads while retaining real untracked files", async () => {
+  const projectRoot = resolve(dirname(fileURLToPath(import.meta.url)), "../..");
+  const repositoryRoot = await mkdtemp(
+    join(tmpdir(), "github-parity-attachments-"),
+  );
+  const gitInit = spawnSync("git", ["init", "--quiet"], {
+    cwd: repositoryRoot,
+    encoding: "utf8",
+  });
+
+  try {
+    assert.equal(gitInit.status, 0, gitInit.stderr);
+    await writeFile(
+      join(repositoryRoot, ".gitignore"),
+      await readFile(join(projectRoot, ".gitignore"), "utf8"),
+    );
+    await mkdir(join(repositoryRoot, "attached_assets"), { recursive: true });
+    await writeFile(
+      join(repositoryRoot, "attached_assets", "chat-upload.png"),
+      "transient attachment",
+    );
+    await writeFile(
+      join(repositoryRoot, "real-project-drift.txt"),
+      "untracked project file",
+    );
+
+    const workspace = await snapshotWorkspace(repositoryRoot);
+
+    assert.equal(workspace.files.has("attached_assets/chat-upload.png"), false);
+    assert.equal(workspace.files.has("real-project-drift.txt"), true);
+    assert.equal(
+      [...workspace.unreadable.keys()].some((path) =>
+        path.startsWith("attached_assets/"),
+      ),
+      false,
+    );
+
+    const comparison = compareSnapshots(workspace, {
+      files: new Map([
+        [".gitignore", workspace.files.get(".gitignore")?.sha ?? ""],
+      ]),
+      unsupported: [],
+    });
+    assert.deepEqual(comparison.missingOnGitHub, ["real-project-drift.txt"]);
+    assert.equal(
+      githubParityExitCode({
+        ...comparison,
+        unreadable: [...workspace.unreadable.keys()],
+        unsupported: [],
+        byteCheckFailures: [],
+      }),
+      1,
     );
   } finally {
     await rm(repositoryRoot, { recursive: true, force: true });

@@ -276,7 +276,7 @@ async function readWorkspaceBytes(
   return readFile(absolutePath);
 }
 
-async function snapshotWorkspace(
+export async function snapshotWorkspace(
   repositoryRoot: string,
 ): Promise<WorkspaceSnapshot> {
   const files = new Map<string, WorkspaceFile>();
