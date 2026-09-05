@@ -40,5 +40,36 @@ jobs:
         env:
           GITHUB_TOKEN: ${{ github.token }}
         run: |
+          set -euo pipefail
           test -n "$GITHUB_STEP_SUMMARY"
-          pnpm run github:parity:ci
+          test -n "$GITHUB_REPOSITORY"
+          test -n "$GITHUB_SHA"
+          pnpm run github:parity:ci -- \
+            --repo "$GITHUB_REPOSITORY" \
+            --summary "$GITHUB_STEP_SUMMARY"
+          node - "$GITHUB_STEP_SUMMARY" <<'NODE'
+          const { readFileSync } = require("node:fs");
+
+          const summary = readFileSync(process.argv[2], "utf8")
+            .replace(/\s+/g, " ")
+            .trim();
+          const categories = [
+            "Missing on GitHub",
+            "Extra in GitHub",
+            "Mismatched Git blob SHAs",
+            "Unreadable workspace paths",
+            "Unsupported GitHub tree entries",
+            "Byte-check failures",
+          ];
+          const expected = [
+            "## GitHub parity",
+            "**Result: passed**",
+            ...categories.flatMap((title) => [`### ${title}`, "_None._"]),
+          ].join(" ");
+
+          if (summary !== expected) {
+            console.error("GitHub parity did not publish the expected clean summary.");
+            console.error(readFileSync(process.argv[2], "utf8"));
+            process.exit(1);
+          }
+          NODE
