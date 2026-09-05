@@ -29,6 +29,7 @@ import {
   createProfile,
   createResume,
   deleteJobDescription,
+  deleteGeneration,
   deleteProfile,
   deleteResume,
   getWorkspaceDraft,
@@ -60,6 +61,7 @@ type DeleteTarget =
   | { kind: 'profile'; record: Profile }
   | { kind: 'resume'; record: Resume }
   | { kind: 'job'; record: JobDescription }
+  | { kind: 'generation'; record: Generation }
   | undefined;
 
 const emptyProfile: ProfileFormState = {
@@ -455,16 +457,30 @@ function ConfirmDelete({
   if (!target) return null;
   const isProfile = target.kind === 'profile';
   const isJob = target.kind === 'job';
+  const isGeneration = target.kind === 'generation';
   const relatedLabel = isProfile
     ? `${relatedResumes} resume${relatedResumes === 1 ? '' : 's'} and ${relatedGenerations} generated result${relatedGenerations === 1 ? '' : 's'}`
     : `${relatedGenerations} generated result${relatedGenerations === 1 ? '' : 's'}`;
+  const itemLabel = isProfile
+    ? target.record.name
+    : isJob
+      ? excerpt(target.record.jdText, 52)
+      : isGeneration
+        ? target.record.type === 'coverLetter'
+          ? 'this cover letter'
+          : 'this tailored resume'
+        : 'this saved resume';
   return (
-    <Modal title={`Delete ${isProfile ? 'profile' : isJob ? 'job description' : 'resume'}?`} onClose={onCancel}>
+    <Modal title={`Delete ${isProfile ? 'profile' : isJob ? 'job description' : isGeneration ? 'generated result' : 'resume'}?`} onClose={onCancel}>
       <div className="grid gap-4">
         <p className="text-sm leading-6 text-muted-foreground">
-          You are about to permanently remove <strong className="text-foreground">{isProfile ? target.record.name : isJob ? excerpt(target.record.jdText, 52) : 'this saved resume'}</strong> from this browser.
+          You are about to permanently remove <strong className="text-foreground">{itemLabel}</strong> from this browser.
         </p>
-        {isProfile || isJob ? (
+        {isGeneration ? (
+          <div className="rounded-xl border border-border bg-secondary/50 p-4 text-sm leading-6 text-muted-foreground">
+            This removes only this generated result. Your profile, saved resume, job description, and active workspace content stay available and unchanged.
+          </div>
+        ) : isProfile || isJob ? (
           <div className="rounded-xl border border-destructive/20 bg-destructive/5 p-4 text-sm leading-6 text-destructive">
             This also removes {relatedLabel}. {isProfile ? 'Other job descriptions stay available.' : 'The linked job description stays available.'}
           </div>
@@ -576,6 +592,8 @@ export function LibraryPage() {
       } else if (kind === 'job') {
         await deleteJobDescription(record.id);
         if (draft?.jdId === record.id) await saveWorkspaceDraft({ jdId: null, jobDescriptionText: '' });
+      } else if (kind === 'generation') {
+        await deleteGeneration(record.id);
       }
       setDeleteTarget(undefined);
       await refresh();
@@ -654,7 +672,7 @@ export function LibraryPage() {
                 const resultCount = generations.filter((generation) => generation.jdId === job.id).length;
                  return <LibraryRow key={job.id} icon={<History className="h-4 w-4" />} title={`${job.parsedResult.industry} · ${job.parsedResult.seniorityLevel}`} meta={`Saved ${dateLabel(job.createdAt)} · ${job.parsedResult.requiredKeywords.length} required keywords · ${resultCount} result${resultCount === 1 ? '' : 's'}`} description={excerpt(job.jdText)} actions={<RecordActions itemLabel={`job description for ${job.parsedResult.industry}`} onUse={() => void useJob(job)} onDelete={() => setDeleteTarget({ kind: 'job', record: job })} />} />;
               })}
-               {tab === 'generations' && generations.map((generation) => <LibraryRow key={generation.id} icon={<Check className="h-4 w-4" />} title={`${generation.type === 'coverLetter' ? 'Cover letter' : 'Tailored resume'} · ${profileById.get(generation.profileId)?.name ?? 'Unlinked profile'}`} meta={`Generated ${dateLabel(generation.createdAt)} · ${jobById.get(generation.jdId)?.parsedResult.industry ?? 'Saved role'}`} description={excerpt(generation.content)} actions={<RecordActions itemLabel={`${generation.type === 'coverLetter' ? 'cover letter' : 'tailored resume'} for ${profileById.get(generation.profileId)?.name ?? 'unlinked profile'}`} onUse={() => void useGeneration(generation)} />} />)}
+               {tab === 'generations' && generations.map((generation) => <LibraryRow key={generation.id} icon={<Check className="h-4 w-4" />} title={`${generation.type === 'coverLetter' ? 'Cover letter' : 'Tailored resume'} · ${profileById.get(generation.profileId)?.name ?? 'Unlinked profile'}`} meta={`Generated ${dateLabel(generation.createdAt)} · ${jobById.get(generation.jdId)?.parsedResult.industry ?? 'Saved role'}`} description={excerpt(generation.content)} actions={<RecordActions itemLabel={`${generation.type === 'coverLetter' ? 'cover letter' : 'tailored resume'} for ${profileById.get(generation.profileId)?.name ?? 'unlinked profile'}`} onUse={() => void useGeneration(generation)} onDelete={() => setDeleteTarget({ kind: 'generation', record: generation })} />} />)}
               {((tab === 'profiles' && profiles.length === 0) || (tab === 'resumes' && resumes.length === 0) || (tab === 'jobs' && jobs.length === 0) || (tab === 'generations' && generations.length === 0)) && (
                 <div className="rounded-xl border border-dashed border-border p-8 text-center">
                   <p className="font-serif text-xl font-semibold">Nothing saved here yet.</p>
