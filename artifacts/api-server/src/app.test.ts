@@ -225,6 +225,127 @@ test("maps generation provider failures to safe retryable statuses", async () =>
   );
 });
 
+test("validates ATS requests before provider calls and persists only normalized reports", async () => {
+  const calls: string[] = [];
+  const baseAdapter = createDeterministicTestAdapter("openai");
+  const registry = new ProviderAdapterRegistry([
+    {
+      ...baseAdapter,
+      checkAts(request) {
+        calls.push(request.generatedContent);
+        return {
+          matchScore: 86,
+          missingCritical: ["Docker"],
+          missingPreferred: ["GraphQL"],
+          inferredIndustryGaps: ["Platform engineering"],
+        };
+      },
+    },
+  ]);
+  const request = {
+    generatedContent: "Tailored resume content.",
+    parsedJD: {
+      requiredKeywords: ["TypeScript", "Docker"],
+      preferredKeywords: ["GraphQL"],
+      industry: "Technology",
+      seniorityLevel: "Senior",
+    },
+    provider: "openai",
+    apiKey: "secret-request-credential",
+  } as const;
+
+  await withServer(
+    createServer(createApp(createProductRouter(registry))),
+    async (baseUrl) => {
+      const invalid = await post(
+        baseUrl,
+        "/api/ats-check",
+        JSON.stringify({ ...request, unexpected: true }),
+      );
+      assert.equal(invalid.status, 400);
+      assert.deepEqual(calls, []);
+      assert.doesNotMatch(invalid.body, /secret-request-credential/);
+
+      const response = await post(
+        baseUrl,
+        "/api/ats-check",
+        JSON.stringify(request),
+      );
+      assert.equal(response.status, 200);
+      assert.deepEqual(JSON.parse(response.body), {
+        matchScore: 86,
+        missingCritical: ["Docker"],
+        missingPreferred: ["GraphQL"],
+        inferredIndustryGaps: ["Platform engineering"],
+      });
+      assert.deepEqual(calls, [request.generatedContent]);
+      assert.doesNotMatch(response.body, /secret-request-credential/);
+    },
+  );
+});
+
+test("maps invalid ATS provider output and provider failures to safe errors", async () => {
+  const baseAdapter = createDeterministicTestAdapter("openai");
+  const invalidResponseRegistry = new ProviderAdapterRegistry([
+    {
+      ...baseAdapter,
+      checkAts: () => ({
+        matchScore: 101,
+        missingCritical: [],
+        missingPreferred: [],
+        inferredIndustryGaps: [],
+      }),
+    },
+  ]);
+  const request = {
+    generatedContent: "Tailored resume content.",
+    parsedJD: {
+      requiredKeywords: ["TypeScript"],
+      preferredKeywords: [],
+      industry: "Technology",
+      seniorityLevel: "Senior",
+    },
+    provider: "openai",
+    apiKey: "secret-request-credential",
+  };
+
+  await withServer(
+    createServer(createApp(createProductRouter(invalidResponseRegistry))),
+    async (baseUrl) => {
+      const invalidResponse = await post(
+        baseUrl,
+        "/api/ats-check",
+        JSON.stringify(request),
+      );
+      assert.equal(invalidResponse.status, 502);
+      assert.doesNotMatch(invalidResponse.body, /101|secret-request-credential/);
+    },
+  );
+
+  const failingRegistry = new ProviderAdapterRegistry([
+    {
+      ...baseAdapter,
+      checkAts: () => {
+        throw providerError("openai", "timeout", true);
+      },
+    },
+  ]);
+
+  await withServer(
+    createServer(createApp(createProductRouter(failingRegistry))),
+    async (baseUrl) => {
+      const failure = await post(
+        baseUrl,
+        "/api/ats-check",
+        JSON.stringify(request),
+      );
+      assert.equal(failure.status, 504);
+      assert.equal(JSON.parse(failure.body).error.code, "provider_error");
+      assert.doesNotMatch(failure.body, /secret-request-credential/);
+    },
+  );
+});
+
 test("maps malformed JSON and oversized bodies to safe errors", async () => {
   await withServer(createServer(createApp()), async (baseUrl) => {
     const malformed = await post(baseUrl, "/api/parse-jd", '{"jdText":');

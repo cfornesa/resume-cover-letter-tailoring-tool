@@ -14,14 +14,18 @@ import { LibraryPage } from '@/components/library-page';
 import {
   useHealthCheck,
   useGenerateContent,
+  useCheckAts,
   useParseJobDescription,
 } from '@workspace/api-client-react';
 import {
+  AtsCheckRequestSchema,
+  AtsReportSchema,
   GeneratedContentSchema,
   GenerateRequestSchema,
   ParsedJobDescriptionSchema,
   ParseJobDescriptionRequestSchema,
   ResumePasteInputSchema,
+  type AtsReport,
   type Generation,
   type GenerationType,
   type ParsedJobDescription,
@@ -127,6 +131,14 @@ function Home() {
       >
     >
   >({});
+  const [atsFeedback, setAtsFeedback] = useState<
+    Partial<
+      Record<
+        GenerationType,
+        { kind: 'success' | 'error'; message: string }
+      >
+    >
+  >({});
   const [jobDescriptionFeedback, setJobDescriptionFeedback] = useState<{
     kind: 'success' | 'error';
     message: string;
@@ -146,6 +158,10 @@ function Home() {
   const jobDescriptionInteractionRef = useRef(false);
   const parseAttemptRef = useRef(0);
   const generationAttemptRef = useRef<Record<GenerationType, number>>({
+    resume: 0,
+    coverLetter: 0,
+  });
+  const atsAttemptRef = useRef<Record<GenerationType, number>>({
     resume: 0,
     coverLetter: 0,
   });
@@ -172,6 +188,8 @@ function Home() {
   const parseJobDescriptionMutation = useParseJobDescription();
   const resumeGenerationMutation = useGenerateContent();
   const coverLetterGenerationMutation = useGenerateContent();
+  const resumeAtsMutation = useCheckAts();
+  const coverLetterAtsMutation = useCheckAts();
 
   useEffect(() => {
     let mounted = true;
@@ -377,6 +395,7 @@ function Home() {
     setResumeFeedback(undefined);
     setGeneratedDrafts({});
     setGenerationFeedback({});
+    setAtsFeedback({});
     latestDraftRef.current = {
       profileId: latestDraftRef.current.profileId,
       resumeId: latestDraftRef.current.resumeId,
@@ -392,6 +411,7 @@ function Home() {
     setJobDescriptionFeedback(undefined);
     setGeneratedDrafts({});
     setGenerationFeedback({});
+    setAtsFeedback({});
     latestDraftRef.current = {
       profileId: latestDraftRef.current.profileId,
       resumeId: latestDraftRef.current.resumeId,
@@ -408,6 +428,7 @@ function Home() {
     setResumeFeedback(undefined);
     setGeneratedDrafts({});
     setGenerationFeedback({});
+    setAtsFeedback({});
     latestDraftRef.current = {
       profileId: profileId || undefined,
       resumeId: undefined,
@@ -592,6 +613,11 @@ function Home() {
       if (generationAttemptRef.current[type] !== attempt) return;
       setGenerations((current) => [record, ...current]);
       setGeneratedDrafts((current) => ({ ...current, [type]: record.content }));
+      setAtsFeedback((current) => {
+        const next = { ...current };
+        delete next[type];
+        return next;
+      });
       setGenerationFeedback((current) => ({
         ...current,
         [type]: {
@@ -615,12 +641,114 @@ function Home() {
     }
   };
 
+  const analyzeAts = async (type: GenerationType) => {
+    const providerSettings =
+      providerSettingsStore.getTransientProviderRequestSettings();
+    const record = generationRecord(type);
+    const generatedContent = generatedDrafts[type]?.trim();
+
+    if (!providerSettings) {
+      setAtsFeedback((current) => ({
+        ...current,
+        [type]: {
+          kind: 'error',
+          message:
+            'Add a provider API key in Settings before analyzing ATS fit.',
+        },
+      }));
+      return;
+    }
+    if (!record || !generatedContent || !parsedJobDescription) {
+      setAtsFeedback((current) => ({
+        ...current,
+        [type]: {
+          kind: 'error',
+          message:
+            'Generate and save a draft before requesting ATS analysis.',
+        },
+      }));
+      return;
+    }
+    if (record.content !== generatedContent) {
+      setAtsFeedback((current) => ({
+        ...current,
+        [type]: {
+          kind: 'error',
+          message: 'Save your draft edits before analyzing ATS fit.',
+        },
+      }));
+      return;
+    }
+
+    const parsedRequest = AtsCheckRequestSchema.safeParse({
+      generatedContent,
+      parsedJD: parsedJobDescription,
+      ...providerSettings,
+    });
+    if (!parsedRequest.success) {
+      setAtsFeedback((current) => ({
+        ...current,
+        [type]: {
+          kind: 'error',
+          message:
+            parsedRequest.error.issues[0]?.message ??
+            'Check the draft and job description before analyzing ATS fit.',
+        },
+      }));
+      return;
+    }
+
+    const attempt = atsAttemptRef.current[type] + 1;
+    atsAttemptRef.current[type] = attempt;
+    setAtsFeedback((current) => {
+      const next = { ...current };
+      delete next[type];
+      return next;
+    });
+    const mutation =
+      type === 'resume' ? resumeAtsMutation : coverLetterAtsMutation;
+
+    try {
+      const response = await mutation.mutateAsync({ data: parsedRequest.data });
+      if (atsAttemptRef.current[type] !== attempt) return;
+      const report = AtsReportSchema.parse(response);
+      const saved = await updateGeneration(record.id, { atsReport: report });
+      if (atsAttemptRef.current[type] !== attempt) return;
+      setGenerations((current) =>
+        current.map((item) => (item.id === saved.id ? saved : item)),
+      );
+      setAtsFeedback((current) => ({
+        ...current,
+        [type]: {
+          kind: 'success',
+          message: 'ATS analysis saved with this draft in your browser.',
+        },
+      }));
+      setStorageError(false);
+    } catch (caught) {
+      if (atsAttemptRef.current[type] !== attempt) return;
+      setAtsFeedback((current) => ({
+        ...current,
+        [type]: {
+          kind: 'error',
+          message: safeProviderErrorMessage(
+            caught,
+            'ATS analysis could not be completed. Your draft is still here to retry.',
+          ),
+        },
+      }));
+    }
+  };
+
   const saveGeneratedEdit = async (type: GenerationType) => {
     const record = generationRecord(type);
     const content = generatedDrafts[type]?.trim();
     if (!record || !content) return;
     try {
-      const saved = await updateGeneration(record.id, { content });
+      const saved = await updateGeneration(record.id, {
+        content,
+        atsReport: record.content === content ? record.atsReport : undefined,
+      });
       setGenerations((current) =>
         current.map((item) => (item.id === saved.id ? saved : item)),
       );
@@ -656,6 +784,11 @@ function Home() {
       delete next[type];
       return next;
     });
+    setAtsFeedback((current) => {
+      const next = { ...current };
+      delete next[type];
+      return next;
+    });
   };
 
   const cancelJobDescriptionParse = () => {
@@ -676,6 +809,7 @@ function Home() {
     setJobDescriptionFeedback(undefined);
     setGeneratedDrafts({});
     setGenerationFeedback({});
+    setAtsFeedback({});
     jobDescriptionInteractionRef.current = true;
     try {
       await saveWorkspaceDraft({
@@ -774,6 +908,7 @@ function Home() {
         : {}),
     });
     setGenerationFeedback({});
+    setAtsFeedback({});
     setJobDescriptionFeedback({
       kind: 'success',
       message: 'Saved job description restored.',
@@ -1237,11 +1372,18 @@ function Home() {
                 jobPresent={Boolean(jobDescriptionId && parsedJobDescription)}
                 resumeResult={generatedDrafts.resume}
                 coverLetterResult={generatedDrafts.coverLetter}
+                resumeGeneration={generationRecord('resume')}
+                coverLetterGeneration={generationRecord('coverLetter')}
                 resumeFeedback={generationFeedback.resume}
                 coverLetterFeedback={generationFeedback.coverLetter}
+                resumeAtsFeedback={atsFeedback.resume}
+                coverLetterAtsFeedback={atsFeedback.coverLetter}
                 resumeLoading={resumeGenerationMutation.isPending}
                 coverLetterLoading={coverLetterGenerationMutation.isPending}
+                resumeAtsLoading={resumeAtsMutation.isPending}
+                coverLetterAtsLoading={coverLetterAtsMutation.isPending}
                 onGenerate={generate}
+                onAnalyzeAts={analyzeAts}
                 onEdit={(type, value) =>
                   setGeneratedDrafts((current) => ({
                     ...current,
@@ -1382,11 +1524,18 @@ function OutputCard({
   jobPresent,
   resumeResult,
   coverLetterResult,
+  resumeGeneration,
+  coverLetterGeneration,
   resumeFeedback,
   coverLetterFeedback,
+  resumeAtsFeedback,
+  coverLetterAtsFeedback,
   resumeLoading,
   coverLetterLoading,
+  resumeAtsLoading,
+  coverLetterAtsLoading,
   onGenerate,
+  onAnalyzeAts,
   onEdit,
   onSave,
   onReset,
@@ -1396,11 +1545,18 @@ function OutputCard({
   jobPresent: boolean;
   resumeResult?: string;
   coverLetterResult?: string;
+  resumeGeneration?: Generation;
+  coverLetterGeneration?: Generation;
   resumeFeedback?: { kind: 'success' | 'error'; message: string };
   coverLetterFeedback?: { kind: 'success' | 'error'; message: string };
+  resumeAtsFeedback?: { kind: 'success' | 'error'; message: string };
+  coverLetterAtsFeedback?: { kind: 'success' | 'error'; message: string };
   resumeLoading: boolean;
   coverLetterLoading: boolean;
+  resumeAtsLoading: boolean;
+  coverLetterAtsLoading: boolean;
   onGenerate: (type: GenerationType) => Promise<void>;
+  onAnalyzeAts: (type: GenerationType) => Promise<void>;
   onEdit: (type: GenerationType, value: string) => void;
   onSave: (type: GenerationType) => Promise<void>;
   onReset: (type: GenerationType) => void;
@@ -1411,8 +1567,11 @@ function OutputCard({
     type: GenerationType,
     label: string,
     result: string | undefined,
+    generation: Generation | undefined,
     feedback: { kind: 'success' | 'error'; message: string } | undefined,
     loading: boolean,
+    atsFeedback: { kind: 'success' | 'error'; message: string } | undefined,
+    atsLoading: boolean,
   ) => (
     <article
       className="rounded-xl border border-primary-foreground/20 bg-primary-foreground/[0.08] p-4"
@@ -1458,6 +1617,14 @@ function OutputCard({
               Reset result
             </button>
           </div>
+          <AtsReportPanel
+            type={type}
+            result={result}
+            generation={generation}
+            feedback={atsFeedback}
+            loading={atsLoading}
+            onAnalyze={() => void onAnalyzeAts(type)}
+          />
         </>
       ) : (
         <div className="mt-4">
@@ -1516,8 +1683,26 @@ function OutputCard({
           <Sparkles className="h-5 w-5 text-primary-foreground/70" />
         </div>
         <div className="mt-7 grid gap-4">
-          {renderDraft('resume', 'Resume, tuned to the role', resumeResult, resumeFeedback, resumeLoading)}
-          {renderDraft('coverLetter', 'Letter, written for the role', coverLetterResult, coverLetterFeedback, coverLetterLoading)}
+          {renderDraft(
+            'resume',
+            'Resume, tuned to the role',
+            resumeResult,
+            resumeGeneration,
+            resumeFeedback,
+            resumeLoading,
+            resumeAtsFeedback,
+            resumeAtsLoading,
+          )}
+          {renderDraft(
+            'coverLetter',
+            'Letter, written for the role',
+            coverLetterResult,
+            coverLetterGeneration,
+            coverLetterFeedback,
+            coverLetterLoading,
+            coverLetterAtsFeedback,
+            coverLetterAtsLoading,
+          )}
         </div>
         <div className="mt-5 border-t border-primary-foreground/15 pt-4">
           <div className="flex items-center justify-between text-[11px] text-primary-foreground/60">
@@ -1538,6 +1723,202 @@ function OutputCard({
         </div>
       </div>
     </article>
+  );
+}
+
+function AtsReportPanel({
+  type,
+  result,
+  generation,
+  feedback,
+  loading,
+  onAnalyze,
+}: {
+  type: GenerationType;
+  result: string;
+  generation?: Generation;
+  feedback?: { kind: 'success' | 'error'; message: string };
+  loading: boolean;
+  onAnalyze: () => void;
+}) {
+  const hasUnsavedEdits = Boolean(generation && generation.content !== result);
+  const report = generation?.atsReport;
+
+  return (
+    <section
+      className="mt-4 border-t border-primary-foreground/15 pt-4"
+      aria-labelledby={`ats-title-${type}`}
+      data-testid={`ats-panel-${type}`}
+    >
+      <div className="flex flex-wrap items-start justify-between gap-3">
+        <div>
+          <p className="text-[10px] font-semibold uppercase tracking-[0.16em] text-primary-foreground/55">
+            Role alignment
+          </p>
+          <h4
+            id={`ats-title-${type}`}
+            className="mt-1 text-sm font-bold text-primary-foreground"
+          >
+            ATS analysis
+          </h4>
+        </div>
+        {report && !hasUnsavedEdits && (
+          <span className="rounded-full bg-primary-foreground/10 px-2 py-1 text-[10px] font-bold uppercase tracking-[0.12em] text-primary-foreground/70">
+            Saved locally
+          </span>
+        )}
+      </div>
+
+      {hasUnsavedEdits ? (
+        <p
+          className="mt-3 rounded-lg bg-primary-foreground/10 px-3 py-2 text-xs leading-5 text-primary-foreground/75"
+          data-testid={`ats-unsaved-${type}`}
+        >
+          Save your edits before checking this version for ATS gaps.
+        </p>
+      ) : (
+        <>
+          {report ? <AtsReportView report={report} /> : (
+            <p className="mt-3 text-xs leading-5 text-primary-foreground/65">
+              Check this saved draft against the parsed role to find critical
+              and advisory gaps.
+            </p>
+          )}
+          <button
+            type="button"
+            onClick={onAnalyze}
+            disabled={loading}
+            data-testid={`button-analyze-ats-${type}`}
+            className="mt-3 inline-flex items-center gap-2 rounded-lg border border-primary-foreground/25 px-3 py-2 text-xs font-bold text-primary-foreground transition hover:bg-primary-foreground/10 disabled:cursor-not-allowed disabled:opacity-50"
+          >
+            {loading
+              ? 'Analyzing…'
+              : report
+                ? 'Recheck ATS fit'
+                : feedback?.kind === 'error'
+                  ? 'Retry ATS analysis'
+                  : 'Analyze ATS fit'}
+          </button>
+        </>
+      )}
+      {feedback && (
+        <p
+          role={feedback.kind === 'error' ? 'alert' : 'status'}
+          aria-live="polite"
+          data-testid={`ats-feedback-${type}`}
+          className={`mt-3 rounded-lg px-3 py-2 text-xs leading-5 ${
+            feedback.kind === 'error'
+              ? 'bg-destructive/20 text-primary-foreground'
+              : 'bg-primary-foreground/10 text-primary-foreground/80'
+          }`}
+        >
+          {feedback.message}
+        </p>
+      )}
+    </section>
+  );
+}
+
+function AtsReportView({ report }: { report: AtsReport }) {
+  const advisoryGaps = [
+    ...report.missingPreferred.map((gap) => ({
+      label: gap,
+      category: 'Preferred keyword',
+    })),
+    ...report.inferredIndustryGaps.map((gap) => ({
+      label: gap,
+      category: 'Industry signal',
+    })),
+  ];
+
+  return (
+    <div
+      className="mt-4 rounded-lg border border-primary-foreground/15 bg-background/10 p-3"
+      data-testid="ats-report"
+    >
+      <div className="flex items-end justify-between gap-3">
+        <div>
+          <p className="text-[10px] font-semibold uppercase tracking-[0.14em] text-primary-foreground/55">
+            Match score
+          </p>
+          <p className="mt-1 text-3xl font-bold">{report.matchScore}</p>
+        </div>
+        <span className="pb-1 text-xs text-primary-foreground/60">out of 100</span>
+      </div>
+      <div
+        className="mt-3 h-2 overflow-hidden rounded-full bg-primary-foreground/15"
+        role="progressbar"
+        aria-label="ATS match score"
+        aria-valuemin={0}
+        aria-valuemax={100}
+        aria-valuenow={report.matchScore}
+      >
+        <div
+          className="h-full rounded-full bg-accent transition-[width]"
+          style={{ width: `${report.matchScore}%` }}
+        />
+      </div>
+      <div className="mt-4 grid gap-3 sm:grid-cols-2">
+        <AtsGapGroup
+          title="Critical gaps"
+          description="Required role signals missing from this draft."
+          gaps={report.missingCritical.map((gap) => ({
+            label: gap,
+            category: 'Required keyword',
+          }))}
+          critical
+        />
+        <AtsGapGroup
+          title="Advisory gaps"
+          description="Helpful signals that could improve alignment."
+          gaps={advisoryGaps}
+        />
+      </div>
+    </div>
+  );
+}
+
+function AtsGapGroup({
+  title,
+  description,
+  gaps,
+  critical = false,
+}: {
+  title: string;
+  description: string;
+  gaps: Array<{ label: string; category: string }>;
+  critical?: boolean;
+}) {
+  return (
+    <div
+      className={`rounded-lg border p-3 ${
+        critical
+          ? 'border-accent/35 bg-accent/10'
+          : 'border-primary-foreground/15 bg-primary-foreground/[0.04]'
+      }`}
+      data-testid={`ats-gap-group-${critical ? 'critical' : 'advisory'}`}
+    >
+      <h5 className="text-xs font-bold">{title}</h5>
+      <p className="mt-1 text-[11px] leading-4 text-primary-foreground/60">
+        {description}
+      </p>
+      {gaps.length > 0 ? (
+        <ul className="mt-3 space-y-2">
+          {gaps.map((gap) => (
+            <li key={`${gap.category}-${gap.label}`} className="text-xs">
+              <span className="font-semibold">{gap.label}</span>
+              <span className="mt-0.5 block text-[10px] text-primary-foreground/55">
+                {gap.category}
+              </span>
+            </li>
+          ))}
+        </ul>
+      ) : (
+        <p className="mt-3 text-xs font-semibold text-primary-foreground/75">
+          No gaps found
+        </p>
+      )}
+    </div>
   );
 }
 
