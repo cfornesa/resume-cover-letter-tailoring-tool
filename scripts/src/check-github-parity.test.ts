@@ -99,6 +99,51 @@ test("reports when the parity workflow is missing from the required path", async
   }
 });
 
+test("the parity command rejects a misplaced workflow before remote access", async () => {
+  const repositoryRoot = await mkdtemp(
+    join(tmpdir(), "github-parity-command-"),
+  );
+  const gitInit = spawnSync("git", ["init", "--quiet"], {
+    cwd: repositoryRoot,
+    encoding: "utf8",
+  });
+  assert.equal(gitInit.status, 0, gitInit.stderr);
+
+  try {
+    await mkdir(join(repositoryRoot, ".github"), { recursive: true });
+    await writeFile(
+      join(repositoryRoot, ".github", "github-parity.yml"),
+      "name: GitHub parity\n",
+    );
+
+    const scriptsRoot = resolve(dirname(fileURLToPath(import.meta.url)), "..");
+    const parityScript = resolve(scriptsRoot, "src/check-github-parity.ts");
+    const tsxBinary = resolve(scriptsRoot, "node_modules/.bin/tsx");
+    const result = spawnSync(tsxBinary, [parityScript], {
+      cwd: repositoryRoot,
+      encoding: "utf8",
+      env: {
+        ...process.env,
+        GITHUB_ACTIONS: "true",
+        GITHUB_TOKEN: "",
+      },
+    });
+    const output = `${result.stdout}${result.stderr}`;
+
+    assert.equal(result.status, 2);
+    assert.match(
+      output,
+      /GitHub parity workflow is misplaced at \.github\/github-parity\.yml; expected it at \.github\/workflows\/github-parity\.yml/,
+    );
+    assert.doesNotMatch(
+      output,
+      /GITHUB_TOKEN is required|GitHub API request failed|401 Unauthorized/,
+    );
+  } finally {
+    await rm(repositoryRoot, { recursive: true, force: true });
+  }
+});
+
 test("excludes transient Replit chat uploads while retaining real untracked files", async () => {
   const projectRoot = resolve(dirname(fileURLToPath(import.meta.url)), "../..");
   const repositoryRoot = await mkdtemp(

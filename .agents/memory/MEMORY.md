@@ -5,3 +5,4 @@
 - [Artifact dependency installation](artifact-dependency-install.md) — restore declared artifact packages before debugging missing preview imports.
 - [OpenAPI URI compatibility](openapi-zod-uri-compatibility.md) — use HTTP(S) patterns for generated operation URI fields while keeping runtime URL validation strict.
 - [Cross-tab draft safety](cross-tab-drafts.md) — local draft sync needs change notifications plus compare-and-swap writes to prevent stale tabs from overwriting newer text.
+- [Parity CLI fixture tests](parity-cli-tests.md) — preserve a temporary repository cwd by invoking the scripts package's local tsx binary directly.
