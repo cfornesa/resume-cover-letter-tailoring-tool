@@ -1,70 +1,115 @@
-import express, { type Express } from "express";
+import express, { type Express, type IRouter } from "express";
 import cors from "cors";
 import pinoHttp from "pino-http";
+import { randomUUID } from "node:crypto";
 import router from "./routes";
-import { logger } from "./lib/logger";
+import {
+  logger,
+  requestLogSerializer,
+  responseLogSerializer,
+} from "./lib/logger";
 import { requestIdFor, sendSafeError, SAFE_MESSAGES } from "./routes/errors";
 
-const app: Express = express();
+export function createApp(apiRouter: IRouter = router): Express {
+  const app: Express = express();
 
-app.use(
-  pinoHttp({
-    logger,
-    serializers: {
-      req(req) {
-        return {
-          id: req.id,
-          method: req.method,
-          url: req.url?.split("?")[0],
-        };
+  app.use(
+    pinoHttp({
+      logger,
+      genReqId(request) {
+        const candidate = request.headers["x-request-id"];
+        if (
+          typeof candidate === "string" &&
+          /^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/.test(candidate)
+        ) {
+          return candidate;
+        }
+        return randomUUID();
       },
-      res(res) {
-        return {
-          statusCode: res.statusCode,
-        };
+      serializers: {
+        req: requestLogSerializer,
+        res: responseLogSerializer,
       },
-    },
-  }),
-);
-app.use(cors());
-app.use(express.json());
-app.use(express.urlencoded({ extended: true }));
+    }),
+  );
+  app.use(cors());
+  app.use((request, response, next) => {
+    const requestId = requestIdFor(request);
+    if (requestId) {
+      response.setHeader("X-Request-Id", requestId);
+    }
+    next();
+  });
+  app.use(express.json({ limit: "256kb", strict: true }));
+  app.use(express.urlencoded({ extended: false, limit: "32kb" }));
 
-app.use("/api", router);
+  app.use("/api", apiRouter);
 
-app.use(
-  (
-    error: unknown,
-    request: express.Request,
-    response: express.Response,
-    _next: express.NextFunction,
-  ) => {
-    const isJsonParseError =
-      error instanceof SyntaxError &&
-      typeof error === "object" &&
-      error !== null &&
-      "status" in error &&
-      (error as { status?: unknown }).status === 400;
+  app.use(
+    (
+      error: unknown,
+      request: express.Request,
+      response: express.Response,
+      _next: express.NextFunction,
+    ) => {
+      const parserError =
+        typeof error === "object" && error !== null
+          ? (error as { type?: unknown; status?: unknown })
+          : undefined;
+      const isJsonParseError =
+        error instanceof SyntaxError &&
+        typeof error === "object" &&
+        error !== null &&
+        "status" in error &&
+        (error as { status?: unknown }).status === 400;
 
-    if (isJsonParseError) {
+      if (isJsonParseError) {
+        sendSafeError(
+          response,
+          400,
+          "validation_error",
+          SAFE_MESSAGES.invalidRequest,
+          requestIdFor(request),
+        );
+        return;
+      }
+
+      if (
+        parserError?.type === "entity.too.large" ||
+        parserError?.status === 413
+      ) {
+        sendSafeError(
+          response,
+          413,
+          "validation_error",
+          SAFE_MESSAGES.requestTooLarge,
+          requestIdFor(request),
+        );
+        return;
+      }
+
+      if (parserError?.type === "encoding.unsupported") {
+        sendSafeError(
+          response,
+          415,
+          "validation_error",
+          SAFE_MESSAGES.unsupportedEncoding,
+          requestIdFor(request),
+        );
+        return;
+      }
+
       sendSafeError(
         response,
-        400,
-        "validation_error",
-        SAFE_MESSAGES.invalidRequest,
+        500,
+        "internal_error",
+        SAFE_MESSAGES.internal,
         requestIdFor(request),
       );
-      return;
-    }
+    },
+  );
 
-    sendSafeError(
-      response,
-      500,
-      "internal_error",
-      SAFE_MESSAGES.internal,
-      requestIdFor(request),
-    );
-  },
-);
+  return app;
+}
 
-export default app;
+export default createApp();

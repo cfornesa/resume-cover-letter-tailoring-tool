@@ -10,45 +10,14 @@ import {
   type AtsCheckRequest,
   type GenerateRequest,
   type ParseJobDescriptionRequest,
-  type ProviderError,
 } from "@workspace/api-zod";
+import {
+  ProviderAdapterRegistry,
+  type ProviderAdapters,
+} from "../adapters";
 import { SAFE_MESSAGES, requestIdFor, sendSafeError } from "./errors";
 
-/**
- * Provider adapters are deliberately injected at the route boundary. Provider
- * implementations can normalize their upstream response and throw a
- * ProviderError without making the route depend on a provider SDK.
- */
-export interface ProviderAdapters {
-  parseJobDescription(
-    request: ParseJobDescriptionRequest,
-  ): Promise<unknown> | unknown;
-  generate(request: GenerateRequest): Promise<unknown> | unknown;
-  checkAts(request: AtsCheckRequest): Promise<unknown> | unknown;
-}
-
-const unavailableAdapters: ProviderAdapters = {
-  parseJobDescription: (request) => {
-    throw unavailableProviderError(request.provider);
-  },
-  generate: (request) => {
-    throw unavailableProviderError(request.provider);
-  },
-  checkAts: (request) => {
-    throw unavailableProviderError(request.provider);
-  },
-};
-
-function unavailableProviderError(
-  provider: ProviderError["provider"],
-): ProviderError {
-  return {
-    code: "configuration_error",
-    message: "No provider adapter is configured.",
-    provider,
-    retryable: false,
-  };
-}
+export type { ProviderAdapters } from "../adapters";
 
 function providerErrorResponse(error: unknown): {
   status: number;
@@ -101,6 +70,12 @@ function providerErrorResponse(error: unknown): {
         status: 502,
         code: "provider_error",
         message: SAFE_MESSAGES.providerUpstreamFailure,
+      };
+    default:
+      return {
+        status: 502,
+        code: "provider_error",
+        message: SAFE_MESSAGES.providerRequestFailed,
       };
   }
 }
@@ -241,18 +216,18 @@ async function handleAtsCheck(
 }
 
 export function createProductRouter(
-  adapters: ProviderAdapters = unavailableAdapters,
+  adapters: ProviderAdapters = new ProviderAdapterRegistry(),
 ): IRouter {
   const router: IRouter = Router();
 
-  router.post("/parse-jd", (request, response) => {
-    void handleParseJobDescription(request, response, adapters);
+  router.post("/parse-jd", (request, response, next) => {
+    void handleParseJobDescription(request, response, adapters).catch(next);
   });
-  router.post("/generate", (request, response) => {
-    void handleGenerate(request, response, adapters);
+  router.post("/generate", (request, response, next) => {
+    void handleGenerate(request, response, adapters).catch(next);
   });
-  router.post("/ats-check", (request, response) => {
-    void handleAtsCheck(request, response, adapters);
+  router.post("/ats-check", (request, response, next) => {
+    void handleAtsCheck(request, response, adapters).catch(next);
   });
 
   return router;

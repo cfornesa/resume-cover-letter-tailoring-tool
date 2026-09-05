@@ -1,0 +1,155 @@
+import assert from "node:assert/strict";
+import {
+  createServer,
+  type IncomingMessage,
+  type Server,
+} from "node:http";
+import test from "node:test";
+import { createApp } from "./app";
+import { createProductRouter } from "./routes/product";
+import {
+  createDeterministicTestAdapter,
+  ProviderAdapterRegistry,
+} from "./adapters";
+import { requestLogSerializer } from "./lib/logger";
+
+type ResponseData = {
+  status: number;
+  headers: Record<string, string | string[] | undefined>;
+  body: string;
+};
+
+async function withServer<T>(
+  server: Server,
+  callback: (baseUrl: string) => Promise<T>,
+): Promise<T> {
+  await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+  const address = server.address();
+  if (!address || typeof address === "string") {
+    throw new Error("Test server did not expose an address.");
+  }
+
+  try {
+    return await callback(`http://127.0.0.1:${address.port}`);
+  } finally {
+    await new Promise<void>((resolve, reject) =>
+      server.close((error) => (error ? reject(error) : resolve())),
+    );
+  }
+}
+
+function post(
+  baseUrl: string,
+  path: string,
+  body: string,
+  headers: Record<string, string> = {},
+): Promise<ResponseData> {
+  return new Promise((resolve, reject) => {
+    const url = new URL(path, baseUrl);
+    const request = fetch(url, {
+      method: "POST",
+      headers: { "content-type": "application/json", ...headers },
+      body,
+    });
+
+    void request.then(async (response) => {
+      resolve({
+        status: response.status,
+        headers: Object.fromEntries(response.headers.entries()),
+        body: await response.text(),
+      });
+    }, reject);
+  });
+}
+
+test("keeps health behavior and correlates requests", async () => {
+  await withServer(createServer(createApp()), async (baseUrl) => {
+    const response = await fetch(new URL("/api/healthz", baseUrl), {
+      headers: { "x-request-id": "health-check-1" },
+    });
+
+    assert.equal(response.status, 200);
+    assert.equal(response.headers.get("x-request-id"), "health-check-1");
+    assert.deepEqual(await response.json(), { status: "ok" });
+  });
+});
+
+test("dispatches only validated transient input and does not echo credentials", async () => {
+  const registry = new ProviderAdapterRegistry([
+    createDeterministicTestAdapter("openai"),
+  ]);
+
+  await withServer(
+    createServer(createApp(createProductRouter(registry))),
+    async (baseUrl) => {
+      const response = await post(
+        baseUrl,
+        "/api/parse-jd",
+        JSON.stringify({
+          jdText: "Build reliable systems.",
+          provider: "openai",
+          apiKey: "secret-request-credential",
+          unexpected: "rejected",
+        }),
+      );
+
+      assert.equal(response.status, 400);
+      assert.doesNotMatch(response.body, /secret-request-credential/);
+
+      const validResponse = await post(
+        baseUrl,
+        "/api/parse-jd",
+        JSON.stringify({
+          jdText: "Build reliable systems.",
+          provider: "openai",
+          apiKey: "secret-request-credential",
+        }),
+        { "x-request-id": "adapter-dispatch-1" },
+      );
+
+      assert.equal(validResponse.status, 200);
+      assert.equal(validResponse.headers["x-request-id"], "adapter-dispatch-1");
+      assert.doesNotMatch(validResponse.body, /secret-request-credential/);
+    },
+  );
+});
+
+test("maps malformed JSON and oversized bodies to safe errors", async () => {
+  await withServer(createServer(createApp()), async (baseUrl) => {
+    const malformed = await post(baseUrl, "/api/parse-jd", '{"jdText":');
+    assert.equal(malformed.status, 400);
+    assert.deepEqual(JSON.parse(malformed.body).error, {
+      code: "validation_error",
+      message: "The request was invalid.",
+      requestId: JSON.parse(malformed.body).error.requestId,
+    });
+    assert.doesNotMatch(malformed.body, /SyntaxError|Unexpected/);
+
+    const oversized = await post(
+      baseUrl,
+      "/api/parse-jd",
+      JSON.stringify({ jdText: "x".repeat(300_000) }),
+    );
+    assert.equal(oversized.status, 413);
+    assert.deepEqual(JSON.parse(oversized.body).error.code, "validation_error");
+    assert.equal(
+      JSON.parse(oversized.body).error.message,
+      "The request body is too large.",
+    );
+  });
+});
+
+test("request logging excludes body, query, and credentials", () => {
+  const serialized = requestLogSerializer({
+    method: "POST",
+    url: "/api/parse-jd?apiKey=secret",
+    headers: { authorization: "Bearer secret" },
+  } as unknown as IncomingMessage);
+
+  assert.deepEqual(serialized, {
+    id: undefined,
+    method: "POST",
+    url: "/api/parse-jd",
+  });
+  assert.doesNotMatch(JSON.stringify(serialized), /secret|authorization/);
+});

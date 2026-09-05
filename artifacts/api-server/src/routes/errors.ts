@@ -43,6 +43,8 @@ export function sendSafeError(
 
 export const SAFE_MESSAGES = {
   invalidRequest: "The request was invalid.",
+  requestTooLarge: "The request body is too large.",
+  unsupportedEncoding: "The request encoding is not supported.",
   invalidProviderResponse: "The provider returned an invalid response.",
   providerRequestFailed: "The provider request failed.",
   providerConfiguration: "Provider configuration is invalid.",
