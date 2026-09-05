@@ -558,9 +558,13 @@ async function installDownloadMock(client, sessionId) {
     `(() => {
       window.__downloadMock = {
         mode: "success",
+        transport: "picker",
         files: [],
+        pending: [],
+        blobs: new Map(),
+        nextUrl: 0,
       };
-      window.showSaveFilePicker = async ({ suggestedName }) => {
+      window.__downloadMock.picker = async ({ suggestedName }) => {
         if (window.__downloadMock.mode === "cancel") {
           throw new DOMException("The user canceled the save dialog.", "AbortError");
         }
@@ -581,6 +585,51 @@ async function installDownloadMock(client, sessionId) {
           }),
         };
       };
+      window.showSaveFilePicker = window.__downloadMock.picker;
+      window.__downloadMock.originalCreateObjectURL = URL.createObjectURL;
+      window.__downloadMock.originalRevokeObjectURL = URL.revokeObjectURL;
+      URL.createObjectURL = (blob) => {
+        const url =
+          "blob:download-test-" + ++window.__downloadMock.nextUrl;
+        window.__downloadMock.blobs.set(url, blob);
+        return url;
+      };
+      URL.revokeObjectURL = (url) => {
+        window.__downloadMock.blobs.delete(url);
+      };
+      window.__downloadMock.originalAnchorClick = HTMLAnchorElement.prototype.click;
+      HTMLAnchorElement.prototype.click = function () {
+        const mock = window.__downloadMock;
+        const blob = mock?.blobs.get(this.href);
+        if (mock?.transport === "fallback" && this.download && blob) {
+          mock.pending.push(
+            blob.arrayBuffer().then((buffer) => {
+              mock.files.push({
+                filename: this.download,
+                mimeType: blob.type,
+                bytes: Array.from(new Uint8Array(buffer)),
+              });
+            }),
+          );
+          return;
+        }
+        return mock?.originalAnchorClick.call(this);
+      };
+      return true;
+    })()`,
+  );
+}
+
+async function setDownloadMockTransport(client, sessionId, transport) {
+  const encodedTransport = JSON.stringify(transport);
+  await evaluate(
+    client,
+    sessionId,
+    `(() => {
+      if (!window.__downloadMock) throw new Error("Download mock is not installed.");
+      window.__downloadMock.transport = ${encodedTransport};
+      window.showSaveFilePicker =
+        ${transport === "picker" ? "window.__downloadMock.picker" : "undefined"};
       return true;
     })()`,
   );
@@ -606,6 +655,7 @@ async function clearDownloadedFiles(client, sessionId) {
     `(() => {
       if (!window.__downloadMock) throw new Error("Download mock is not installed.");
       window.__downloadMock.files = [];
+      window.__downloadMock.pending = [];
       return true;
     })()`,
   );
@@ -615,11 +665,15 @@ async function readDownloadedFiles(client, sessionId) {
   return evaluate(
     client,
     sessionId,
-    `window.__downloadMock?.files.map((file) => ({
+    `(async () => {
+      if (!window.__downloadMock) return [];
+      await Promise.all(window.__downloadMock.pending);
+      return window.__downloadMock.files.map((file) => ({
       filename: file.filename,
       mimeType: file.mimeType,
       bytes: file.bytes,
-    })) ?? []`,
+      }));
+    })()`,
   );
 }
 
@@ -1061,6 +1115,11 @@ test("covers generation, ATS recovery, local association, and reload restoration
           assert.equal(file.mimeType, "application/pdf");
           assert.equal(body.startsWith("%PDF-1.4"), true);
           assert.match(body, /Edited generated/);
+          assert.match(body, /\/Type \/Catalog/);
+          assert.match(body, /\/Type \/Pages/);
+          assert.match(body, /xref/);
+          assert.match(body, /trailer/);
+          assert.match(body, /startxref/);
           assert.match(body, /%%EOF/);
         } else {
           assert.equal(
@@ -1069,6 +1128,8 @@ test("covers generation, ATS recovery, local association, and reload restoration
           );
           assert.equal(bytes[0], 0x50);
           assert.equal(bytes[1], 0x4b);
+          assert.match(body, /PK\u0001\u0002/);
+          assert.match(body, /PK\u0005\u0006/);
           assert.match(body, /word\/document\.xml/);
           assert.match(body, /Edited generated/);
         }
@@ -1219,16 +1280,112 @@ test("covers generation, ATS recovery, local association, and reload restoration
       assert.match(body, /Long experience entry 180/);
       if (format === "pdf") {
         assert.ok((body.match(/\/Type \/Page\b/g) ?? []).length >= 4);
+        assert.match(body, /\/Type \/Catalog/);
+        assert.match(body, /xref/);
+        assert.match(body, /startxref/);
       }
       if (format === "docx") {
         assert.equal(file.bytes[0], 0x50);
         assert.equal(file.bytes[1], 0x4b);
+        assert.match(body, /PK\u0001\u0002/);
+        assert.match(body, /PK\u0005\u0006/);
         assert.match(body, /word\/document\.xml/);
       }
       if (format === "markdown") {
         assert.equal(body.endsWith("\n"), true);
       }
     }
+
+    // Repeat the long-document checks for the cover letter so both generated
+    // output types are covered at the browser save-picker boundary.
+    await setControlValue(
+      client,
+      sessionId,
+      "textarea-generated-coverLetter",
+      longContent,
+    );
+    await clickTestId(client, sessionId, "button-save-generated-coverLetter");
+    await waitForTestIdText(
+      client,
+      sessionId,
+      "generation-feedback-coverLetter",
+      "edits were saved",
+    );
+    for (const format of exportFormats) {
+      await clearDownloadedFiles(client, sessionId);
+      await clickTestId(client, sessionId, `button-export-coverLetter-${format}`);
+      await waitForTestIdText(
+        client,
+        sessionId,
+        "export-feedback-coverLetter",
+        `${format.toUpperCase()} downloaded`,
+      );
+      const file = (await readDownloadedFiles(client, sessionId))[0];
+      const body = Buffer.from(file.bytes).toString("utf8");
+      assert.equal(file.filename, expectedExportNames.coverLetter[format]);
+      assert.match(body, /Long experience entry 180/);
+      if (format === "markdown") {
+        assert.equal(body.endsWith("\n"), true);
+      } else if (format === "pdf") {
+        assert.equal(body.startsWith("%PDF-1.4"), true);
+        assert.ok((body.match(/\/Type \/Page\b/g) ?? []).length >= 4);
+        assert.match(body, /\/Type \/Catalog/);
+        assert.match(body, /xref/);
+        assert.match(body, /startxref/);
+        assert.match(body, /%%EOF/);
+      } else {
+        assert.equal(file.bytes[0], 0x50);
+        assert.equal(file.bytes[1], 0x4b);
+        assert.match(body, /PK\u0001\u0002/);
+        assert.match(body, /PK\u0005\u0006/);
+        assert.match(body, /word\/document\.xml/);
+      }
+    }
+
+    // Chromium's fallback path uses an anchor and object URL when the
+    // File System Access API is unavailable. Exercise that real DOM path for
+    // both generated types and all formats, including the long drafts above.
+    await setDownloadMockTransport(client, sessionId, "fallback");
+    for (const type of exportTypes) {
+      for (const format of exportFormats) {
+        await clearDownloadedFiles(client, sessionId);
+        await clickTestId(client, sessionId, `button-export-${type}-${format}`);
+        await waitForTestIdText(
+          client,
+          sessionId,
+          `export-feedback-${type}`,
+          `${format.toUpperCase()} downloaded`,
+        );
+        const file = (await readDownloadedFiles(client, sessionId))[0];
+        const bytes = Buffer.from(file.bytes);
+        const body = bytes.toString("utf8");
+        assert.equal(file.filename, expectedExportNames[type][format]);
+        assert.match(body, /Long experience entry 180/);
+        if (format === "markdown") {
+          assert.equal(file.mimeType, "text/markdown;charset=utf-8");
+          assert.equal(body.endsWith("\n"), true);
+        } else if (format === "pdf") {
+          assert.equal(file.mimeType, "application/pdf");
+          assert.equal(body.startsWith("%PDF-1.4"), true);
+          assert.ok((body.match(/\/Type \/Page\b/g) ?? []).length >= 4);
+          assert.match(body, /\/Type \/Catalog/);
+          assert.match(body, /xref/);
+          assert.match(body, /startxref/);
+          assert.match(body, /%%EOF/);
+        } else {
+          assert.equal(
+            file.mimeType,
+            "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+          );
+          assert.equal(bytes[0], 0x50);
+          assert.equal(bytes[1], 0x4b);
+          assert.match(body, /PK\u0001\u0002/);
+          assert.match(body, /PK\u0005\u0006/);
+          assert.match(body, /word\/document\.xml/);
+        }
+      }
+    }
+    await setDownloadMockTransport(client, sessionId, "picker");
 
     const exportRequests = await readProviderRequests(client, sessionId);
     assert.equal(

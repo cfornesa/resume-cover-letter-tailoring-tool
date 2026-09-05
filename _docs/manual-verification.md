@@ -136,6 +136,12 @@ temporary directory, then open each file with an appropriate viewer.
 | EXP-05 | Cancel the browser save picker or interrupt a download if the browser supports it. | The UI reports that export was canceled, leaves the draft unchanged, and does not claim a completed file. | [ ] PASS [ ] FAIL [ ] N/A — |
 | EXP-06 | Inspect the API network activity and server output during export. | Export is client-side; no export request or server-side export record is created. Do not copy request bodies into evidence. | [ ] PASS [ ] FAIL [ ] N/A — |
 
+Automated browser coverage in `tests/test-home.test.mjs` exercises both the
+Chromium save-picker path and the object-URL/anchor fallback for resume and
+cover-letter exports. It checks short and long Markdown, PDF, and DOCX outputs
+using filenames, MIME types, document markers, pagination, and archive
+signatures only; it does not log document content or credentials.
+
 PDF and DOCX are convenience formats, not layout or ATS guarantees. A
 successful download is not a submission approval: the contributor must inspect
 the opened file.
