@@ -1,0 +1,17 @@
+---
+name: Workspace validation setup
+description: Non-obvious local validation requirements for this pnpm workspace.
+---
+
+When validating frontend changes, generated library declarations and workspace
+links can lag behind the source tree in the existing checkout. Refresh the
+relevant library output before judging frontend type errors, and run Vite
+builds with the required PORT and BASE_PATH environment variables.
+
+**Why:** A stale workspace link or missing Vite environment variable can look
+like a regression in the edited frontend even when the source is valid.
+
+**How to apply:** Prefer the repository's normal typecheck/build commands in a
+configured workflow; if local validation fails before reaching changed code,
+repair or refresh the workspace validation setup and report the underlying
+environment issue separately.

@@ -1,0 +1,662 @@
+import type {
+  AtsReport,
+  Generation,
+  GenerationType,
+  JobDescription,
+  ParsedJobDescription,
+  Profile,
+  Resume,
+  ResumeSource,
+} from "@workspace/api-zod";
+
+export const LOCAL_DATABASE_NAME = "draftline-local";
+export const LOCAL_DATABASE_VERSION = 1;
+
+export const LOCAL_STORE_NAMES = {
+  profiles: "profiles",
+  resumes: "resumes",
+  jdHistory: "jdHistory",
+  generations: "generations",
+  drafts: "drafts",
+} as const;
+
+type StoreName = (typeof LOCAL_STORE_NAMES)[keyof typeof LOCAL_STORE_NAMES];
+
+export interface WorkspaceDraft {
+  id: "active";
+  profileId?: string;
+  resumeId?: string;
+  jdId?: string;
+  resumeText: string;
+  jobDescriptionText: string;
+  updatedAt: string;
+}
+
+type StoreRecordMap = {
+  profiles: Profile;
+  resumes: Resume;
+  jdHistory: JobDescription;
+  generations: Generation;
+  drafts: WorkspaceDraft;
+};
+
+export type CreateProfileInput = Omit<Profile, "id" | "createdAt" | "updatedAt">;
+export type UpdateProfileInput = Partial<CreateProfileInput>;
+
+export type CreateResumeInput = Omit<Resume, "id" | "createdAt">;
+export type UpdateResumeInput = Partial<Pick<Resume, "profileId" | "rawText" | "source">>;
+
+export type CreateJobDescriptionInput = Omit<JobDescription, "id" | "createdAt">;
+export type UpdateJobDescriptionInput = Partial<
+  Pick<JobDescription, "jdText" | "parsedResult">
+>;
+
+export type CreateGenerationInput = Omit<Generation, "id" | "createdAt">;
+export type UpdateGenerationInput = Partial<
+  Pick<Generation, "type" | "content" | "atsReport">
+>;
+
+export type WorkspaceDraftInput = Partial<
+  Omit<WorkspaceDraft, "id" | "updatedAt">
+>;
+
+export interface LocalStoreOptions {
+  indexedDB?: IDBFactory;
+  databaseName?: string;
+  now?: () => string;
+  idFactory?: () => string;
+}
+
+export interface LocalStore {
+  createProfile(input: CreateProfileInput): Promise<Profile>;
+  getProfile(id: string): Promise<Profile | undefined>;
+  listProfiles(): Promise<Profile[]>;
+  updateProfile(id: string, input: UpdateProfileInput): Promise<Profile>;
+  deleteProfile(id: string): Promise<void>;
+
+  createResume(input: CreateResumeInput): Promise<Resume>;
+  getResume(id: string): Promise<Resume | undefined>;
+  listResumes(profileId?: string): Promise<Resume[]>;
+  updateResume(id: string, input: UpdateResumeInput): Promise<Resume>;
+  deleteResume(id: string): Promise<void>;
+
+  createJobDescription(input: CreateJobDescriptionInput): Promise<JobDescription>;
+  getJobDescription(id: string): Promise<JobDescription | undefined>;
+  listJobDescriptions(): Promise<JobDescription[]>;
+  updateJobDescription(
+    id: string,
+    input: UpdateJobDescriptionInput,
+  ): Promise<JobDescription>;
+  deleteJobDescription(id: string): Promise<void>;
+
+  createGeneration(input: CreateGenerationInput): Promise<Generation>;
+  getGeneration(id: string): Promise<Generation | undefined>;
+  listGenerations(filters?: {
+    profileId?: string;
+    jdId?: string;
+  }): Promise<Generation[]>;
+  updateGeneration(id: string, input: UpdateGenerationInput): Promise<Generation>;
+  deleteGeneration(id: string): Promise<void>;
+
+  getWorkspaceDraft(): Promise<WorkspaceDraft | undefined>;
+  saveWorkspaceDraft(input: WorkspaceDraftInput): Promise<WorkspaceDraft>;
+  deleteWorkspaceDraft(): Promise<void>;
+}
+
+const defaultNow = () => new Date().toISOString();
+
+function defaultIdFactory(): string {
+  if (typeof globalThis.crypto?.randomUUID === "function") {
+    return globalThis.crypto.randomUUID();
+  }
+
+  throw new Error("This browser does not support secure local record IDs.");
+}
+
+function getIndexedDbFactory(factory?: IDBFactory): IDBFactory {
+  const browserIndexedDb =
+    factory ??
+    (typeof indexedDB === "undefined" ? undefined : indexedDB);
+
+  if (!browserIndexedDb) {
+    throw new Error("IndexedDB is unavailable in this browser.");
+  }
+
+  return browserIndexedDb;
+}
+
+function requestResult<T>(request: IDBRequest<T>): Promise<T> {
+  return new Promise((resolve, reject) => {
+    request.onsuccess = () => resolve(request.result);
+    request.onerror = () =>
+      reject(request.error ?? new Error("IndexedDB request failed."));
+  });
+}
+
+function openDatabase(
+  factory: IDBFactory,
+  databaseName: string,
+): Promise<IDBDatabase> {
+  return new Promise((resolve, reject) => {
+    const request = factory.open(databaseName, LOCAL_DATABASE_VERSION);
+
+    request.onupgradeneeded = () => {
+      const database = request.result;
+      const createStore = (name: StoreName) => {
+        if (!database.objectStoreNames.contains(name)) {
+          database.createObjectStore(name, { keyPath: "id" });
+        }
+      };
+
+      createStore(LOCAL_STORE_NAMES.profiles);
+      createStore(LOCAL_STORE_NAMES.resumes);
+      createStore(LOCAL_STORE_NAMES.jdHistory);
+      createStore(LOCAL_STORE_NAMES.generations);
+      createStore(LOCAL_STORE_NAMES.drafts);
+
+      const resumes = request.transaction?.objectStore(
+        LOCAL_STORE_NAMES.resumes,
+      );
+      if (resumes && !resumes.indexNames.contains("profileId")) {
+        resumes.createIndex("profileId", "profileId", { unique: false });
+      }
+
+      const generations = request.transaction?.objectStore(
+        LOCAL_STORE_NAMES.generations,
+      );
+      if (generations) {
+        if (!generations.indexNames.contains("profileId")) {
+          generations.createIndex("profileId", "profileId", { unique: false });
+        }
+        if (!generations.indexNames.contains("jdId")) {
+          generations.createIndex("jdId", "jdId", { unique: false });
+        }
+      }
+    };
+    request.onsuccess = () => resolve(request.result);
+    request.onerror = () =>
+      reject(request.error ?? new Error("Could not open local storage."));
+    request.onblocked = () =>
+      reject(new Error("Local storage is blocked by another browser tab."));
+  });
+}
+
+function runTransaction<T>(
+  database: IDBDatabase,
+  storeNames: StoreName | StoreName[],
+  mode: IDBTransactionMode,
+  operation: (transaction: IDBTransaction) => T,
+): Promise<T> {
+  return new Promise((resolve, reject) => {
+    let result: T;
+    let transaction: IDBTransaction;
+
+    try {
+      transaction = database.transaction(storeNames, mode);
+      result = operation(transaction);
+    } catch (error) {
+      reject(error);
+      return;
+    }
+
+    transaction.oncomplete = () => resolve(result);
+    transaction.onerror = () =>
+      reject(
+        transaction.error ?? new Error("IndexedDB transaction failed."),
+      );
+    transaction.onabort = () =>
+      reject(
+        transaction.error ?? new Error("IndexedDB transaction was aborted."),
+      );
+  });
+}
+
+function sortByCreatedAt<T extends { createdAt: string }>(records: T[]): T[] {
+  return records.sort((left, right) =>
+    right.createdAt.localeCompare(left.createdAt),
+  );
+}
+
+function sortByUpdatedAt<T extends { updatedAt: string }>(records: T[]): T[] {
+  return records.sort((left, right) =>
+    right.updatedAt.localeCompare(left.updatedAt),
+  );
+}
+
+export function createLocalStore(options: LocalStoreOptions = {}): LocalStore {
+  const databaseName = options.databaseName ?? LOCAL_DATABASE_NAME;
+  const now = options.now ?? defaultNow;
+  const idFactory = options.idFactory ?? defaultIdFactory;
+  let databasePromise: Promise<IDBDatabase> | undefined;
+
+  const getDatabase = () => {
+    databasePromise ??= openDatabase(
+      getIndexedDbFactory(options.indexedDB),
+      databaseName,
+    );
+    return databasePromise;
+  };
+
+  const getRecord = async <Name extends StoreName>(
+    storeName: Name,
+    id: string,
+  ): Promise<StoreRecordMap[Name] | undefined> => {
+    const database = await getDatabase();
+    return requestResult(
+      transactionRequest(
+        database,
+        storeName,
+        "readonly",
+        (transaction) => transaction.objectStore(storeName).get(id),
+      ),
+    ) as Promise<StoreRecordMap[Name] | undefined>;
+  };
+
+  const putRecord = async <Name extends StoreName>(
+    storeName: Name,
+    record: StoreRecordMap[Name],
+  ): Promise<void> => {
+    const database = await getDatabase();
+    await runTransaction(database, storeName, "readwrite", (transaction) => {
+      transaction.objectStore(storeName).put(record);
+    });
+  };
+
+  const deleteRecord = async (storeName: StoreName, id: string) => {
+    const database = await getDatabase();
+    await runTransaction(database, storeName, "readwrite", (transaction) => {
+      transaction.objectStore(storeName).delete(id);
+    });
+  };
+
+  const getAllRecords = async <Name extends StoreName>(
+    storeName: Name,
+  ): Promise<StoreRecordMap[Name][]> => {
+    const database = await getDatabase();
+    const request = transactionRequest(
+      database,
+      storeName,
+      "readonly",
+      (transaction) => transaction.objectStore(storeName).getAll(),
+    );
+    return (await requestResult(request)) as StoreRecordMap[Name][];
+  };
+
+  const getIndexRecords = async <Name extends StoreName>(
+    storeName: Name,
+    indexName: string,
+    value: string,
+  ): Promise<StoreRecordMap[Name][]> => {
+    const database = await getDatabase();
+    const request = transactionRequest(
+      database,
+      storeName,
+      "readonly",
+      (transaction) =>
+        transaction.objectStore(storeName).index(indexName).getAll(value),
+    );
+    return (await requestResult(request)) as StoreRecordMap[Name][];
+  };
+
+  const createProfile = async (input: CreateProfileInput): Promise<Profile> => {
+    const timestamp = now();
+    const profile: Profile = {
+      ...input,
+      id: idFactory(),
+      createdAt: timestamp,
+      updatedAt: timestamp,
+    };
+    await putRecord(LOCAL_STORE_NAMES.profiles, profile);
+    return profile;
+  };
+
+  const getProfile = (id: string) =>
+    getRecord(LOCAL_STORE_NAMES.profiles, id) as Promise<Profile | undefined>;
+
+  const listProfiles = async () =>
+    sortByUpdatedAt(
+      await getAllRecords(LOCAL_STORE_NAMES.profiles),
+    ) as Profile[];
+
+  const updateProfile = async (
+    id: string,
+    input: UpdateProfileInput,
+  ): Promise<Profile> => {
+    const existing = await getProfile(id);
+    if (!existing) {
+      throw new Error(`Profile "${id}" was not found.`);
+    }
+    const profile: Profile = {
+      ...existing,
+      ...input,
+      id: existing.id,
+      createdAt: existing.createdAt,
+      updatedAt: now(),
+    };
+    await putRecord(LOCAL_STORE_NAMES.profiles, profile);
+    return profile;
+  };
+
+  const deleteProfile = async (id: string): Promise<void> => {
+    const existing = await getProfile(id);
+    if (!existing) return;
+
+    const [resumes, generations, database] = await Promise.all([
+      getIndexRecords(LOCAL_STORE_NAMES.resumes, "profileId", id),
+      getIndexRecords(LOCAL_STORE_NAMES.generations, "profileId", id),
+      getDatabase(),
+    ]);
+    await runTransaction(
+      database,
+      [
+        LOCAL_STORE_NAMES.profiles,
+        LOCAL_STORE_NAMES.resumes,
+        LOCAL_STORE_NAMES.generations,
+      ],
+      "readwrite",
+      (transaction) => {
+        transaction.objectStore(LOCAL_STORE_NAMES.profiles).delete(id);
+        for (const resume of resumes) {
+          transaction.objectStore(LOCAL_STORE_NAMES.resumes).delete(resume.id);
+        }
+        for (const generation of generations) {
+          transaction
+            .objectStore(LOCAL_STORE_NAMES.generations)
+            .delete(generation.id);
+        }
+      },
+    );
+  };
+
+  const createResume = async (input: CreateResumeInput): Promise<Resume> => {
+    if (!(await getProfile(input.profileId))) {
+      throw new Error(`Profile "${input.profileId}" was not found.`);
+    }
+    const resume: Resume = {
+      ...input,
+      id: idFactory(),
+      createdAt: now(),
+    };
+    await putRecord(LOCAL_STORE_NAMES.resumes, resume);
+    return resume;
+  };
+
+  const getResume = (id: string) =>
+    getRecord(LOCAL_STORE_NAMES.resumes, id) as Promise<Resume | undefined>;
+
+  const listResumes = async (profileId?: string) => {
+    const resumes = profileId
+      ? await getIndexRecords(LOCAL_STORE_NAMES.resumes, "profileId", profileId)
+      : await getAllRecords(LOCAL_STORE_NAMES.resumes);
+    return sortByCreatedAt(resumes) as Resume[];
+  };
+
+  const updateResume = async (
+    id: string,
+    input: UpdateResumeInput,
+  ): Promise<Resume> => {
+    const existing = await getResume(id);
+    if (!existing) {
+      throw new Error(`Resume "${id}" was not found.`);
+    }
+    if (input.profileId && !(await getProfile(input.profileId))) {
+      throw new Error(`Profile "${input.profileId}" was not found.`);
+    }
+    const resume: Resume = {
+      ...existing,
+      ...input,
+      id: existing.id,
+      createdAt: existing.createdAt,
+    };
+    await putRecord(LOCAL_STORE_NAMES.resumes, resume);
+    return resume;
+  };
+
+  const deleteResume = (id: string) =>
+    deleteRecord(LOCAL_STORE_NAMES.resumes, id);
+
+  const createJobDescription = async (
+    input: CreateJobDescriptionInput,
+  ): Promise<JobDescription> => {
+    const jobDescription: JobDescription = {
+      ...input,
+      id: idFactory(),
+      createdAt: now(),
+    };
+    await putRecord(LOCAL_STORE_NAMES.jdHistory, jobDescription);
+    return jobDescription;
+  };
+
+  const getJobDescription = (id: string) =>
+    getRecord(LOCAL_STORE_NAMES.jdHistory, id) as Promise<
+      JobDescription | undefined
+    >;
+
+  const listJobDescriptions = async () =>
+    sortByCreatedAt(
+      await getAllRecords(LOCAL_STORE_NAMES.jdHistory),
+    ) as JobDescription[];
+
+  const updateJobDescription = async (
+    id: string,
+    input: UpdateJobDescriptionInput,
+  ): Promise<JobDescription> => {
+    const existing = await getJobDescription(id);
+    if (!existing) {
+      throw new Error(`Job description "${id}" was not found.`);
+    }
+    const jobDescription: JobDescription = {
+      ...existing,
+      ...input,
+      id: existing.id,
+      createdAt: existing.createdAt,
+    };
+    await putRecord(LOCAL_STORE_NAMES.jdHistory, jobDescription);
+    return jobDescription;
+  };
+
+  const deleteJobDescription = async (id: string): Promise<void> => {
+    const existing = await getJobDescription(id);
+    if (!existing) return;
+
+    const [generations, database] = await Promise.all([
+      getIndexRecords(LOCAL_STORE_NAMES.generations, "jdId", id),
+      getDatabase(),
+    ]);
+    await runTransaction(
+      database,
+      [LOCAL_STORE_NAMES.jdHistory, LOCAL_STORE_NAMES.generations],
+      "readwrite",
+      (transaction) => {
+        transaction.objectStore(LOCAL_STORE_NAMES.jdHistory).delete(id);
+        for (const generation of generations) {
+          transaction
+            .objectStore(LOCAL_STORE_NAMES.generations)
+            .delete(generation.id);
+        }
+      },
+    );
+  };
+
+  const createGeneration = async (
+    input: CreateGenerationInput,
+  ): Promise<Generation> => {
+    const [profile, jobDescription] = await Promise.all([
+      getProfile(input.profileId),
+      getJobDescription(input.jdId),
+    ]);
+    if (!profile) {
+      throw new Error(`Profile "${input.profileId}" was not found.`);
+    }
+    if (!jobDescription) {
+      throw new Error(`Job description "${input.jdId}" was not found.`);
+    }
+    const generation: Generation = {
+      ...input,
+      id: idFactory(),
+      createdAt: now(),
+    };
+    await putRecord(LOCAL_STORE_NAMES.generations, generation);
+    return generation;
+  };
+
+  const getGeneration = (id: string) =>
+    getRecord(LOCAL_STORE_NAMES.generations, id) as Promise<
+      Generation | undefined
+    >;
+
+  const listGenerations = async (filters?: {
+    profileId?: string;
+    jdId?: string;
+  }) => {
+    let generations: Generation[];
+    if (filters?.profileId) {
+      generations = (await getIndexRecords(
+        LOCAL_STORE_NAMES.generations,
+        "profileId",
+        filters.profileId,
+      )) as Generation[];
+    } else if (filters?.jdId) {
+      generations = (await getIndexRecords(
+        LOCAL_STORE_NAMES.generations,
+        "jdId",
+        filters.jdId,
+      )) as Generation[];
+    } else {
+      generations = (await getAllRecords(
+        LOCAL_STORE_NAMES.generations,
+      )) as Generation[];
+    }
+    if (filters?.profileId && filters?.jdId) {
+      generations = generations.filter(
+        (generation) => generation.jdId === filters.jdId,
+      );
+    }
+    return sortByCreatedAt(generations);
+  };
+
+  const updateGeneration = async (
+    id: string,
+    input: UpdateGenerationInput,
+  ): Promise<Generation> => {
+    const existing = await getGeneration(id);
+    if (!existing) {
+      throw new Error(`Generation "${id}" was not found.`);
+    }
+    const generation: Generation = {
+      ...existing,
+      ...input,
+      id: existing.id,
+      profileId: existing.profileId,
+      jdId: existing.jdId,
+      createdAt: existing.createdAt,
+    };
+    await putRecord(LOCAL_STORE_NAMES.generations, generation);
+    return generation;
+  };
+
+  const deleteGeneration = (id: string) =>
+    deleteRecord(LOCAL_STORE_NAMES.generations, id);
+
+  const getWorkspaceDraft = () =>
+    getRecord(LOCAL_STORE_NAMES.drafts, "active") as Promise<
+      WorkspaceDraft | undefined
+    >;
+
+  const saveWorkspaceDraft = async (
+    input: WorkspaceDraftInput,
+  ): Promise<WorkspaceDraft> => {
+    const existing = await getWorkspaceDraft();
+    const draft: WorkspaceDraft = {
+      id: "active",
+      resumeText: input.resumeText ?? existing?.resumeText ?? "",
+      jobDescriptionText:
+        input.jobDescriptionText ?? existing?.jobDescriptionText ?? "",
+      updatedAt: now(),
+    };
+    if (input.profileId ?? existing?.profileId) {
+      draft.profileId = input.profileId ?? existing?.profileId;
+    }
+    if (input.resumeId ?? existing?.resumeId) {
+      draft.resumeId = input.resumeId ?? existing?.resumeId;
+    }
+    if (input.jdId ?? existing?.jdId) {
+      draft.jdId = input.jdId ?? existing?.jdId;
+    }
+    await putRecord(LOCAL_STORE_NAMES.drafts, draft);
+    return draft;
+  };
+
+  const deleteWorkspaceDraft = () =>
+    deleteRecord(LOCAL_STORE_NAMES.drafts, "active");
+
+  return {
+    createProfile,
+    getProfile,
+    listProfiles,
+    updateProfile,
+    deleteProfile,
+    createResume,
+    getResume,
+    listResumes,
+    updateResume,
+    deleteResume,
+    createJobDescription,
+    getJobDescription,
+    listJobDescriptions,
+    updateJobDescription,
+    deleteJobDescription,
+    createGeneration,
+    getGeneration,
+    listGenerations,
+    updateGeneration,
+    deleteGeneration,
+    getWorkspaceDraft,
+    saveWorkspaceDraft,
+    deleteWorkspaceDraft,
+  };
+}
+
+function transactionRequest<T>(
+  database: IDBDatabase,
+  storeName: StoreName,
+  mode: IDBTransactionMode,
+  operation: (transaction: IDBTransaction) => IDBRequest<T>,
+): IDBRequest<T> {
+  const transaction = database.transaction(storeName, mode);
+  const request = operation(transaction);
+  transaction.onerror = () => {
+    // The request's error handler reports the useful error to the caller.
+  };
+  return request;
+}
+
+export const localStore = createLocalStore();
+
+export const {
+  createProfile,
+  getProfile,
+  listProfiles,
+  updateProfile,
+  deleteProfile,
+  createResume,
+  getResume,
+  listResumes,
+  updateResume,
+  deleteResume,
+  createJobDescription,
+  getJobDescription,
+  listJobDescriptions,
+  updateJobDescription,
+  deleteJobDescription,
+  createGeneration,
+  getGeneration,
+  listGenerations,
+  updateGeneration,
+  deleteGeneration,
+  getWorkspaceDraft,
+  saveWorkspaceDraft,
+  deleteWorkspaceDraft,
+} = localStore;
+
+export type { AtsReport, GenerationType, ParsedJobDescription, ResumeSource };

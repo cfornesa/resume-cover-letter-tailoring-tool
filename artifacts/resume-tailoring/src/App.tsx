@@ -1,10 +1,14 @@
-import { useRef, useState, type ReactNode } from 'react';
+import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { ErrorBoundary } from '@/components/error-boundary';
 import { Toaster } from '@/components/ui/toaster';
 import { TooltipProvider } from '@/components/ui/tooltip';
 import NotFound from '@/pages/not-found';
 import { useHealthCheck } from '@workspace/api-client-react';
+import {
+  getWorkspaceDraft,
+  saveWorkspaceDraft,
+} from '@/lib/indexed-db';
 import {
   ArrowUpRight,
   BriefcaseBusiness,
@@ -37,11 +41,49 @@ const queryClient = new QueryClient();
 function Home() {
   const [resume, setResume] = useState('');
   const [jobDescription, setJobDescription] = useState('');
+  const [draftHydrated, setDraftHydrated] = useState(false);
+  const [storageError, setStorageError] = useState(false);
   const [mobileNavOpen, setMobileNavOpen] = useState(false);
   const resumeRef = useRef<HTMLTextAreaElement>(null);
   const health = useHealthCheck();
 
+  useEffect(() => {
+    let mounted = true;
+    void getWorkspaceDraft()
+      .then((draft) => {
+        if (!mounted || !draft) return;
+        setResume(draft.resumeText);
+        setJobDescription(draft.jobDescriptionText);
+      })
+      .catch(() => {
+        if (mounted) setStorageError(true);
+      })
+      .finally(() => {
+        if (mounted) setDraftHydrated(true);
+      });
+
+    return () => {
+      mounted = false;
+    };
+  }, []);
+
+  useEffect(() => {
+    if (!draftHydrated) return;
+    const timeout = window.setTimeout(() => {
+      void saveWorkspaceDraft({ resumeText: resume, jobDescriptionText: jobDescription })
+        .then(() => setStorageError(false))
+        .catch(() => setStorageError(true));
+    }, 150);
+
+    return () => window.clearTimeout(timeout);
+  }, [draftHydrated, jobDescription, resume]);
+
   const focusResume = () => resumeRef.current?.focus();
+  const draftStatus = storageError
+    ? 'Local draft unavailable'
+    : draftHydrated
+      ? 'Draft saved in this browser'
+      : 'Restoring local draft…';
 
   return (
     <AppFrame mobileNavOpen={mobileNavOpen} onCloseNav={() => setMobileNavOpen(false)} health={health}>
@@ -64,7 +106,9 @@ function Home() {
             <div className="flex items-center gap-3">
               <div className="hidden rounded-full border border-border bg-card/70 px-3 py-2 text-xs text-muted-foreground shadow-sm sm:flex sm:items-center sm:gap-2">
                 <Clock3 className="h-3.5 w-3.5" />
-                Nothing saved yet
+                {draftHydrated && (resume.length > 0 || jobDescription.length > 0)
+                  ? draftStatus
+                  : 'Nothing saved yet'}
               </div>
               <button
                 type="button"
@@ -97,7 +141,7 @@ function Home() {
                   className="min-h-36 w-full resize-y rounded-xl border border-dashed border-primary/25 bg-background/65 p-4 text-sm leading-6 text-foreground outline-none transition placeholder:text-muted-foreground/70 focus:border-primary/65 focus:ring-4 focus:ring-primary/10"
                 />
                 <div className="mt-3 flex items-center justify-between gap-3 text-[11px] text-muted-foreground">
-                  <span>{resume.length > 0 ? 'Draft held in this browser session' : 'No material added'}</span>
+                  <span>{resume.length > 0 ? draftStatus : 'No material added'}</span>
                   <span className="font-mono">{resume.length > 0 ? `${resume.length} characters` : 'Awaiting input'}</span>
                 </div>
               </InputCard>
@@ -119,7 +163,7 @@ function Home() {
                   className="min-h-36 w-full resize-y rounded-xl border border-dashed border-accent/30 bg-background/65 p-4 text-sm leading-6 text-foreground outline-none transition placeholder:text-muted-foreground/70 focus:border-accent/70 focus:ring-4 focus:ring-accent/10"
                 />
                 <div className="mt-3 flex items-center justify-between gap-3 text-[11px] text-muted-foreground">
-                  <span>{jobDescription.length > 0 ? 'Draft held in this browser session' : 'No role added'}</span>
+                   <span>{jobDescription.length > 0 ? draftStatus : 'No role added'}</span>
                   <span className="font-mono">{jobDescription.length > 0 ? `${jobDescription.length} characters` : 'Awaiting input'}</span>
                 </div>
               </InputCard>
