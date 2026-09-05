@@ -99,6 +99,68 @@ test("reports when the parity workflow is missing from the required path", async
   }
 });
 
+test("rejects malformed options before attempting GitHub access", async () => {
+  const repositoryRoot = await mkdtemp(
+    join(tmpdir(), "github-parity-options-command-"),
+  );
+  const gitInit = spawnSync("git", ["init", "--quiet"], {
+    cwd: repositoryRoot,
+    encoding: "utf8",
+  });
+  assert.equal(gitInit.status, 0, gitInit.stderr);
+
+  try {
+    await mkdir(join(repositoryRoot, ".github", "workflows"), {
+      recursive: true,
+    });
+    await writeFile(
+      join(repositoryRoot, ".github", "workflows", "github-parity.yml"),
+      "name: GitHub parity\n",
+    );
+
+    const scriptsRoot = resolve(dirname(fileURLToPath(import.meta.url)), "..");
+    const parityScript = resolve(scriptsRoot, "src/check-github-parity.ts");
+    const tsxBinary = resolve(scriptsRoot, "node_modules/.bin/tsx");
+    const cases = [
+      {
+        args: ["--repo", "not-a-repository"],
+        error: /Invalid repository "not-a-repository"\. Use the owner\/name form\./,
+      },
+      {
+        args: ["--ref"],
+        error: /--ref requires a value\./,
+      },
+      {
+        args: ["--entrypoint", "../outside"],
+        error: /Invalid repository path "\.\.\/outside"\./,
+      },
+    ];
+
+    for (const testCase of cases) {
+      const result = spawnSync(tsxBinary, [parityScript, ...testCase.args], {
+        cwd: repositoryRoot,
+        encoding: "utf8",
+        env: {
+          ...process.env,
+          GITHUB_ACTIONS: "true",
+          GITHUB_TOKEN: "",
+        },
+      });
+      const output = `${result.stdout}${result.stderr}`;
+
+      assert.equal(result.status, 2, testCase.args.join(" "));
+      assert.match(output, testCase.error);
+      assert.match(output, /Usage: pnpm run github:parity \[options\]/);
+      assert.doesNotMatch(
+        output,
+        /GITHUB_TOKEN is required|GitHub API request failed|https:\/\/api\.github\.com/,
+      );
+    }
+  } finally {
+    await rm(repositoryRoot, { recursive: true, force: true });
+  }
+});
+
 test("the parity command rejects a misplaced workflow before remote access", async () => {
   const repositoryRoot = await mkdtemp(
     join(tmpdir(), "github-parity-command-"),

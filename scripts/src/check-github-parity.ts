@@ -131,7 +131,9 @@ function normalizeRepositoryPath(value: string): string {
     normalized.startsWith("/") ||
     normalized.split("/").some((part) => part === "..")
   ) {
-    throw new UsageError(`Invalid repository path "${value}".`);
+    throw new UsageError(
+      `Invalid repository path "${value}".\n\n${usage()}`,
+    );
   }
   return normalized;
 }
