@@ -1,0 +1,42 @@
+name: GitHub parity
+
+on:
+  push:
+    branches:
+      - main
+  pull_request:
+    branches:
+      - main
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  parity:
+    name: GitHub parity
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out the revision being validated
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+
+      - name: Set up pnpm
+        uses: pnpm/action-setup@v4
+        with:
+          version: 10
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: pnpm
+
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+
+      - name: Verify workspace parity
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: pnpm run github:parity:ci

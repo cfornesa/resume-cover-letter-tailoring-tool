@@ -45,6 +45,8 @@ type Options = {
   entrypoints: string[];
 };
 
+type GithubClient = Pick<ReplitConnectors, "proxy">;
+
 export type WorkspaceFile = {
   bytes: Buffer;
   sha: string;
@@ -243,7 +245,7 @@ function safeErrorPath(path: string): string {
 }
 
 async function githubJson<T>(
-  client: ReplitConnectors,
+  client: GithubClient,
   path: string,
 ): Promise<T> {
   const response = await client.proxy(GITHUB_CONNECTOR, path, {
@@ -264,8 +266,29 @@ async function githubJson<T>(
   }
 }
 
+function createGithubClient(): GithubClient {
+  if (process.env.GITHUB_ACTIONS !== "true") {
+    return new ReplitConnectors();
+  }
+
+  const token = process.env.GITHUB_TOKEN?.trim();
+  if (!token) {
+    throw new Error("GITHUB_TOKEN is required when parity runs in GitHub Actions.");
+  }
+
+  return {
+    proxy: async (_connectorName, path) =>
+      fetch(`https://api.github.com${path}`, {
+        headers: {
+          ...GITHUB_HEADERS,
+          Authorization: `Bearer ${token}`,
+        },
+      }),
+  };
+}
+
 export async function snapshotRemote(
-  client: ReplitConnectors,
+  client: GithubClient,
   repository: Repository,
   ref: string,
 ): Promise<RemoteSnapshot> {
@@ -334,7 +357,7 @@ export function decodeBase64Content(content: string): Buffer {
 }
 
 export async function checkEntrypoint(
-  client: ReplitConnectors,
+  client: GithubClient,
   repository: Repository,
   ref: string,
   repositoryPath: string,
@@ -433,7 +456,7 @@ export function compareSnapshots(
 
 async function run(options: Options): Promise<number> {
   const repositoryRoot = findRepositoryRoot();
-  const client = new ReplitConnectors();
+  const client = createGithubClient();
   const [workspace, remote] = await Promise.all([
     snapshotWorkspace(repositoryRoot),
     snapshotRemote(client, options.repository, options.ref),
