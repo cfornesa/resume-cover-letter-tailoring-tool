@@ -430,10 +430,18 @@ export function createLocalStore(options: LocalStoreOptions = {}): LocalStore {
   let databasePromise: Promise<IDBDatabase> | undefined;
 
   const getDatabase = () => {
-    databasePromise ??= openDatabase(
-      getIndexedDbFactory(options.indexedDB),
-      databaseName,
-    );
+    if (!databasePromise) {
+      databasePromise = openDatabase(
+        getIndexedDbFactory(options.indexedDB),
+        databaseName,
+      ).catch((error) => {
+        // A browser can temporarily reject an open while storage is blocked
+        // or unavailable. Do not cache that failure forever: a later retry
+        // should be able to observe a newly available storage policy.
+        databasePromise = undefined;
+        throw error;
+      });
+    }
     return databasePromise;
   };
 

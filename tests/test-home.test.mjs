@@ -137,7 +137,7 @@ async function evaluate(client, sessionId, expression) {
   return result.result?.value;
 }
 
-async function launchBrowser(url, userDataDir) {
+async function launchBrowser(url, userDataDir, documentScript) {
   const chromiumPath = process.env.CHROMIUM_PATH ?? "/repl/tools/bin/chromium";
   await access(chromiumPath);
   const remoteDebuggingPort = await getFreePort();
@@ -159,7 +159,7 @@ async function launchBrowser(url, userDataDir) {
     await waitForHttp(browserEndpoint);
     const version = await (await fetch(browserEndpoint)).json();
     const client = new DevToolsClient(version.webSocketDebuggerUrl);
-    const { sessionId } = await openBrowserTab(client, url);
+    const { sessionId } = await openBrowserTab(client, url, documentScript);
     return { browser, client, sessionId };
   } catch (error) {
     await stopProcess(browser);
@@ -167,7 +167,7 @@ async function launchBrowser(url, userDataDir) {
   }
 }
 
-async function openBrowserTab(client, url) {
+async function openBrowserTab(client, url, documentScript) {
   const { targetId } = await client.send("Target.createTarget", {
     url: "about:blank",
   });
@@ -177,6 +177,13 @@ async function openBrowserTab(client, url) {
   });
   await client.send("Page.enable", {}, sessionId);
   await client.send("Runtime.enable", {}, sessionId);
+  if (documentScript) {
+    await client.send(
+      "Page.addScriptToEvaluateOnNewDocument",
+      { source: documentScript },
+      sessionId,
+    );
+  }
   const loaded = client.waitForEvent("Page.loadEventFired", sessionId);
   await client.send("Page.navigate", { url }, sessionId);
   await loaded;
@@ -757,6 +764,151 @@ async function readDownloadedFiles(client, sessionId) {
 async function readPageMarkup(client, sessionId) {
   return evaluate(client, sessionId, "document.documentElement.outerHTML");
 }
+
+function storageFailureDocumentScript(kind) {
+  const errorName =
+    kind === "blocked" ? "SecurityError" : "QuotaExceededError";
+  const errorMessage =
+    kind === "blocked"
+      ? "Private browsing policy detail must stay inside the browser error."
+      : "Low quota diagnostic detail must stay inside the browser error.";
+  return `(() => {
+    const realFactory = window.indexedDB;
+    window.__storageFailureMode = ${JSON.stringify(kind)};
+    const factory = Object.create(realFactory);
+    factory.open = (...args) => {
+      if (window.__storageFailureMode === "success") {
+        return realFactory.open.apply(realFactory, args);
+      }
+      const request = {
+        result: undefined,
+        error: new DOMException(
+          ${JSON.stringify(errorMessage)},
+          ${JSON.stringify(errorName)},
+        ),
+        transaction: null,
+        onupgradeneeded: null,
+        onsuccess: null,
+        onerror: null,
+        onblocked: null,
+      };
+      queueMicrotask(() => request.onerror?.({ target: request }));
+      return request;
+    };
+    Object.defineProperty(window, "indexedDB", {
+      configurable: true,
+      value: factory,
+    });
+  })()`;
+}
+
+async function setStorageFailureMode(client, sessionId, mode) {
+  await evaluate(
+    client,
+    sessionId,
+    `window.__storageFailureMode = ${JSON.stringify(mode)}; true`,
+  );
+}
+
+async function runStorageRecoveryScenario({
+  kind,
+  expectedGuidance,
+  rawDetail,
+  profilePrefix,
+}) {
+  const appPort = await getFreePort();
+  const appProcess = spawn(
+    "pnpm",
+    ["--filter", "@workspace/resume-tailoring", "run", "dev"],
+    {
+      env: {
+        ...process.env,
+        BASE_PATH: "/",
+        PORT: String(appPort),
+        NODE_ENV: "test",
+      },
+      detached: true,
+      stdio: "ignore",
+    },
+  );
+  const browserProfile = await mkdtemp(join(tmpdir(), `${profilePrefix}-`));
+  let browser;
+  let client;
+  let sessionId;
+
+  try {
+    const appUrl = `http://127.0.0.1:${appPort}/`;
+    await waitForHttp(appUrl);
+    ({ browser, client, sessionId } = await launchBrowser(
+      appUrl,
+      browserProfile,
+      storageFailureDocumentScript(kind),
+    ));
+
+    await waitForTestId(client, sessionId, "storage-recovery-alert");
+    const alertText = await evaluate(
+      client,
+      sessionId,
+      `document.querySelector('[data-testid="storage-recovery-alert"]')?.textContent`,
+    );
+    assert.match(alertText, expectedGuidance);
+    assert.doesNotMatch(alertText, new RegExp(rawDetail, "i"));
+    assert.equal(
+      await evaluate(
+        client,
+        sessionId,
+        `document.querySelector('[data-testid="button-retry-draft-save"]')?.textContent`,
+      ),
+      "Retry draft save",
+    );
+
+    await setStorageFailureMode(client, sessionId, "success");
+    await clickTestId(client, sessionId, "button-retry-draft-save");
+    await waitForMissingTestId(
+      client,
+      sessionId,
+      "storage-recovery-alert",
+    );
+    assert.equal(
+      await evaluate(
+        client,
+        sessionId,
+        `document.body.textContent.includes(${JSON.stringify(rawDetail)})`,
+      ),
+      false,
+    );
+    const recoveredDraft = await readWorkspaceDraft(client, sessionId);
+    assert.ok(recoveredDraft, "retry should complete a successful local write");
+  } finally {
+    await client?.close();
+    await stopProcess(browser);
+    await stopProcess(appProcess);
+    await rm(browserProfile, {
+      recursive: true,
+      force: true,
+      maxRetries: 10,
+      retryDelay: 100,
+    });
+  }
+}
+
+test("gives a safe recovery step when browser storage is blocked", async () => {
+  await runStorageRecoveryScenario({
+    kind: "blocked",
+    expectedGuidance: /Close other workspace tabs or allow storage for this site, then retry/,
+    rawDetail: "Private browsing policy detail",
+    profilePrefix: "blocked-storage-browser",
+  });
+});
+
+test("gives a safe recovery step when browser storage quota is exhausted", async () => {
+  await runStorageRecoveryScenario({
+    kind: "quota",
+    expectedGuidance: /Free space without clearing this site’s data, then retry/,
+    rawDetail: "Low quota diagnostic detail",
+    profilePrefix: "quota-storage-browser",
+  });
+});
 
 test("preserves unsaved edits while resolving a newer draft from another live tab", async () => {
   const appPort = await getFreePort();

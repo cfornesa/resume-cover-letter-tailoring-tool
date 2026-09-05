@@ -1602,6 +1602,7 @@ function Home() {
           {storageError && (
             <div
               role="alert"
+              data-testid="storage-recovery-alert"
               aria-live="assertive"
               className="mt-4 flex flex-wrap items-center justify-between gap-3 rounded-xl border border-destructive/25 bg-destructive/5 px-4 py-3 text-sm text-destructive"
             >
