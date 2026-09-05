@@ -28,6 +28,11 @@ import {
   updateResume as updateStoredResume,
 } from '@/lib/indexed-db';
 import {
+  maskApiKey,
+  providerSettingsStore,
+  type ProviderSettingsForm,
+} from '@/lib/provider-settings';
+import {
   ArrowUpRight,
   BriefcaseBusiness,
   Check,
@@ -775,13 +780,57 @@ function HistoryCard() {
 }
 
 function SettingsCard() {
-  return <section className="rounded-2xl border border-border bg-card/70 p-5 sm:p-6"><div className="flex items-start justify-between"><div><p className="label-caps">Configuration</p><h2 className="mt-2 font-serif text-2xl font-semibold tracking-[-0.02em]">Shape your workspace</h2></div><Settings2 className="h-5 w-5 text-primary" /></div><p className="mt-3 max-w-md text-sm leading-6 text-muted-foreground">Provider controls and writing preferences are planned, not collected. For now, there is nothing to configure.</p><Link href="/settings" data-testid="link-settings-card" className="mt-5 inline-flex items-center gap-2 text-xs font-bold text-primary transition hover:gap-3">Open planned settings <ChevronRight className="h-3.5 w-3.5" /></Link></section>;
+  const settings = providerSettingsStore.load();
+  return <section className="rounded-2xl border border-border bg-card/70 p-5 sm:p-6"><div className="flex items-start justify-between"><div><p className="label-caps">Configuration</p><h2 className="mt-2 font-serif text-2xl font-semibold tracking-[-0.02em]">Choose your provider</h2></div><Settings2 className="h-5 w-5 text-primary" /></div><p className="mt-3 max-w-md text-sm leading-6 text-muted-foreground">{settings.hasApiKey ? 'Your provider settings are ready in this browser.' : 'Choose an LLM provider and keep its connection details close at hand.'}</p><Link href="/settings" data-testid="link-settings-card" className="mt-5 inline-flex items-center gap-2 text-xs font-bold text-primary transition hover:gap-3">Open provider settings <ChevronRight className="h-3.5 w-3.5" /></Link></section>;
 }
 
 function SettingsPage() {
   const [mobileNavOpen, setMobileNavOpen] = useState(false);
   const health = useHealthCheck();
-  return <AppFrame mobileNavOpen={mobileNavOpen} onCloseNav={() => setMobileNavOpen(false)} health={health}><main className="mx-auto max-w-4xl px-5 py-10 sm:px-8 lg:px-12"><div className="mb-8 flex items-center justify-between lg:hidden"><span className="label-caps">Settings</span><button type="button" data-testid="button-open-mobile-nav-settings" onClick={() => setMobileNavOpen(true)} className="rounded-lg border border-border bg-card p-2"><PanelLeft className="h-4 w-4" /></button></div><div className="enter-up max-w-2xl"><p className="label-caps">Configuration / Planned</p><h1 className="mt-3 font-serif text-5xl font-semibold tracking-[-0.04em]">The thoughtful bits come next.</h1><p className="mt-5 text-base leading-7 text-muted-foreground">Provider settings and writing preferences will make this workspace yours. They are deliberately not active yet, so there are no keys to add and nothing to save.</p></div><div className="enter-up-delay mt-10 grid gap-5"><PlannedSetting title="Writing preferences" text="Voice, length, and point-of-view controls for your tailored drafts." icon={<PenLine className="h-5 w-5" />} /><PlannedSetting title="Provider connection" text="A clear place to choose a provider when integrations are ready. No credentials are requested in this preview." icon={<LockKeyhole className="h-5 w-5" />} /><PlannedSetting title="Workspace history" text="Saved applications, source materials, and previous drafts will eventually be organized here." icon={<History className="h-5 w-5" />} /></div><Link href="/" data-testid="link-back-workspace" className="mt-9 inline-flex items-center gap-2 text-sm font-bold text-primary hover:gap-3 transition">Back to workspace <ChevronRight className="h-4 w-4" /></Link></main></AppFrame>;
+  const [savedSettings, setSavedSettings] = useState(() => providerSettingsStore.load());
+  const [form, setForm] = useState<ProviderSettingsForm>(() => ({
+    ...savedSettings,
+    apiKey: '',
+  }));
+  const [feedback, setFeedback] = useState<{ kind: 'success' | 'error'; message: string }>();
+
+  const updateField = <Key extends keyof ProviderSettingsForm>(
+    field: Key,
+    value: ProviderSettingsForm[Key],
+  ) => {
+    setForm((current) => ({ ...current, [field]: value }));
+    setFeedback(undefined);
+  };
+
+  const saveSettings = () => {
+    try {
+      const next = providerSettingsStore.save(form);
+      setSavedSettings(next);
+      setForm((current) => ({ ...next, apiKey: '' }));
+      setFeedback({
+        kind: 'success',
+        message: 'Provider settings saved in this browser.',
+      });
+    } catch (error) {
+      const message =
+        error && typeof error === 'object' && 'issues' in error
+          ? String((error as { issues?: Array<{ message?: string }> }).issues?.[0]?.message ?? '')
+          : '';
+      setFeedback({
+        kind: 'error',
+        message: message || 'Check the provider settings and try again.',
+      });
+    }
+  };
+
+  const resetSettings = () => {
+    const next = providerSettingsStore.reset();
+    setSavedSettings(next);
+    setForm({ ...next, apiKey: '' });
+    setFeedback({ kind: 'success', message: 'Provider settings reset.' });
+  };
+
+  return <AppFrame mobileNavOpen={mobileNavOpen} onCloseNav={() => setMobileNavOpen(false)} health={health}><main className="mx-auto max-w-4xl px-5 py-10 sm:px-8 lg:px-12"><div className="mb-8 flex items-center justify-between lg:hidden"><span className="label-caps">Settings</span><button type="button" data-testid="button-open-mobile-nav-settings" onClick={() => setMobileNavOpen(true)} className="rounded-lg border border-border bg-card p-2"><PanelLeft className="h-4 w-4" /></button></div><div className="enter-up max-w-2xl"><p className="label-caps">Configuration / Provider</p><h1 className="mt-3 font-serif text-5xl font-semibold tracking-[-0.04em]">Keep the connection in your hands.</h1><p className="mt-5 text-base leading-7 text-muted-foreground">Choose the provider you want to use for a future tailoring request. Settings stay in this browser; the API remains stateless and never becomes a credential store.</p></div><section className="enter-up-delay mt-10 rounded-2xl border border-border bg-card/75 p-5 shadow-[var(--shadow-soft)] sm:p-7"><div className="flex flex-wrap items-start justify-between gap-4"><div><p className="label-caps">Provider connection</p><h2 className="mt-2 font-serif text-2xl font-semibold">Client-held configuration</h2></div><div className="rounded-full bg-primary/10 px-3 py-1.5 text-[10px] font-bold uppercase tracking-[0.14em] text-primary">Browser only</div></div><form className="mt-6" onSubmit={(event) => { event.preventDefault(); saveSettings(); }}><div className="grid gap-5"><div><label htmlFor="provider" className="mb-2 block text-xs font-bold uppercase tracking-[0.12em] text-muted-foreground">Provider</label><select id="provider" data-testid="select-provider" value={form.provider} onChange={(event) => updateField('provider', event.target.value as ProviderSettingsForm['provider'])} className="h-11 w-full rounded-xl border border-input bg-background px-3 text-sm text-foreground outline-none transition focus:border-primary focus:ring-4 focus:ring-primary/10"><option value="openai">OpenAI</option><option value="anthropic">Anthropic</option><option value="gemini">Google Gemini</option><option value="mistral">Mistral</option><option value="opencode-go">OpenCode Go</option></select><p className="mt-2 text-xs leading-5 text-muted-foreground">OpenCode Go uses its OpenAI-compatible endpoint and key format.</p></div><div><label htmlFor="api-key" className="mb-2 block text-xs font-bold uppercase tracking-[0.12em] text-muted-foreground">API key</label><input id="api-key" data-testid="input-api-key" type="password" autoComplete="off" value={form.apiKey} onChange={(event) => updateField('apiKey', event.target.value)} placeholder={savedSettings.hasApiKey ? maskApiKey('saved') + '  ·  enter a new key to replace it' : 'Enter a key for this browser session'} className="h-11 w-full rounded-xl border border-input bg-background px-3 text-sm text-foreground outline-none transition placeholder:text-muted-foreground/70 focus:border-primary focus:ring-4 focus:ring-primary/10" /><p className="mt-2 text-xs leading-5 text-muted-foreground">{savedSettings.hasApiKey ? 'A key is held only in this tab session and is never shown again.' : 'The key is required to save provider settings, but is not written to browser storage.'}</p></div><div className="grid gap-5 sm:grid-cols-2"><div><label htmlFor="model" className="mb-2 block text-xs font-bold uppercase tracking-[0.12em] text-muted-foreground">Model <span className="font-normal normal-case tracking-normal">(optional)</span></label><input id="model" data-testid="input-model" value={form.model ?? ''} onChange={(event) => updateField('model', event.target.value)} placeholder="Provider default" className="h-11 w-full rounded-xl border border-input bg-background px-3 text-sm text-foreground outline-none transition placeholder:text-muted-foreground/70 focus:border-primary focus:ring-4 focus:ring-primary/10" /></div><div><label htmlFor="organization" className="mb-2 block text-xs font-bold uppercase tracking-[0.12em] text-muted-foreground">Organization <span className="font-normal normal-case tracking-normal">(optional)</span></label><input id="organization" data-testid="input-organization" value={form.organization ?? ''} onChange={(event) => updateField('organization', event.target.value)} placeholder="Organization ID" className="h-11 w-full rounded-xl border border-input bg-background px-3 py-2 text-sm text-foreground outline-none transition placeholder:text-muted-foreground/70 focus:border-primary focus:ring-4 focus:ring-primary/10" /></div></div><div><label htmlFor="base-url" className="mb-2 block text-xs font-bold uppercase tracking-[0.12em] text-muted-foreground">Base URL <span className="font-normal normal-case tracking-normal">(optional)</span></label><input id="base-url" data-testid="input-base-url" type="url" value={form.baseUrl ?? ''} onChange={(event) => updateField('baseUrl', event.target.value)} placeholder="https://api.example.com/v1" className="h-11 w-full rounded-xl border border-input bg-background px-3 text-sm text-foreground outline-none transition placeholder:text-muted-foreground/70 focus:border-primary focus:ring-4 focus:ring-primary/10" /><p className="mt-2 text-xs leading-5 text-muted-foreground">Leave this blank to use the provider’s standard endpoint.</p></div></div>{feedback && <p role="status" aria-live="polite" className={`mt-5 rounded-xl px-4 py-3 text-sm ${feedback.kind === 'error' ? 'bg-destructive/10 text-destructive' : 'bg-primary/10 text-primary'}`}>{feedback.message}</p>}<div className="mt-6 flex flex-col-reverse gap-2 border-t border-border/70 pt-5 sm:flex-row sm:justify-end"><button type="button" data-testid="button-reset-settings" onClick={resetSettings} className="rounded-lg border border-border px-4 py-2.5 text-sm font-semibold text-muted-foreground transition hover:border-destructive/30 hover:text-destructive">Reset</button><button type="submit" data-testid="button-save-settings" className="rounded-lg bg-primary px-4 py-2.5 text-sm font-bold text-primary-foreground transition hover:bg-primary/90">Save provider settings</button></div></form></section><div className="mt-5 rounded-2xl border border-dashed border-border bg-background/45 p-5"><div className="flex items-start gap-3"><LockKeyhole className="mt-0.5 h-4 w-4 shrink-0 text-primary" /><div><h2 className="text-sm font-bold">Privacy by default</h2><p className="mt-1 text-xs leading-5 text-muted-foreground">Only non-secret provider preferences survive a reload. API keys are masked in the interface, omitted from local history, and will be attached only when you deliberately start a provider request.</p></div></div></div><Link href="/" data-testid="link-back-workspace" className="mt-9 inline-flex items-center gap-2 text-sm font-bold text-primary hover:gap-3 transition">Back to workspace <ChevronRight className="h-4 w-4" /></Link></main></AppFrame>;
 }
 
 function LibraryRoute() {
