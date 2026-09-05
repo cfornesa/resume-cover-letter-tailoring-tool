@@ -75,6 +75,7 @@ export type RemoteSnapshot = {
 
 const PARITY_WORKFLOW_PATH = ".github/workflows/github-parity.yml";
 const MISPLACED_PARITY_WORKFLOW_PATH = ".github/github-parity.yml";
+const SUMMARY_WRITE_FAILURE_EXIT_CODE = 2;
 
 export type WorkflowLocationResult = {
   expectedPath: string;
@@ -614,15 +615,19 @@ export function formatGithubSummary(report: GithubParitySummary): string {
 export async function publishGithubSummary(
   summaryPath: string | undefined,
   summary: string,
-): Promise<void> {
+): Promise<boolean> {
   if (!summaryPath) {
-    return;
+    return true;
   }
 
   try {
     await appendFile(summaryPath, summary, "utf8");
+    return true;
   } catch {
-    console.error("Unable to write the GitHub Actions job summary.");
+    console.error(
+      "Unable to write the requested GitHub Actions job summary; CI diagnostics are incomplete.",
+    );
+    return false;
   }
 }
 
@@ -663,10 +668,15 @@ async function run(options: Options): Promise<number> {
       byteCheckFailures: [],
       repositoryDiscoveryError,
     };
-    await publishGithubSummary(
+    const summaryPublished = await publishGithubSummary(
       options.summaryPath ?? process.env.GITHUB_STEP_SUMMARY,
       formatGithubSummary(summaryReport),
     );
+    if (!summaryPublished) {
+      console.error(
+        "The original parity result was a repository-discovery failure.",
+      );
+    }
     throw error;
   }
   const workflowLocation = await findWorkflowLocationResult(repositoryRoot);
@@ -681,10 +691,15 @@ async function run(options: Options): Promise<number> {
       workflowLocation,
     };
     console.error(workflowLocationError(workflowLocation));
-    await publishGithubSummary(
+    const summaryPublished = await publishGithubSummary(
       options.summaryPath ?? process.env.GITHUB_STEP_SUMMARY,
       formatGithubSummary(summaryReport),
     );
+    if (!summaryPublished) {
+      console.error(
+        "The original parity result was a workflow-location failure.",
+      );
+    }
     return 2;
   }
 
@@ -727,11 +742,17 @@ async function run(options: Options): Promise<number> {
   printList("Unsupported GitHub tree entries", remote.unsupported);
   printByteChecks(byteChecks);
 
-  await publishGithubSummary(
+  const summaryPublished = await publishGithubSummary(
     options.summaryPath ?? process.env.GITHUB_STEP_SUMMARY,
     formatGithubSummary(summaryReport),
   );
   const exitCode = githubParityExitCode(summaryReport);
+  if (!summaryPublished) {
+    console.error(
+      `The original parity result was ${exitCode === 0 ? "passed" : "failed"}; returning ${SUMMARY_WRITE_FAILURE_EXIT_CODE} because the requested summary could not be written.`,
+    );
+    return SUMMARY_WRITE_FAILURE_EXIT_CODE;
+  }
   if (exitCode !== 0) {
     console.log(
       "\nParity check failed. Resolve every reported path, then run the command again.",

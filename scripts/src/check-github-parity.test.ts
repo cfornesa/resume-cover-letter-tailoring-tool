@@ -761,11 +761,13 @@ test("publishes a failed summary without changing the parity failure status", as
 
   try {
     const statusBeforePublishing = githubParityExitCode(report);
-    await assert.doesNotReject(() =>
-      publishGithubSummary(summaryFile, formatGithubSummary(report)),
+    const published = await publishGithubSummary(
+      summaryFile,
+      formatGithubSummary(report),
     );
     const publishedSummary = await readFile(summaryFile, "utf8");
 
+    assert.equal(published, true);
     assert.equal(statusBeforePublishing, 1);
     assert.equal(githubParityExitCode(report), 1);
     assert.match(publishedSummary, /\*\*Result: failed\*\*/);
@@ -790,6 +792,43 @@ test("publishes a failed summary without changing the parity failure status", as
   }
 });
 
+test("reports a requested summary write failure without exposing its cause", async () => {
+  const summaryDirectory = await mkdtemp(join(tmpdir(), "github-parity-"));
+  const summaryFile = join(summaryDirectory, "missing", "summary.md");
+  const originalError = console.error;
+  const errors: string[] = [];
+  console.error = (...arguments_: unknown[]) => {
+    errors.push(arguments_.join(" "));
+  };
+
+  try {
+    const published = await publishGithubSummary(
+      summaryFile,
+      formatGithubSummary({
+        missingOnGitHub: [],
+        extraOnGitHub: [],
+        mismatched: [],
+        unreadable: [],
+        unsupported: [],
+        byteCheckFailures: [],
+      }),
+    );
+
+    assert.equal(published, false);
+    assert.match(
+      errors.join("\n"),
+      /Unable to write the requested GitHub Actions job summary; CI diagnostics are incomplete/,
+    );
+    assert.doesNotMatch(
+      errors.join("\n"),
+      /Bearer|Authorization|ci-token|X-GitHub-Api-Version/,
+    );
+  } finally {
+    console.error = originalError;
+    await rm(summaryDirectory, { recursive: true, force: true });
+  }
+});
+
 test("publishes a passing summary without changing the parity success status", async () => {
   const report = {
     missingOnGitHub: [],
@@ -804,11 +843,13 @@ test("publishes a passing summary without changing the parity success status", a
 
   try {
     const statusBeforePublishing = githubParityExitCode(report);
-    await assert.doesNotReject(() =>
-      publishGithubSummary(summaryFile, formatGithubSummary(report)),
+    const published = await publishGithubSummary(
+      summaryFile,
+      formatGithubSummary(report),
     );
     const publishedSummary = await readFile(summaryFile, "utf8");
 
+    assert.equal(published, true);
     assert.equal(statusBeforePublishing, 0);
     assert.equal(githubParityExitCode(report), 0);
     assert.match(publishedSummary, /\*\*Result: passed\*\*/);
