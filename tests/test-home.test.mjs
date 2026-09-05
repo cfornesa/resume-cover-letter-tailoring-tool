@@ -117,6 +117,34 @@ async function stopProcess(processHandle) {
   }
 }
 
+async function runCommand(command, args, options = {}) {
+  return new Promise((resolve, reject) => {
+    const child = spawn(command, args, {
+      ...options,
+      stdio: ["ignore", "pipe", "pipe"],
+    });
+    let output = "";
+    child.stdout.on("data", (chunk) => {
+      output += chunk;
+    });
+    child.stderr.on("data", (chunk) => {
+      output += chunk;
+    });
+    child.once("error", reject);
+    child.once("close", (code, signal) => {
+      if (code === 0) {
+        resolve(output);
+        return;
+      }
+      reject(
+        new Error(
+          `${command} ${args.join(" ")} exited with ${signal ?? `code ${code}`}.`,
+        ),
+      );
+    });
+  });
+}
+
 async function evaluate(client, sessionId, expression) {
   const result = await client.send(
     "Runtime.evaluate",
@@ -1414,6 +1442,114 @@ test("runs provider flows through the local fixture route without credentials", 
     await stopProcess(browser);
     await stopProcess(appProcess);
     await stopProcess(apiProcess);
+    await rm(browserProfile, {
+      recursive: true,
+      force: true,
+      maxRetries: 10,
+      retryDelay: 100,
+    });
+  }
+});
+
+test("keeps provider fixture routes unavailable in a production API", async () => {
+  const apiPort = await getFreePort();
+  const environment = {
+    ...process.env,
+    PORT: String(apiPort),
+    NODE_ENV: "production",
+    DRAFTLINE_PROVIDER_FIXTURE: "1",
+  };
+  await runCommand(
+    "pnpm",
+    ["--filter", "@workspace/api-server", "run", "build"],
+    { env: environment },
+  );
+
+  const apiProcess = spawn(
+    "pnpm",
+    ["--filter", "@workspace/api-server", "run", "start"],
+    {
+      env: environment,
+      detached: true,
+      stdio: "ignore",
+    },
+  );
+
+  try {
+    const apiUrl = `http://127.0.0.1:${apiPort}`;
+    await waitForHttp(`${apiUrl}/api/healthz`);
+    const response = await fetch(`${apiUrl}/api/provider-fixture/parse-jd`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({
+        jdText: "This fixture route must stay unavailable in production.",
+        fixtureMode: "success",
+      }),
+    });
+    assert.equal(response.status, 404);
+    assert.doesNotMatch(await response.text(), /Fixture tailored resume/);
+  } finally {
+    await stopProcess(apiProcess);
+  }
+});
+
+test("does not render the provider fixture panel in a production frontend", async () => {
+  const appPort = await getFreePort();
+  const environment = {
+    ...process.env,
+    BASE_PATH: "/",
+    PORT: String(appPort),
+    NODE_ENV: "production",
+    VITE_DRAFTLINE_PROVIDER_FIXTURE: "1",
+  };
+  await runCommand(
+    "pnpm",
+    ["--filter", "@workspace/resume-tailoring", "run", "build"],
+    { env: environment },
+  );
+
+  const appProcess = spawn(
+    "pnpm",
+    ["--filter", "@workspace/resume-tailoring", "run", "serve"],
+    {
+      env: environment,
+      detached: true,
+      stdio: "ignore",
+    },
+  );
+  const browserProfile = await mkdtemp(join(tmpdir(), "production-fixture-browser-"));
+  let browser;
+  let client;
+  let sessionId;
+
+  try {
+    const appUrl = `http://127.0.0.1:${appPort}/`;
+    await waitForHttp(appUrl);
+    ({ browser, client, sessionId } = await launchBrowser(
+      appUrl,
+      browserProfile,
+    ));
+    await waitForTestId(client, sessionId, "textarea-resume");
+    assert.equal(
+      await evaluate(
+        client,
+        sessionId,
+        `!document.querySelector('[data-testid="provider-fixture-panel"]')`,
+      ),
+      true,
+    );
+    assert.equal(
+      await evaluate(
+        client,
+        sessionId,
+        `document.body.textContent.includes("Local provider fixture")`,
+      ),
+      false,
+    );
+  } finally {
+    await client?.close();
+    await stopProcess(browser);
+    await stopProcess(appProcess);
     await rm(browserProfile, {
       recursive: true,
       force: true,
