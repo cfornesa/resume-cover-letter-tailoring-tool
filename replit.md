@@ -62,9 +62,8 @@ The planned product helps users tailor resumes and cover letters to a job descri
 The `GitHub parity` Actions workflow runs `pnpm run github:parity:ci` on every
 push and pull request targeting `main`. It compares the checked-out revision
 with that exact GitHub revision, including the recursive tree and the static
-HTML entrypoints. Configure this workflow's `GitHub parity` job as a required
-status check in branch protection if merges to `main` must be blocked until
-parity passes.
+HTML entrypoints. Its `GitHub parity` job is a required status check for
+`main`, so a pull request cannot merge while parity is failing or absent.
 
 When working in Replit or completing a supported repository sync, run the local
 check before declaring the sync complete:
