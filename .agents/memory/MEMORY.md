@@ -1,1 +1,2 @@
 - [GitHub sync constraints](github-sync.md) — verify remote contents separately because Git HTTPS credentials and bulk Git-data writes may be unavailable.
+- [Shared contract generation](shared-contracts.md) — keep runtime domain schemas canonical; disable only the Zod generator barrel to avoid export collisions.

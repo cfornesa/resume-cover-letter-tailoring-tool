@@ -1,2 +1,3 @@
-export * from "./generated/api";
-export * from "./generated/types";
+export * from "./domain";
+export { HealthCheckResponse } from "./generated/api";
+export type { HealthStatus } from "./generated/types/healthStatus";

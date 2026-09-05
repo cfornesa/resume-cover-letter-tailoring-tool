@@ -1,0 +1,246 @@
+import { z } from "zod";
+
+/**
+ * These schemas are the runtime boundary shared by the browser, API routes,
+ * storage adapters, and provider adapters. Keep provider-specific payloads
+ * outside this module; adapters normalize them into these shapes.
+ */
+
+export const ProviderSchema = z.enum([
+  "openai",
+  "anthropic",
+  "gemini",
+  "mistral",
+  "opencode-go",
+]);
+export type Provider = z.infer<typeof ProviderSchema>;
+
+export const ResumeSourceSchema = z.enum(["upload", "paste"]);
+export type ResumeSource = z.infer<typeof ResumeSourceSchema>;
+
+export const GenerationTypeSchema = z.enum(["resume", "coverLetter"]);
+export type GenerationType = z.infer<typeof GenerationTypeSchema>;
+
+export const TimestampSchema = z.string().datetime({ offset: true });
+export const RecordIdSchema = z.string().trim().min(1).max(200);
+export const NonEmptyTextSchema = z.string().trim().min(1);
+export const KeywordSchema = z.string().trim().min(1).max(200);
+
+const WorkHistoryEntrySchema = z
+  .object({
+    company: NonEmptyTextSchema.max(200),
+    title: NonEmptyTextSchema.max(200),
+    startDate: NonEmptyTextSchema.max(40).optional(),
+    endDate: NonEmptyTextSchema.max(40).nullable().optional(),
+    current: z.boolean().optional(),
+    description: z.string().trim().max(5000).optional(),
+    bullets: z.array(NonEmptyTextSchema.max(1000)).max(50).default([]),
+  })
+  .strict();
+export type WorkHistoryEntry = z.infer<typeof WorkHistoryEntrySchema>;
+
+const EducationEntrySchema = z
+  .object({
+    institution: NonEmptyTextSchema.max(200),
+    degree: NonEmptyTextSchema.max(200),
+    field: z.string().trim().max(200).optional(),
+    startDate: z.string().trim().max(40).optional(),
+    endDate: z.string().trim().max(40).optional(),
+    details: z.string().trim().max(3000).optional(),
+  })
+  .strict();
+export type EducationEntry = z.infer<typeof EducationEntrySchema>;
+
+export const ProfileSchema = z
+  .object({
+    id: RecordIdSchema,
+    name: NonEmptyTextSchema.max(200),
+    skills: z.array(KeywordSchema).max(200),
+    workHistory: z.array(WorkHistoryEntrySchema).max(100),
+    achievements: z.array(NonEmptyTextSchema.max(1000)).max(100),
+    education: z.array(EducationEntrySchema).max(50),
+    createdAt: TimestampSchema,
+    updatedAt: TimestampSchema,
+  })
+  .strict();
+export type Profile = z.infer<typeof ProfileSchema>;
+
+export const ResumeSchema = z
+  .object({
+    id: RecordIdSchema,
+    profileId: RecordIdSchema,
+    rawText: NonEmptyTextSchema.max(100_000),
+    source: ResumeSourceSchema,
+    createdAt: TimestampSchema,
+  })
+  .strict();
+export type Resume = z.infer<typeof ResumeSchema>;
+
+export const ParsedJobDescriptionSchema = z
+  .object({
+    requiredKeywords: z.array(KeywordSchema).max(500),
+    preferredKeywords: z.array(KeywordSchema).max(500),
+    industry: NonEmptyTextSchema.max(200),
+    seniorityLevel: NonEmptyTextSchema.max(100),
+  })
+  .strict();
+export type ParsedJobDescription = z.infer<typeof ParsedJobDescriptionSchema>;
+
+export const JobDescriptionSchema = z
+  .object({
+    id: RecordIdSchema,
+    jdText: NonEmptyTextSchema.max(100_000),
+    parsedResult: ParsedJobDescriptionSchema,
+    createdAt: TimestampSchema,
+  })
+  .strict();
+export type JobDescription = z.infer<typeof JobDescriptionSchema>;
+
+export const AtsReportSchema = z
+  .object({
+    matchScore: z.number().int().min(0).max(100),
+    missingCritical: z.array(KeywordSchema).max(500),
+    missingPreferred: z.array(KeywordSchema).max(500),
+    inferredIndustryGaps: z.array(KeywordSchema).max(500),
+  })
+  .strict();
+export type AtsReport = z.infer<typeof AtsReportSchema>;
+
+export const ProviderSettingsSchema = z
+  .object({
+    provider: ProviderSchema,
+    apiKey: NonEmptyTextSchema.max(1000),
+    baseUrl: z.string().url().max(2000).optional(),
+    model: z.string().trim().min(1).max(200).optional(),
+    organization: z.string().trim().min(1).max(200).optional(),
+  })
+  .strict();
+export type ProviderSettings = z.infer<typeof ProviderSettingsSchema>;
+
+export const GenerationOptionsSchema = z
+  .object({
+    tone: z.string().trim().min(1).max(100).optional(),
+    format: z.enum(["markdown", "plainText"]).optional(),
+  })
+  .strict();
+export type GenerationOptions = z.infer<typeof GenerationOptionsSchema>;
+
+export const GenerationSchema = z
+  .object({
+    id: RecordIdSchema,
+    profileId: RecordIdSchema,
+    jdId: RecordIdSchema,
+    type: GenerationTypeSchema,
+    content: NonEmptyTextSchema.max(100_000),
+    atsReport: AtsReportSchema.optional(),
+    createdAt: TimestampSchema,
+  })
+  .strict();
+export type Generation = z.infer<typeof GenerationSchema>;
+
+export const ParseJobDescriptionRequestSchema = z
+  .object({
+    jdText: NonEmptyTextSchema.max(100_000),
+    provider: ProviderSchema,
+    apiKey: NonEmptyTextSchema.max(1000),
+  })
+  .strict();
+export type ParseJobDescriptionRequest = z.infer<
+  typeof ParseJobDescriptionRequestSchema
+>;
+
+export const GenerateRequestSchema = z
+  .object({
+    type: GenerationTypeSchema,
+    profile: ProfileSchema,
+    resumeText: NonEmptyTextSchema.max(100_000).optional(),
+    parsedJD: ParsedJobDescriptionSchema,
+    provider: ProviderSchema,
+    apiKey: NonEmptyTextSchema.max(1000),
+    options: GenerationOptionsSchema.optional(),
+  })
+  .strict();
+export type GenerateRequest = z.infer<typeof GenerateRequestSchema>;
+
+export const AtsCheckRequestSchema = z
+  .object({
+    generatedContent: NonEmptyTextSchema.max(100_000),
+    parsedJD: ParsedJobDescriptionSchema,
+    provider: ProviderSchema,
+    apiKey: NonEmptyTextSchema.max(1000),
+  })
+  .strict();
+export type AtsCheckRequest = z.infer<typeof AtsCheckRequestSchema>;
+
+export const GeneratedContentSchema = z
+  .object({
+    type: GenerationTypeSchema,
+    content: NonEmptyTextSchema.max(100_000),
+  })
+  .strict();
+export type GeneratedContent = z.infer<typeof GeneratedContentSchema>;
+
+export const ProviderErrorCodeSchema = z.enum([
+  "configuration_error",
+  "timeout",
+  "rate_limited",
+  "upstream_error",
+  "malformed_response",
+  "refused",
+]);
+export type ProviderErrorCode = z.infer<typeof ProviderErrorCodeSchema>;
+
+/**
+ * Provider errors intentionally contain no raw upstream body, prompt,
+ * response, stack, or credential. This is the adapter-to-route boundary.
+ */
+export const ProviderErrorSchema = z
+  .object({
+    code: ProviderErrorCodeSchema,
+    message: NonEmptyTextSchema.max(300),
+    provider: ProviderSchema,
+    retryable: z.boolean(),
+  })
+  .strict();
+export type ProviderError = z.infer<typeof ProviderErrorSchema>;
+
+export const SafeErrorCodeSchema = z.enum([
+  "validation_error",
+  "provider_error",
+  "configuration_error",
+  "not_found",
+  "internal_error",
+]);
+export type SafeErrorCode = z.infer<typeof SafeErrorCodeSchema>;
+
+export const SafeErrorSchema = z
+  .object({
+    code: SafeErrorCodeSchema,
+    message: NonEmptyTextSchema.max(300),
+    requestId: RecordIdSchema.optional(),
+  })
+  .strict();
+export type SafeError = z.infer<typeof SafeErrorSchema>;
+
+export const SafeErrorResponseSchema = z
+  .object({
+    error: SafeErrorSchema,
+  })
+  .strict();
+export type SafeErrorResponse = z.infer<typeof SafeErrorResponseSchema>;
+
+// Normalized provider outputs are aliases so adapters and routes use the same
+// validator without inventing operation-specific response shapes.
+export const ParseJobDescriptionResponseSchema = ParsedJobDescriptionSchema;
+export const GenerateResponseSchema = GeneratedContentSchema;
+export const AtsCheckResponseSchema = AtsReportSchema;
+export const ProviderParseResponseSchema = ParseJobDescriptionResponseSchema;
+export const ProviderGenerationResponseSchema = GenerateResponseSchema;
+export const ProviderAtsResponseSchema = AtsCheckResponseSchema;
+
+export type ParseJobDescriptionResponse = ParsedJobDescription;
+export type GenerateResponse = GeneratedContent;
+export type AtsCheckResponse = AtsReport;
+export type ProviderParseResponse = ParsedJobDescription;
+export type ProviderGenerationResponse = GeneratedContent;
+export type ProviderAtsResponse = AtsReport;

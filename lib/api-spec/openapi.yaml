@@ -24,6 +24,78 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/HealthStatus"
+  /parse-jd:
+    post:
+      operationId: parseJobDescription
+      tags: [job-description]
+      summary: Parse a job description
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/ParseJobDescriptionRequest"
+      responses:
+        "200":
+          description: Normalized parsed job description
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ParsedJobDescription"
+        "400":
+          description: Invalid request
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/SafeErrorResponse"
+  /generate:
+    post:
+      operationId: generateContent
+      tags: [generation]
+      summary: Generate tailored content
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/GenerateRequest"
+      responses:
+        "200":
+          description: Normalized generated content
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/GeneratedContent"
+        "400":
+          description: Invalid request
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/SafeErrorResponse"
+  /ats-check:
+    post:
+      operationId: checkAts
+      tags: [ats]
+      summary: Analyze generated content for ATS gaps
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/AtsCheckRequest"
+      responses:
+        "200":
+          description: Normalized ATS report
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/AtsReport"
+        "400":
+          description: Invalid request
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/SafeErrorResponse"
 components:
   schemas:
     HealthStatus:
@@ -33,4 +105,406 @@ components:
           type: string
       required:
         - status
-
+    Provider:
+      type: string
+      enum: [openai, anthropic, gemini, mistral, opencode-go]
+    ResumeSource:
+      type: string
+      enum: [upload, paste]
+    GenerationType:
+      type: string
+      enum: [resume, coverLetter]
+    WorkHistoryEntry:
+      type: object
+      additionalProperties: false
+      properties:
+        company:
+          type: string
+          minLength: 1
+          maxLength: 200
+        title:
+          type: string
+          minLength: 1
+          maxLength: 200
+        startDate:
+          type: string
+          maxLength: 40
+        endDate:
+          type: [string, "null"]
+          maxLength: 40
+        current:
+          type: boolean
+        description:
+          type: string
+          maxLength: 5000
+        bullets:
+          type: array
+          maxItems: 50
+          items:
+            type: string
+            minLength: 1
+            maxLength: 1000
+      required: [company, title, bullets]
+    EducationEntry:
+      type: object
+      additionalProperties: false
+      properties:
+        institution:
+          type: string
+          minLength: 1
+          maxLength: 200
+        degree:
+          type: string
+          minLength: 1
+          maxLength: 200
+        field:
+          type: string
+          maxLength: 200
+        startDate:
+          type: string
+          maxLength: 40
+        endDate:
+          type: string
+          maxLength: 40
+        details:
+          type: string
+          maxLength: 3000
+      required: [institution, degree]
+    Profile:
+      type: object
+      additionalProperties: false
+      properties:
+        id:
+          type: string
+          minLength: 1
+          maxLength: 200
+        name:
+          type: string
+          minLength: 1
+          maxLength: 200
+        skills:
+          type: array
+          maxItems: 200
+          items:
+            type: string
+            minLength: 1
+            maxLength: 200
+        workHistory:
+          type: array
+          maxItems: 100
+          items:
+            $ref: "#/components/schemas/WorkHistoryEntry"
+        achievements:
+          type: array
+          maxItems: 100
+          items:
+            type: string
+            minLength: 1
+            maxLength: 1000
+        education:
+          type: array
+          maxItems: 50
+          items:
+            $ref: "#/components/schemas/EducationEntry"
+        createdAt:
+          type: string
+          format: date-time
+        updatedAt:
+          type: string
+          format: date-time
+      required:
+        [
+          id,
+          name,
+          skills,
+          workHistory,
+          achievements,
+          education,
+          createdAt,
+          updatedAt,
+        ]
+    Resume:
+      type: object
+      additionalProperties: false
+      properties:
+        id:
+          type: string
+          minLength: 1
+          maxLength: 200
+        profileId:
+          type: string
+          minLength: 1
+          maxLength: 200
+        rawText:
+          type: string
+          minLength: 1
+          maxLength: 100000
+        source:
+          $ref: "#/components/schemas/ResumeSource"
+        createdAt:
+          type: string
+          format: date-time
+      required: [id, profileId, rawText, source, createdAt]
+    ParsedJobDescription:
+      type: object
+      additionalProperties: false
+      properties:
+        requiredKeywords:
+          type: array
+          maxItems: 500
+          items:
+            type: string
+            minLength: 1
+            maxLength: 200
+        preferredKeywords:
+          type: array
+          maxItems: 500
+          items:
+            type: string
+            minLength: 1
+            maxLength: 200
+        industry:
+          type: string
+          minLength: 1
+          maxLength: 200
+        seniorityLevel:
+          type: string
+          minLength: 1
+          maxLength: 100
+      required: [requiredKeywords, preferredKeywords, industry, seniorityLevel]
+    JobDescription:
+      type: object
+      additionalProperties: false
+      properties:
+        id:
+          type: string
+          minLength: 1
+          maxLength: 200
+        jdText:
+          type: string
+          minLength: 1
+          maxLength: 100000
+        parsedResult:
+          $ref: "#/components/schemas/ParsedJobDescription"
+        createdAt:
+          type: string
+          format: date-time
+      required: [id, jdText, parsedResult, createdAt]
+    AtsReport:
+      type: object
+      additionalProperties: false
+      properties:
+        matchScore:
+          type: number
+          multipleOf: 1
+          minimum: 0
+          maximum: 100
+        missingCritical:
+          type: array
+          maxItems: 500
+          items:
+            type: string
+            minLength: 1
+            maxLength: 200
+        missingPreferred:
+          type: array
+          maxItems: 500
+          items:
+            type: string
+            minLength: 1
+            maxLength: 200
+        inferredIndustryGaps:
+          type: array
+          maxItems: 500
+          items:
+            type: string
+            minLength: 1
+            maxLength: 200
+      required:
+        [matchScore, missingCritical, missingPreferred, inferredIndustryGaps]
+    ProviderSettings:
+      type: object
+      additionalProperties: false
+      properties:
+        provider:
+          $ref: "#/components/schemas/Provider"
+        apiKey:
+          type: string
+          writeOnly: true
+          minLength: 1
+          maxLength: 1000
+        baseUrl:
+          type: string
+          format: uri
+          maxLength: 2000
+        model:
+          type: string
+          minLength: 1
+          maxLength: 200
+        organization:
+          type: string
+          minLength: 1
+          maxLength: 200
+      required: [provider, apiKey]
+    GenerationOptions:
+      type: object
+      additionalProperties: false
+      properties:
+        tone:
+          type: string
+          minLength: 1
+          maxLength: 100
+        format:
+          type: string
+          enum: [markdown, plainText]
+    Generation:
+      type: object
+      additionalProperties: false
+      properties:
+        id:
+          type: string
+          minLength: 1
+          maxLength: 200
+        profileId:
+          type: string
+          minLength: 1
+          maxLength: 200
+        jdId:
+          type: string
+          minLength: 1
+          maxLength: 200
+        type:
+          $ref: "#/components/schemas/GenerationType"
+        content:
+          type: string
+          minLength: 1
+          maxLength: 100000
+        atsReport:
+          $ref: "#/components/schemas/AtsReport"
+        createdAt:
+          type: string
+          format: date-time
+      required: [id, profileId, jdId, type, content, createdAt]
+    ParseJobDescriptionRequest:
+      type: object
+      additionalProperties: false
+      properties:
+        jdText:
+          type: string
+          minLength: 1
+          maxLength: 100000
+        provider:
+          $ref: "#/components/schemas/Provider"
+        apiKey:
+          type: string
+          writeOnly: true
+          minLength: 1
+          maxLength: 1000
+      required: [jdText, provider, apiKey]
+    GenerateRequest:
+      type: object
+      additionalProperties: false
+      properties:
+        type:
+          $ref: "#/components/schemas/GenerationType"
+        profile:
+          $ref: "#/components/schemas/Profile"
+        resumeText:
+          type: string
+          minLength: 1
+          maxLength: 100000
+        parsedJD:
+          $ref: "#/components/schemas/ParsedJobDescription"
+        provider:
+          $ref: "#/components/schemas/Provider"
+        apiKey:
+          type: string
+          writeOnly: true
+          minLength: 1
+          maxLength: 1000
+        options:
+          $ref: "#/components/schemas/GenerationOptions"
+      required: [type, profile, parsedJD, provider, apiKey]
+    AtsCheckRequest:
+      type: object
+      additionalProperties: false
+      properties:
+        generatedContent:
+          type: string
+          minLength: 1
+          maxLength: 100000
+        parsedJD:
+          $ref: "#/components/schemas/ParsedJobDescription"
+        provider:
+          $ref: "#/components/schemas/Provider"
+        apiKey:
+          type: string
+          writeOnly: true
+          minLength: 1
+          maxLength: 1000
+      required: [generatedContent, parsedJD, provider, apiKey]
+    GeneratedContent:
+      type: object
+      additionalProperties: false
+      properties:
+        type:
+          $ref: "#/components/schemas/GenerationType"
+        content:
+          type: string
+          minLength: 1
+          maxLength: 100000
+      required: [type, content]
+    ProviderError:
+      type: object
+      additionalProperties: false
+      properties:
+        code:
+          type: string
+          enum:
+            [
+              configuration_error,
+              timeout,
+              rate_limited,
+              upstream_error,
+              malformed_response,
+              refused,
+            ]
+        message:
+          type: string
+          minLength: 1
+          maxLength: 300
+        provider:
+          $ref: "#/components/schemas/Provider"
+        retryable:
+          type: boolean
+      required: [code, message, provider, retryable]
+    SafeError:
+      type: object
+      additionalProperties: false
+      properties:
+        code:
+          type: string
+          enum:
+            [
+              validation_error,
+              provider_error,
+              configuration_error,
+              not_found,
+              internal_error,
+            ]
+        message:
+          type: string
+          minLength: 1
+          maxLength: 300
+        requestId:
+          type: string
+          minLength: 1
+          maxLength: 200
+      required: [code, message]
+    SafeErrorResponse:
+      type: object
+      additionalProperties: false
+      properties:
+        error:
+          $ref: "#/components/schemas/SafeError"
+      required: [error]
