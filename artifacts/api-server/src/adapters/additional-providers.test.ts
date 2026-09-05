@@ -176,6 +176,7 @@ function generateRequest(provider: (typeof cases)[number]["provider"]) {
   return {
     type: "resume" as const,
     profile,
+    resumeText: "Candidate resume source material.",
     parsedJD,
     provider,
     apiKey: "private-provider-key",

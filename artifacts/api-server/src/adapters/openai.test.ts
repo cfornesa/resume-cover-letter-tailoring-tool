@@ -116,6 +116,7 @@ test("normalizes parse, generation, and ATS operations", async () => {
     await adapter.generate({
       type: "resume",
       profile,
+      resumeText: "Candidate resume source material.",
       parsedJD,
       provider: "openai",
       apiKey: "secret",

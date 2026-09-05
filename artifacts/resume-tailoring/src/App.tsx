@@ -13,12 +13,17 @@ import NotFound from '@/pages/not-found';
 import { LibraryPage } from '@/components/library-page';
 import {
   useHealthCheck,
+  useGenerateContent,
   useParseJobDescription,
 } from '@workspace/api-client-react';
 import {
+  GeneratedContentSchema,
+  GenerateRequestSchema,
   ParsedJobDescriptionSchema,
   ParseJobDescriptionRequestSchema,
   ResumePasteInputSchema,
+  type Generation,
+  type GenerationType,
   type ParsedJobDescription,
   type Profile,
 } from '@workspace/api-zod';
@@ -29,14 +34,17 @@ import {
 import {
   createResume,
   createJobDescription,
+  createGeneration,
   deleteJobDescription,
   deleteResume,
   getResume,
   getWorkspaceDraft,
   listJobDescriptions,
+  listGenerations,
   listProfiles,
   saveWorkspaceDraft,
   updateJobDescription as updateStoredJobDescription,
+  updateGeneration,
   updateResume as updateStoredResume,
 } from '@/lib/indexed-db';
 import {
@@ -73,7 +81,10 @@ import {
 
 const queryClient = new QueryClient();
 
-function safeParseErrorMessage(error: unknown): string {
+function safeProviderErrorMessage(
+  error: unknown,
+  fallback = 'The provider request could not be completed. Check your settings and try again.',
+): string {
   if (typeof error === 'object' && error !== null && 'data' in error) {
     const data = (error as { data?: unknown }).data;
     if (
@@ -88,7 +99,7 @@ function safeParseErrorMessage(error: unknown): string {
       return (data as { error: { message: string } }).error.message;
     }
   }
-  return 'The job description could not be parsed. Check your provider settings and try again.';
+  return fallback;
 }
 
 function Home() {
@@ -104,6 +115,18 @@ function Home() {
   const [jobDescriptionHistory, setJobDescriptionHistory] = useState<
     Awaited<ReturnType<typeof listJobDescriptions>>
   >([]);
+  const [generations, setGenerations] = useState<Generation[]>([]);
+  const [generatedDrafts, setGeneratedDrafts] = useState<
+    Partial<Record<GenerationType, string>>
+  >({});
+  const [generationFeedback, setGenerationFeedback] = useState<
+    Partial<
+      Record<
+        GenerationType,
+        { kind: 'success' | 'error'; message: string }
+      >
+    >
+  >({});
   const [jobDescriptionFeedback, setJobDescriptionFeedback] = useState<{
     kind: 'success' | 'error';
     message: string;
@@ -122,6 +145,10 @@ function Home() {
   const resumeInteractionRef = useRef(false);
   const jobDescriptionInteractionRef = useRef(false);
   const parseAttemptRef = useRef(0);
+  const generationAttemptRef = useRef<Record<GenerationType, number>>({
+    resume: 0,
+    coverLetter: 0,
+  });
   const latestDraftRef = useRef({
     profileId: undefined as string | undefined,
     resumeId: undefined as string | undefined,
@@ -143,6 +170,8 @@ function Home() {
   };
 
   const parseJobDescriptionMutation = useParseJobDescription();
+  const resumeGenerationMutation = useGenerateContent();
+  const coverLetterGenerationMutation = useGenerateContent();
 
   useEffect(() => {
     let mounted = true;
@@ -150,11 +179,13 @@ function Home() {
       getWorkspaceDraft(),
       listProfiles(),
       listJobDescriptions(),
+      listGenerations(),
     ])
-      .then(async ([draft, nextProfiles, nextJobDescriptions]) => {
+      .then(async ([draft, nextProfiles, nextJobDescriptions, nextGenerations]) => {
         if (!mounted) return;
         setProfiles(nextProfiles);
         setJobDescriptionHistory(nextJobDescriptions);
+        setGenerations(nextGenerations);
         const profileId =
           draft?.profileId &&
           nextProfiles.some((profile) => profile.id === draft.profileId)
@@ -181,6 +212,25 @@ function Home() {
           setJobDescription(savedJobDescription.jdText);
           setParsedJobDescription(savedJobDescription.parsedResult);
         }
+        const restoredGenerations = nextGenerations.filter(
+          (generation) =>
+            generation.profileId === profileId &&
+            generation.jdId === savedJobDescription?.id,
+        );
+        const latestByType = new Map<GenerationType, Generation>();
+        for (const generation of restoredGenerations) {
+          if (!latestByType.has(generation.type)) {
+            latestByType.set(generation.type, generation);
+          }
+        }
+        setGeneratedDrafts({
+          ...(latestByType.get('resume')
+            ? { resume: latestByType.get('resume')?.content }
+            : {}),
+          ...(latestByType.get('coverLetter')
+            ? { coverLetter: latestByType.get('coverLetter')?.content }
+            : {}),
+        });
       })
       .catch(() => {
         if (mounted) setStorageError(true);
@@ -276,6 +326,28 @@ function Home() {
   }, [draftHydrated, flushDraft, jobDescription, jobDescriptionId, resume]);
 
   useEffect(() => {
+    if (!draftHydrated) return;
+    const latestByType = new Map<GenerationType, Generation>();
+    for (const generation of generations) {
+      if (
+        generation.profileId === activeProfileId &&
+        generation.jdId === jobDescriptionId &&
+        !latestByType.has(generation.type)
+      ) {
+        latestByType.set(generation.type, generation);
+      }
+    }
+    setGeneratedDrafts({
+      ...(latestByType.get('resume')
+        ? { resume: latestByType.get('resume')?.content }
+        : {}),
+      ...(latestByType.get('coverLetter')
+        ? { coverLetter: latestByType.get('coverLetter')?.content }
+        : {}),
+    });
+  }, [activeProfileId, draftHydrated, generations, jobDescriptionId]);
+
+  useEffect(() => {
     const flushOnPageHide = () => {
       void flushDraft().catch(() => undefined);
     };
@@ -303,6 +375,8 @@ function Home() {
     resumeInteractionRef.current = true;
     setResume(value);
     setResumeFeedback(undefined);
+    setGeneratedDrafts({});
+    setGenerationFeedback({});
     latestDraftRef.current = {
       profileId: latestDraftRef.current.profileId,
       resumeId: latestDraftRef.current.resumeId,
@@ -316,6 +390,8 @@ function Home() {
     jobDescriptionInteractionRef.current = true;
     setJobDescription(value);
     setJobDescriptionFeedback(undefined);
+    setGeneratedDrafts({});
+    setGenerationFeedback({});
     latestDraftRef.current = {
       profileId: latestDraftRef.current.profileId,
       resumeId: latestDraftRef.current.resumeId,
@@ -330,6 +406,8 @@ function Home() {
     setResumeId(undefined);
     setSavedResumeText('');
     setResumeFeedback(undefined);
+    setGeneratedDrafts({});
+    setGenerationFeedback({});
     latestDraftRef.current = {
       profileId: profileId || undefined,
       resumeId: undefined,
@@ -413,9 +491,171 @@ function Home() {
       if (parseAttemptRef.current !== attempt) return;
       setJobDescriptionFeedback({
         kind: 'error',
-        message: safeParseErrorMessage(caught),
+        message: safeProviderErrorMessage(
+          caught,
+          'The job description could not be parsed. Check your provider settings and try again.',
+        ),
       });
     }
+  };
+
+  const generationRecord = (type: GenerationType) =>
+    generations.find(
+      (generation) =>
+        generation.type === type &&
+        generation.profileId === activeProfileId &&
+        generation.jdId === jobDescriptionId,
+    );
+
+  const generate = async (type: GenerationType) => {
+    const providerSettings =
+      providerSettingsStore.getTransientProviderRequestSettings();
+    const profile = profiles.find((item) => item.id === activeProfileId);
+    if (!providerSettings) {
+      setGenerationFeedback((current) => ({
+        ...current,
+        [type]: {
+          kind: 'error',
+          message:
+            'Add a provider API key in Settings before generating this draft.',
+        },
+      }));
+      return;
+    }
+    if (!profile || !jobDescriptionId || !parsedJobDescription) {
+      setGenerationFeedback((current) => ({
+        ...current,
+        [type]: {
+          kind: 'error',
+          message:
+            'Choose a profile and parse the job description before generating.',
+        },
+      }));
+      return;
+    }
+    if (!resume.trim()) {
+      setGenerationFeedback((current) => ({
+        ...current,
+        [type]: {
+          kind: 'error',
+          message: 'Add your resume before generating a tailored draft.',
+        },
+      }));
+      return;
+    }
+
+    const parsedRequest = GenerateRequestSchema.safeParse({
+      type,
+      profile,
+      resumeText: resume,
+      parsedJD: parsedJobDescription,
+      ...providerSettings,
+    });
+    if (!parsedRequest.success) {
+      setGenerationFeedback((current) => ({
+        ...current,
+        [type]: {
+          kind: 'error',
+          message:
+            parsedRequest.error.issues[0]?.message ??
+            'Check the profile, resume, and job description before generating.',
+        },
+      }));
+      return;
+    }
+
+    const attempt = generationAttemptRef.current[type] + 1;
+    generationAttemptRef.current[type] = attempt;
+    setGenerationFeedback((current) => {
+      const next = { ...current };
+      delete next[type];
+      return next;
+    });
+    const mutation =
+      type === 'resume'
+        ? resumeGenerationMutation
+        : coverLetterGenerationMutation;
+
+    try {
+      const response = await mutation.mutateAsync({ data: parsedRequest.data });
+      if (generationAttemptRef.current[type] !== attempt) return;
+      const normalized = GeneratedContentSchema.parse(response);
+      if (normalized.type !== type) {
+        throw new Error('The provider returned a different draft type.');
+      }
+      const record = await createGeneration({
+        profileId: profile.id,
+        jdId: jobDescriptionId,
+        type,
+        content: normalized.content,
+      });
+      if (generationAttemptRef.current[type] !== attempt) return;
+      setGenerations((current) => [record, ...current]);
+      setGeneratedDrafts((current) => ({ ...current, [type]: record.content }));
+      setGenerationFeedback((current) => ({
+        ...current,
+        [type]: {
+          kind: 'success',
+          message: `${type === 'resume' ? 'Tailored resume' : 'Cover letter'} saved in this browser.`,
+        },
+      }));
+      setStorageError(false);
+    } catch (caught) {
+      if (generationAttemptRef.current[type] !== attempt) return;
+      setGenerationFeedback((current) => ({
+        ...current,
+        [type]: {
+          kind: 'error',
+          message: safeProviderErrorMessage(
+            caught,
+            'This draft could not be generated. Your source inputs are still here to retry.',
+          ),
+        },
+      }));
+    }
+  };
+
+  const saveGeneratedEdit = async (type: GenerationType) => {
+    const record = generationRecord(type);
+    const content = generatedDrafts[type]?.trim();
+    if (!record || !content) return;
+    try {
+      const saved = await updateGeneration(record.id, { content });
+      setGenerations((current) =>
+        current.map((item) => (item.id === saved.id ? saved : item)),
+      );
+      setGeneratedDrafts((current) => ({ ...current, [type]: saved.content }));
+      setGenerationFeedback((current) => ({
+        ...current,
+        [type]: { kind: 'success', message: 'Your edits were saved locally.' },
+      }));
+      setStorageError(false);
+    } catch {
+      setStorageError(true);
+      setGenerationFeedback((current) => ({
+        ...current,
+        [type]: {
+          kind: 'error',
+          message: 'Your edits could not be saved in this browser.',
+        },
+      }));
+    }
+  };
+
+  const resetGeneratedDraft = (type: GenerationType) => {
+    generationAttemptRef.current[type] += 1;
+    if (type === 'resume') resumeGenerationMutation.reset();
+    else coverLetterGenerationMutation.reset();
+    setGeneratedDrafts((current) => {
+      const next = { ...current };
+      delete next[type];
+      return next;
+    });
+    setGenerationFeedback((current) => {
+      const next = { ...current };
+      delete next[type];
+      return next;
+    });
   };
 
   const cancelJobDescriptionParse = () => {
@@ -434,6 +674,8 @@ function Home() {
     setJobDescriptionId(undefined);
     setParsedJobDescription(undefined);
     setJobDescriptionFeedback(undefined);
+    setGeneratedDrafts({});
+    setGenerationFeedback({});
     jobDescriptionInteractionRef.current = true;
     try {
       await saveWorkspaceDraft({
@@ -513,6 +755,25 @@ function Home() {
     setJobDescriptionId(savedJobDescription.id);
     setJobDescription(savedJobDescription.jdText);
     setParsedJobDescription(savedJobDescription.parsedResult);
+    const restored = generations.filter(
+      (generation) =>
+        generation.profileId === activeProfileId &&
+        generation.jdId === savedJobDescription.id,
+    );
+    setGeneratedDrafts({
+      ...(restored.find((item) => item.type === 'resume')
+        ? {
+            resume: restored.find((item) => item.type === 'resume')?.content,
+          }
+        : {}),
+      ...(restored.find((item) => item.type === 'coverLetter')
+        ? {
+            coverLetter: restored.find((item) => item.type === 'coverLetter')
+              ?.content,
+          }
+        : {}),
+    });
+    setGenerationFeedback({});
     setJobDescriptionFeedback({
       kind: 'success',
       message: 'Saved job description restored.',
@@ -971,7 +1232,26 @@ function Home() {
             </div>
 
             <div className="grid gap-5">
-              <OutputCard resumePresent={resume.length > 0} jobPresent={jobDescription.length > 0} onAddResume={focusResume} />
+              <OutputCard
+                resumePresent={resume.trim().length > 0}
+                jobPresent={Boolean(jobDescriptionId && parsedJobDescription)}
+                resumeResult={generatedDrafts.resume}
+                coverLetterResult={generatedDrafts.coverLetter}
+                resumeFeedback={generationFeedback.resume}
+                coverLetterFeedback={generationFeedback.coverLetter}
+                resumeLoading={resumeGenerationMutation.isPending}
+                coverLetterLoading={coverLetterGenerationMutation.isPending}
+                onGenerate={generate}
+                onEdit={(type, value) =>
+                  setGeneratedDrafts((current) => ({
+                    ...current,
+                    [type]: value,
+                  }))
+                }
+                onSave={saveGeneratedEdit}
+                onReset={resetGeneratedDraft}
+                onAddResume={focusResume}
+              />
               <div className="rounded-2xl border border-border bg-card/75 p-5 shadow-[var(--shadow-soft)]">
                 <div className="flex items-start justify-between gap-4">
                   <div>
@@ -1059,8 +1339,8 @@ function Sidebar({ mobile = false, onClose }: { mobile?: boolean; onClose?: () =
         <div className="my-7 h-px bg-sidebar-border" />
         <p className="px-3 text-[10px] font-semibold uppercase tracking-[0.2em] text-sidebar-foreground/45">Coming into focus</p>
         <div className="mt-3 space-y-1">
-          <div className="flex items-center gap-3 rounded-lg px-3 py-2.5 text-sm text-sidebar-foreground/45"><Sparkles className="h-4 w-4" /> Tailored draft <span className="ml-auto font-mono text-[9px]">soon</span></div>
-          <div className="flex items-center gap-3 rounded-lg px-3 py-2.5 text-sm text-sidebar-foreground/45"><Target className="h-4 w-4" /> Role alignment <span className="ml-auto font-mono text-[9px]">soon</span></div>
+          <div className="flex items-center gap-3 rounded-lg px-3 py-2.5 text-sm text-sidebar-foreground/45"><Sparkles className="h-4 w-4" /> Tailored drafts <span className="ml-auto font-mono text-[9px]">ready</span></div>
+          <div className="flex items-center gap-3 rounded-lg px-3 py-2.5 text-sm text-sidebar-foreground/45"><Target className="h-4 w-4" /> Role alignment <span className="ml-auto font-mono text-[9px]">next</span></div>
         </div>
         <div className="mt-auto rounded-xl border border-sidebar-border bg-sidebar-accent/60 p-4">
           <div className="mb-3 flex items-center gap-2 text-sidebar-primary"><CircleHelp className="h-4 w-4" /><span className="text-xs font-semibold">Early workspace</span></div>
@@ -1097,18 +1377,168 @@ function InputCard({ eyebrow, title, description, icon, tone, active, children }
   </article>;
 }
 
-function OutputCard({ resumePresent, jobPresent, onAddResume }: { resumePresent: boolean; jobPresent: boolean; onAddResume: () => void }) {
-  return <article className="relative min-h-[350px] overflow-hidden rounded-2xl border border-primary/25 bg-primary p-6 text-primary-foreground shadow-[0_20px_60px_hsl(var(--primary)/.18)] sm:p-7">
-    <div className="absolute -right-16 -top-20 h-56 w-56 rounded-full border border-primary-foreground/10" /><div className="absolute -right-5 -top-9 h-36 w-36 rounded-full border border-primary-foreground/10" />
-    <div className="relative flex h-full flex-col">
-      <div className="flex items-start justify-between"><div><p className="text-[10px] font-semibold uppercase tracking-[0.2em] text-primary-foreground/60">03 · Your draft</p><h2 className="mt-2 font-serif text-3xl font-semibold tracking-[-0.03em]">Generated output</h2></div><Sparkles className="h-5 w-5 text-primary-foreground/70" /></div>
-      <div className="my-auto py-12">
-        <div className="mx-auto flex h-14 w-14 items-center justify-center rounded-2xl border border-primary-foreground/20 bg-primary-foreground/10"><LockKeyhole className="h-5 w-5 text-primary-foreground/75" /></div>
-        <p className="mx-auto mt-5 max-w-xs text-center text-sm leading-6 text-primary-foreground/75">Your tailored resume and cover letter will live here once both inputs are ready.</p>
+function OutputCard({
+  resumePresent,
+  jobPresent,
+  resumeResult,
+  coverLetterResult,
+  resumeFeedback,
+  coverLetterFeedback,
+  resumeLoading,
+  coverLetterLoading,
+  onGenerate,
+  onEdit,
+  onSave,
+  onReset,
+  onAddResume,
+}: {
+  resumePresent: boolean;
+  jobPresent: boolean;
+  resumeResult?: string;
+  coverLetterResult?: string;
+  resumeFeedback?: { kind: 'success' | 'error'; message: string };
+  coverLetterFeedback?: { kind: 'success' | 'error'; message: string };
+  resumeLoading: boolean;
+  coverLetterLoading: boolean;
+  onGenerate: (type: GenerationType) => Promise<void>;
+  onEdit: (type: GenerationType, value: string) => void;
+  onSave: (type: GenerationType) => Promise<void>;
+  onReset: (type: GenerationType) => void;
+  onAddResume: () => void;
+}) {
+  const foundationReady = resumePresent && jobPresent;
+  const renderDraft = (
+    type: GenerationType,
+    label: string,
+    result: string | undefined,
+    feedback: { kind: 'success' | 'error'; message: string } | undefined,
+    loading: boolean,
+  ) => (
+    <article
+      className="rounded-xl border border-primary-foreground/20 bg-primary-foreground/[0.08] p-4"
+      data-testid={`generation-card-${type}`}
+    >
+      <div className="flex items-start justify-between gap-3">
+        <div>
+          <p className="text-[10px] font-semibold uppercase tracking-[0.16em] text-primary-foreground/55">
+            {type === 'resume' ? 'Tailored resume' : 'Cover letter'}
+          </p>
+          <h3 className="mt-1 text-base font-bold">{label}</h3>
+        </div>
+        {result && (
+          <span className="rounded-full bg-primary-foreground/10 px-2 py-1 text-[10px] font-bold uppercase tracking-[0.12em] text-primary-foreground/70">
+            Editable
+          </span>
+        )}
       </div>
-      <div className="border-t border-primary-foreground/15 pt-4"><div className="flex items-center justify-between text-[11px] text-primary-foreground/60"><span>{resumePresent && jobPresent ? 'Foundation complete' : 'Waiting for foundation'}</span><span className="font-mono">{resumePresent ? '1/2' : '0/2'} inputs</span></div><button type="button" onClick={onAddResume} data-testid="button-add-material" className="mt-3 flex w-full items-center justify-center gap-2 rounded-lg bg-primary-foreground/10 py-2.5 text-xs font-bold text-primary-foreground transition hover:bg-primary-foreground/15">{resumePresent ? 'Review materials' : 'Add your first material'}<ArrowUpRight className="h-3.5 w-3.5" /></button></div>
-    </div>
-  </article>;
+      {result ? (
+        <>
+          <textarea
+            value={result}
+            onChange={(event) => onEdit(type, event.target.value)}
+            aria-label={`${label} result`}
+            data-testid={`textarea-generated-${type}`}
+            className="mt-4 min-h-48 w-full resize-y rounded-lg border border-primary-foreground/20 bg-background/95 p-3 text-sm leading-6 text-foreground outline-none focus:border-primary-foreground/60 focus:ring-4 focus:ring-primary-foreground/20"
+          />
+          <div className="mt-3 flex flex-wrap gap-2">
+            <button
+              type="button"
+              onClick={() => void onSave(type)}
+              data-testid={`button-save-generated-${type}`}
+              className="rounded-lg bg-primary-foreground px-3 py-2 text-xs font-bold text-primary transition hover:bg-primary-foreground/90"
+            >
+              Save edits
+            </button>
+            <button
+              type="button"
+              onClick={() => onReset(type)}
+              data-testid={`button-reset-generated-${type}`}
+              className="rounded-lg border border-primary-foreground/25 px-3 py-2 text-xs font-semibold text-primary-foreground/80 transition hover:bg-primary-foreground/10"
+            >
+              Reset result
+            </button>
+          </div>
+        </>
+      ) : (
+        <div className="mt-4">
+          <p className="text-xs leading-5 text-primary-foreground/65">
+            {foundationReady
+              ? `Use your saved inputs to create a ${type === 'resume' ? 'role-focused resume' : 'role-specific letter'}.`
+              : 'Add a profile, resume, and parsed job description first.'}
+          </p>
+          <button
+            type="button"
+            onClick={() => void onGenerate(type)}
+            disabled={!foundationReady || loading}
+            data-testid={`button-generate-${type}`}
+            className="mt-4 inline-flex items-center gap-2 rounded-lg bg-primary-foreground px-3 py-2.5 text-xs font-bold text-primary transition hover:bg-primary-foreground/90 disabled:cursor-not-allowed disabled:opacity-45"
+          >
+            {loading
+              ? 'Generating…'
+              : `${feedback?.kind === 'error' ? 'Retry' : 'Generate'} ${
+                  type === 'resume' ? 'resume' : 'cover letter'
+                }`}
+            {!loading && <Sparkles className="h-3.5 w-3.5" />}
+          </button>
+        </div>
+      )}
+      {feedback && (
+        <p
+          role={feedback.kind === 'error' ? 'alert' : 'status'}
+          aria-live="polite"
+          data-testid={`generation-feedback-${type}`}
+          className={`mt-3 rounded-lg px-3 py-2 text-xs leading-5 ${
+            feedback.kind === 'error'
+              ? 'bg-destructive/20 text-primary-foreground'
+              : 'bg-primary-foreground/10 text-primary-foreground/80'
+          }`}
+        >
+          {feedback.message}
+        </p>
+      )}
+    </article>
+  );
+
+  return (
+    <article className="relative overflow-hidden rounded-2xl border border-primary/25 bg-primary p-6 text-primary-foreground shadow-[0_20px_60px_hsl(var(--primary)/.18)] sm:p-7">
+      <div className="absolute -right-16 -top-20 h-56 w-56 rounded-full border border-primary-foreground/10" />
+      <div className="absolute -right-5 -top-9 h-36 w-36 rounded-full border border-primary-foreground/10" />
+      <div className="relative">
+        <div className="flex items-start justify-between">
+          <div>
+            <p className="text-[10px] font-semibold uppercase tracking-[0.2em] text-primary-foreground/60">
+              03 · Your drafts
+            </p>
+            <h2 className="mt-2 font-serif text-3xl font-semibold tracking-[-0.03em]">
+              Generated output
+            </h2>
+          </div>
+          <Sparkles className="h-5 w-5 text-primary-foreground/70" />
+        </div>
+        <div className="mt-7 grid gap-4">
+          {renderDraft('resume', 'Resume, tuned to the role', resumeResult, resumeFeedback, resumeLoading)}
+          {renderDraft('coverLetter', 'Letter, written for the role', coverLetterResult, coverLetterFeedback, coverLetterLoading)}
+        </div>
+        <div className="mt-5 border-t border-primary-foreground/15 pt-4">
+          <div className="flex items-center justify-between text-[11px] text-primary-foreground/60">
+            <span>{foundationReady ? 'Foundation complete' : 'Waiting for foundation'}</span>
+            <span className="font-mono">
+              {resumePresent && jobPresent ? 2 : resumePresent || jobPresent ? 1 : 0}/2 inputs
+            </span>
+          </div>
+          <button
+            type="button"
+            onClick={onAddResume}
+            data-testid="button-add-material"
+            className="mt-3 flex w-full items-center justify-center gap-2 rounded-lg bg-primary-foreground/10 py-2.5 text-xs font-bold text-primary-foreground transition hover:bg-primary-foreground/15"
+          >
+            {resumePresent ? 'Review materials' : 'Add your first material'}
+            <ArrowUpRight className="h-3.5 w-3.5" />
+          </button>
+        </div>
+      </div>
+    </article>
+  );
 }
 
 function ParsedJobDescriptionEditor({

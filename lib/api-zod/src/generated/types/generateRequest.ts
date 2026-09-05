@@ -18,7 +18,7 @@ export interface GenerateRequest {
      * @minLength 1
      * @maxLength 100000
      */
-  resumeText?: string;
+  resumeText: string;
   parsedJD: ParsedJobDescription;
   provider: Provider;
   /**

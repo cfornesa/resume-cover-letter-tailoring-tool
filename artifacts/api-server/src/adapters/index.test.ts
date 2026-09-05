@@ -93,6 +93,7 @@ test("normalizes invalid adapter output and thrown provider errors", async () =>
         createdAt: "2026-09-05T12:00:00.000Z",
         updatedAt: "2026-09-05T12:00:00.000Z",
       },
+      resumeText: "Candidate resume source material.",
       parsedJD: {
         requiredKeywords: ["TypeScript"],
         preferredKeywords: [],

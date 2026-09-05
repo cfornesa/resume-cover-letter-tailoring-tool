@@ -10,6 +10,7 @@ import { createProductRouter } from "./routes/product";
 import {
   createDeterministicTestAdapter,
   ProviderAdapterRegistry,
+  providerError,
 } from "./adapters";
 import { requestLogSerializer } from "./lib/logger";
 
@@ -110,6 +111,116 @@ test("dispatches only validated transient input and does not echo credentials", 
       assert.equal(validResponse.status, 200);
       assert.equal(validResponse.headers["x-request-id"], "adapter-dispatch-1");
       assert.doesNotMatch(validResponse.body, /secret-request-credential/);
+    },
+  );
+});
+
+test("validates and dispatches tailored generation requests", async () => {
+  const calls: string[] = [];
+  const baseAdapter = createDeterministicTestAdapter("openai");
+  const registry = new ProviderAdapterRegistry([
+    {
+      ...baseAdapter,
+      generate(request) {
+        calls.push(request.resumeText);
+        return baseAdapter.generate(request);
+      },
+    },
+  ]);
+  const profile = {
+    id: "profile-1",
+    name: "Alex Candidate",
+    skills: ["TypeScript"],
+    workHistory: [],
+    achievements: [],
+    education: [],
+    createdAt: "2026-09-05T12:00:00.000Z",
+    updatedAt: "2026-09-05T12:00:00.000Z",
+  };
+  const request = {
+    type: "coverLetter",
+    profile,
+    resumeText: "Candidate resume source material.",
+    parsedJD: {
+      requiredKeywords: ["TypeScript"],
+      preferredKeywords: ["React"],
+      industry: "Technology",
+      seniorityLevel: "Senior",
+    },
+    provider: "openai",
+    apiKey: "secret-request-credential",
+    options: { format: "markdown" },
+  } as const;
+
+  await withServer(
+    createServer(createApp(createProductRouter(registry))),
+    async (baseUrl) => {
+      const invalid = await post(
+        baseUrl,
+        "/api/generate",
+        JSON.stringify({ ...request, resumeText: " " }),
+      );
+      assert.equal(invalid.status, 400);
+
+      const response = await post(
+        baseUrl,
+        "/api/generate",
+        JSON.stringify(request),
+      );
+      assert.equal(response.status, 200);
+      assert.deepEqual(JSON.parse(response.body), {
+        type: "coverLetter",
+        content: "Deterministic coverLetter draft.",
+      });
+      assert.deepEqual(calls, [request.resumeText]);
+      assert.doesNotMatch(response.body, /secret-request-credential/);
+    },
+  );
+});
+
+test("maps generation provider failures to safe retryable statuses", async () => {
+  const baseAdapter = createDeterministicTestAdapter("openai");
+  const registry = new ProviderAdapterRegistry([
+    {
+      ...baseAdapter,
+      generate() {
+        throw providerError("openai", "timeout", true);
+      },
+    },
+  ]);
+
+  await withServer(
+    createServer(createApp(createProductRouter(registry))),
+    async (baseUrl) => {
+      const response = await post(
+        baseUrl,
+        "/api/generate",
+        JSON.stringify({
+          type: "resume",
+          profile: {
+            id: "profile-1",
+            name: "Alex Candidate",
+            skills: [],
+            workHistory: [],
+            achievements: [],
+            education: [],
+            createdAt: "2026-09-05T12:00:00.000Z",
+            updatedAt: "2026-09-05T12:00:00.000Z",
+          },
+          resumeText: "Candidate resume source material.",
+          parsedJD: {
+            requiredKeywords: ["TypeScript"],
+            preferredKeywords: [],
+            industry: "Technology",
+            seniorityLevel: "Senior",
+          },
+          provider: "openai",
+          apiKey: "secret-request-credential",
+        }),
+      );
+      assert.equal(response.status, 504);
+      assert.deepEqual(JSON.parse(response.body).error.code, "provider_error");
+      assert.doesNotMatch(response.body, /secret-request-credential/);
     },
   );
 });

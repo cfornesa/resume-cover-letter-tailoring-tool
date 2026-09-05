@@ -190,7 +190,7 @@ export const GenerateRequestSchema = z
   .object({
     type: GenerationTypeSchema,
     profile: ProfileSchema,
-    resumeText: NonEmptyTextSchema.max(100_000).optional(),
+    resumeText: NonEmptyTextSchema.max(100_000),
     parsedJD: ParsedJobDescriptionSchema,
     provider: ProviderSchema,
     apiKey: NonEmptyTextSchema.max(1000),

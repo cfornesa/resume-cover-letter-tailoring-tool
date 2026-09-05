@@ -502,7 +502,7 @@ components:
           type: string
           minLength: 1
           maxLength: 200
-      required: [type, profile, parsedJD, provider, apiKey]
+      required: [type, profile, resumeText, parsedJD, provider, apiKey]
     AtsCheckRequest:
       type: object
       additionalProperties: false
