@@ -13,6 +13,10 @@ import {
   type Provider,
   type ProviderError,
 } from "@workspace/api-zod";
+import {
+  providerError,
+  restrictProviderError,
+} from "./errors";
 
 /**
  * A provider adapter is intentionally independent of HTTP and persistence.
@@ -34,44 +38,6 @@ export interface ProviderAdapters {
   ): Promise<ParseJobDescriptionResponse>;
   generate(request: GenerateRequest): Promise<GenerateResponse>;
   checkAts(request: AtsCheckRequest): Promise<AtsCheckResponse>;
-}
-
-const SAFE_PROVIDER_MESSAGES: Record<ProviderError["code"], string> = {
-  configuration_error: "Provider configuration is invalid.",
-  timeout: "The provider request timed out.",
-  rate_limited: "The provider is rate limited.",
-  upstream_error: "The provider request failed.",
-  malformed_response: "The provider returned an invalid response.",
-  refused: "The provider refused the request.",
-};
-
-export function providerError(
-  provider: Provider,
-  code: ProviderError["code"],
-  retryable: boolean,
-): ProviderError {
-  return {
-    code,
-    message: SAFE_PROVIDER_MESSAGES[code],
-    provider,
-    retryable,
-  };
-}
-
-function restrictProviderError(
-  error: unknown,
-  provider: Provider,
-): ProviderError {
-  const parsed = ProviderErrorSchema.safeParse(error);
-
-  if (parsed.success && parsed.data.provider === provider) {
-    return {
-      ...parsed.data,
-      message: SAFE_PROVIDER_MESSAGES[parsed.data.code],
-    };
-  }
-
-  return providerError(provider, "upstream_error", true);
 }
 
 export class ProviderAdapterRegistry implements ProviderAdapters {
@@ -188,3 +154,40 @@ export {
   type OpenAICompletionRequest,
   type OpenAITransportOptions,
 } from "./openai";
+export { providerError, restrictProviderError } from "./errors";
+export {
+  createAnthropicAdapter,
+  createAnthropicTransport,
+  AnthropicAdapter,
+  AnthropicTransport,
+  type AnthropicAdapterOptions,
+  type AnthropicMessagesRequest,
+  type AnthropicTransportOptions,
+} from "./anthropic";
+export {
+  createGeminiAdapter,
+  createGeminiTransport,
+  GeminiAdapter,
+  GeminiTransport,
+  type GeminiAdapterOptions,
+  type GeminiGenerateRequest,
+  type GeminiTransportOptions,
+} from "./gemini";
+export {
+  createMistralAdapter,
+  createMistralTransport,
+  MistralAdapter,
+  MistralTransport,
+  type MistralAdapterOptions,
+  type MistralCompletionRequest,
+  type MistralTransportOptions,
+} from "./mistral";
+export {
+  createOpenCodeGoAdapter,
+  createOpenCodeGoTransport,
+  OpenCodeGoAdapter,
+  OpenCodeGoTransport,
+  type OpenCodeGoAdapterOptions,
+  type OpenCodeGoCompletionRequest,
+  type OpenCodeGoTransportOptions,
+} from "./opencode-go";

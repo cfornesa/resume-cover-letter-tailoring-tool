@@ -1,0 +1,402 @@
+import assert from "node:assert/strict";
+import test from "node:test";
+import {
+  AnthropicAdapter,
+  AnthropicTransport,
+} from "./anthropic";
+import { GeminiAdapter, GeminiTransport } from "./gemini";
+import { MistralAdapter, MistralTransport } from "./mistral";
+import {
+  OpenCodeGoAdapter,
+  OpenCodeGoTransport,
+} from "./opencode-go";
+import type { ProviderAdapter } from "./index";
+
+const timestamp = "2026-09-05T12:00:00.000Z";
+const parsedJD = {
+  requiredKeywords: ["TypeScript"],
+  preferredKeywords: ["React"],
+  industry: "Technology",
+  seniorityLevel: "Senior",
+};
+const profile = {
+  id: "profile-1",
+  name: "Candidate",
+  skills: ["TypeScript"],
+  workHistory: [],
+  achievements: [],
+  education: [],
+  createdAt: timestamp,
+  updatedAt: timestamp,
+};
+
+type AdapterFactory = (
+  response: () => Response | Promise<Response>,
+  timeoutMs?: number,
+) => ProviderAdapter;
+
+function fakeFetch(
+  response: () => Response | Promise<Response>,
+): typeof fetch {
+  return async () => response();
+}
+
+function jsonResponse(body: unknown, status = 200): Response {
+  return new Response(JSON.stringify(body), {
+    status,
+    headers: { "content-type": "application/json" },
+  });
+}
+
+function providerResponse(
+  provider: "anthropic" | "gemini" | "mistral" | "opencode-go",
+  content: string,
+  status = 200,
+): Response {
+  if (status >= 300) {
+    return jsonResponse(
+      { error: { code: "private_upstream_detail" } },
+      status,
+    );
+  }
+  if (provider === "anthropic") {
+    return jsonResponse({
+      content: [{ type: "text", text: content }],
+      stop_reason: "end_turn",
+    });
+  }
+  if (provider === "gemini") {
+    return jsonResponse({
+      candidates: [
+        {
+          content: { parts: [{ text: content }] },
+          finishReason: "STOP",
+        },
+      ],
+    });
+  }
+  return jsonResponse({
+    choices: [{ message: { role: "assistant", content } }],
+  });
+}
+
+const cases: Array<{
+  provider: "anthropic" | "gemini" | "mistral" | "opencode-go";
+  createAdapter: AdapterFactory;
+  refusal: Response;
+}> = [
+  {
+    provider: "anthropic",
+    createAdapter: (response, timeoutMs) =>
+      new AnthropicAdapter({
+        transport: new AnthropicTransport({
+          baseUrl: "https://configured.example/v1",
+          model: "configured-model",
+          maxRetries: 0,
+          timeoutMs,
+          fetch: fakeFetch(response),
+          sleep: async () => {},
+        }),
+      }),
+    refusal: jsonResponse({
+      content: [{ type: "refusal", text: "private refusal" }],
+      stop_reason: "refusal",
+    }),
+  },
+  {
+    provider: "gemini",
+    createAdapter: (response, timeoutMs) =>
+      new GeminiAdapter({
+        transport: new GeminiTransport({
+          baseUrl: "https://configured.example/v1beta",
+          model: "configured-model",
+          maxRetries: 0,
+          timeoutMs,
+          fetch: fakeFetch(response),
+          sleep: async () => {},
+        }),
+      }),
+    refusal: jsonResponse({
+      promptFeedback: { blockReason: "SAFETY" },
+    }),
+  },
+  {
+    provider: "mistral",
+    createAdapter: (response, timeoutMs) =>
+      new MistralAdapter({
+        transport: new MistralTransport({
+          baseUrl: "https://configured.example/v1",
+          model: "configured-model",
+          maxRetries: 0,
+          timeoutMs,
+          fetch: fakeFetch(response),
+          sleep: async () => {},
+        }),
+      }),
+    refusal: jsonResponse({
+      choices: [
+        {
+          message: { refusal: "private refusal", content: "" },
+        },
+      ],
+    }),
+  },
+  {
+    provider: "opencode-go",
+    createAdapter: (response, timeoutMs) =>
+      new OpenCodeGoAdapter({
+        transport: new OpenCodeGoTransport({
+          baseUrl: "https://configured.example/v1",
+          model: "configured-model",
+          maxRetries: 0,
+          timeoutMs,
+          fetch: fakeFetch(response),
+          sleep: async () => {},
+        }),
+      }),
+    refusal: jsonResponse({
+      choices: [
+        {
+          message: { refusal: "private refusal", content: "" },
+        },
+      ],
+    }),
+  },
+];
+
+function parseRequest(provider: (typeof cases)[number]["provider"]) {
+  return {
+    jdText: "Build reliable systems.",
+    provider,
+    apiKey: "private-provider-key",
+  };
+}
+
+function generateRequest(provider: (typeof cases)[number]["provider"]) {
+  return {
+    type: "resume" as const,
+    profile,
+    parsedJD,
+    provider,
+    apiKey: "private-provider-key",
+  };
+}
+
+function atsRequest(provider: (typeof cases)[number]["provider"]) {
+  return {
+    generatedContent: "A tailored resume",
+    parsedJD,
+    provider,
+    apiKey: "private-provider-key",
+  };
+}
+
+for (const providerCase of cases) {
+  test(`${providerCase.provider} normalizes parse, generation, and ATS results`, async () => {
+    const content = [
+      JSON.stringify(parsedJD),
+      JSON.stringify({ type: "resume", content: "A tailored resume" }),
+      JSON.stringify({
+        matchScore: 82,
+        missingCritical: ["Docker"],
+        missingPreferred: [],
+        inferredIndustryGaps: [],
+      }),
+    ];
+    const adapter = providerCase.createAdapter(() =>
+      providerResponse(providerCase.provider, content.shift() ?? "{}"),
+    );
+
+    assert.deepEqual(
+      await adapter.parseJobDescription(parseRequest(providerCase.provider)),
+      parsedJD,
+    );
+    assert.deepEqual(
+      await adapter.generate(generateRequest(providerCase.provider)),
+      { type: "resume", content: "A tailored resume" },
+    );
+    assert.deepEqual(
+      await adapter.checkAts(atsRequest(providerCase.provider)),
+      {
+        matchScore: 82,
+        missingCritical: ["Docker"],
+        missingPreferred: [],
+        inferredIndustryGaps: [],
+      },
+    );
+  });
+
+  test(`${providerCase.provider} rejects malformed output and refusal safely`, async () => {
+    const malformed = providerCase.createAdapter(() =>
+      providerResponse(providerCase.provider, "not-json private response"),
+    );
+    await assert.rejects(
+      async () => {
+        await malformed.parseJobDescription(parseRequest(providerCase.provider));
+      },
+      (error: unknown) => {
+        assert.equal((error as { code: string }).code, "malformed_response");
+        assert.doesNotMatch(
+          JSON.stringify(error),
+          /private-provider-key|private response/,
+        );
+        return true;
+      },
+    );
+
+    const refused = providerCase.createAdapter(() => providerCase.refusal);
+    await assert.rejects(
+      async () => {
+        await refused.parseJobDescription(parseRequest(providerCase.provider));
+      },
+      (error: unknown) => {
+        assert.deepEqual(error, {
+          code: "refused",
+          message: "The provider refused the request.",
+          provider: providerCase.provider,
+          retryable: false,
+        });
+        return true;
+      },
+    );
+  });
+
+  test(`${providerCase.provider} maps auth, timeout, rate-limit, and upstream failures`, async () => {
+    for (const [status, code, retryable] of [
+      [401, "configuration_error", false],
+      [429, "rate_limited", true],
+      [500, "upstream_error", true],
+    ] as const) {
+      const adapter = providerCase.createAdapter(() =>
+        providerResponse(providerCase.provider, "private", status),
+      );
+      await assert.rejects(
+        async () => {
+          await adapter.parseJobDescription(parseRequest(providerCase.provider));
+        },
+        (error: unknown) => {
+          assert.equal((error as { code: string }).code, code);
+          assert.equal((error as { retryable: boolean }).retryable, retryable);
+          assert.doesNotMatch(JSON.stringify(error), /private-provider-key|private/);
+          return true;
+        },
+      );
+    }
+
+    const timeoutAdapter = providerCase.createAdapter(
+      () =>
+        new Promise<Response>((_resolve, reject) => {
+          const error = new Error("private timeout detail");
+          error.name = "AbortError";
+          setTimeout(() => reject(error), 10);
+        }),
+      1,
+    );
+    await assert.rejects(
+      async () => {
+        await timeoutAdapter.parseJobDescription(
+          parseRequest(providerCase.provider),
+        );
+      },
+      (error: unknown) => {
+        assert.equal((error as { code: string }).code, "timeout");
+        assert.doesNotMatch(JSON.stringify(error), /private timeout|private-provider-key/);
+        return true;
+      },
+    );
+  });
+}
+
+test("maps each provider operation to its documented transport envelope", async () => {
+  const captured: Array<{ url: string; init: RequestInit }> = [];
+  const capture = (body: unknown) =>
+    async (...args: Parameters<typeof fetch>): Promise<Response> => {
+      const [input, init] = args;
+      captured.push({ url: String(input), init: init ?? {} });
+      return jsonResponse(body);
+    };
+
+  await new AnthropicTransport({
+    baseUrl: "https://anthropic.example/v1",
+    model: "claude-test",
+    maxRetries: 0,
+    fetch: capture({
+      content: [{ type: "text", text: "{}" }],
+      stop_reason: "end_turn",
+    }),
+  }).complete({
+    apiKey: "anthropic-key",
+    system: "system instruction",
+    messages: [{ role: "user", content: "prompt" }],
+  });
+  assert.equal(captured[0]?.url, "https://anthropic.example/v1/messages");
+  assert.equal(
+    new Headers(captured[0]?.init.headers).get("anthropic-version"),
+    "2023-06-01",
+  );
+  assert.equal(
+    new Headers(captured[0]?.init.headers).get("x-api-key"),
+    "anthropic-key",
+  );
+  assert.equal(
+    JSON.parse(String(captured[0]?.init.body)).max_tokens,
+    4096,
+  );
+
+  await new GeminiTransport({
+    baseUrl: "https://gemini.example/v1beta",
+    model: "gemini-test",
+    maxRetries: 0,
+    fetch: capture({
+      candidates: [
+        { content: { parts: [{ text: "{}" }] }, finishReason: "STOP" },
+      ],
+    }),
+  }).complete({ apiKey: "gemini-key", prompt: "prompt" });
+  assert.equal(
+    captured[1]?.url,
+    "https://gemini.example/v1beta/models/gemini-test:generateContent?key=gemini-key",
+  );
+  assert.deepEqual(JSON.parse(String(captured[1]?.init.body)), {
+    contents: [{ role: "user", parts: [{ text: "prompt" }] }],
+    generationConfig: { responseMimeType: "application/json" },
+  });
+
+  await new MistralTransport({
+    baseUrl: "https://mistral.example/v1",
+    model: "mistral-test",
+    maxRetries: 0,
+    fetch: capture({ choices: [{ message: { content: "{}" } }] }),
+  }).complete({
+    apiKey: "mistral-key",
+    messages: [{ role: "user", content: "prompt" }],
+  });
+  assert.equal(captured[2]?.url, "https://mistral.example/v1/chat/completions");
+  assert.equal(
+    new Headers(captured[2]?.init.headers).get("authorization"),
+    "Bearer mistral-key",
+  );
+  assert.deepEqual(JSON.parse(String(captured[2]?.init.body)), {
+    model: "mistral-test",
+    messages: [{ role: "user", content: "prompt" }],
+    response_format: { type: "json_object" },
+  });
+
+  await new OpenCodeGoTransport({
+    model: "opencode-test",
+    maxRetries: 0,
+    fetch: capture({ choices: [{ message: { content: "{}" } }] }),
+  }).complete({
+    apiKey: "opencode-key",
+    messages: [{ role: "user", content: "prompt" }],
+  });
+  assert.equal(
+    captured[3]?.url,
+    "https://opencode.ai/zen/go/v1/chat/completions",
+  );
+  assert.deepEqual(JSON.parse(String(captured[3]?.init.body)), {
+    model: "opencode-test",
+    messages: [{ role: "user", content: "prompt" }],
+    response_format: { type: "json_object" },
+  });
+});
