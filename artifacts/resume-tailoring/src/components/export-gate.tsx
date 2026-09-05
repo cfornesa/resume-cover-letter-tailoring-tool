@@ -60,7 +60,7 @@ export function ExportGateDialog({
           </p>
           <ul className="mt-2 list-disc space-y-1 pl-5 text-sm text-muted-foreground">
             {report.missingCritical.map((gap) => (
-              <li key={gap}>{gap}</li>
+              <li key={gap} className="break-words">{gap}</li>
             ))}
           </ul>
         </div>

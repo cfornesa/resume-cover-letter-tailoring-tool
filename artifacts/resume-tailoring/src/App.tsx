@@ -1106,7 +1106,7 @@ function Home() {
 
   return (
     <AppFrame mobileNavOpen={mobileNavOpen} onCloseNav={() => setMobileNavOpen(false)} health={health}>
-      <div className="relative min-h-full overflow-hidden">
+      <div className="relative min-h-full overflow-x-clip">
         <div className="workspace-grid pointer-events-none absolute inset-x-0 top-0 h-[30rem] opacity-60" />
         <main className="relative mx-auto max-w-[1440px] px-5 pb-20 pt-8 sm:px-8 lg:px-12">
           <header className="enter-up flex flex-col gap-7 border-b border-border/80 pb-8 lg:flex-row lg:items-end lg:justify-between">
@@ -1523,7 +1523,7 @@ function AppFrame({
         >
           <div
             ref={navPanelRef}
-            className="h-full w-[285px] shadow-2xl"
+            className="h-full w-[285px] max-w-[calc(100vw-1rem)] shadow-2xl"
             onClick={(event) => event.stopPropagation()}
           >
             <Sidebar
@@ -1564,7 +1564,7 @@ function Sidebar({
   return (
     <aside
       aria-label={mobile ? 'Mobile navigation' : 'Primary navigation'}
-      className={`${mobile ? 'flex' : 'hidden lg:flex'} h-full w-[250px] shrink-0 flex-col border-r border-sidebar-border bg-sidebar text-sidebar-foreground`}
+      className={`${mobile ? 'flex h-full' : 'hidden lg:sticky lg:top-0 lg:flex lg:h-dvh'} w-[250px] shrink-0 flex-col border-r border-sidebar-border bg-sidebar text-sidebar-foreground`}
     >
       <div className="flex h-14 items-center justify-between border-b border-sidebar-border px-6">
         {mobile && <h2 id={titleId} className="sr-only">Mobile navigation</h2>}
@@ -1848,7 +1848,7 @@ function OutputCard({
               role={exportFeedback[type]?.kind === 'error' ? 'alert' : 'status'}
               aria-live="polite"
               data-testid={`export-feedback-${type}`}
-              className={`mt-3 rounded-lg px-3 py-2 text-xs leading-5 ${
+              className={`mt-3 break-words rounded-lg px-3 py-2 text-xs leading-5 ${
                 exportFeedback[type]?.kind === 'error'
                   ? 'bg-destructive/20 text-primary-foreground'
                   : 'bg-primary-foreground/10 text-primary-foreground/80'
@@ -2022,7 +2022,7 @@ function AtsReportPanel({
 
       {hasUnsavedEdits ? (
         <p
-          className="mt-3 rounded-lg bg-primary-foreground/10 px-3 py-2 text-xs leading-5 text-primary-foreground/75"
+          className="mt-3 break-words rounded-lg bg-primary-foreground/10 px-3 py-2 text-xs leading-5 text-primary-foreground/75"
           data-testid={`ats-unsaved-${type}`}
         >
           Save your edits before checking this version for ATS gaps.
@@ -2158,7 +2158,7 @@ function AtsGapGroup({
         <ul className="mt-3 space-y-2">
           {gaps.map((gap) => (
             <li key={`${gap.category}-${gap.label}`} className="text-xs">
-              <span className="font-semibold">{gap.label}</span>
+              <span className="break-words font-semibold">{gap.label}</span>
               <span className="mt-0.5 block text-[10px] text-primary-foreground/55">
                 {gap.category}
               </span>
@@ -2166,7 +2166,7 @@ function AtsGapGroup({
           ))}
         </ul>
       ) : (
-        <p className="mt-3 text-xs font-semibold text-primary-foreground/75">
+        <p className="mt-3 break-words text-xs font-semibold text-primary-foreground/75">
           No gaps found
         </p>
       )}
@@ -2308,7 +2308,7 @@ function HistoryCard({
                 {item.jdText}
               </p>
               <div className="mt-2 flex flex-wrap items-center justify-between gap-2">
-                <span className="text-[10px] text-muted-foreground">
+                <span className="break-words text-[10px] text-muted-foreground">
                   {item.parsedResult.industry} · {item.parsedResult.seniorityLevel}
                 </span>
                 <div className="flex gap-2">

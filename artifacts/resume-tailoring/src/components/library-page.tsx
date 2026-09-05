@@ -232,11 +232,11 @@ function Modal({
         aria-labelledby={titleId}
         data-testid="library-dialog"
         tabIndex={-1}
-        className="max-h-[90dvh] w-full max-w-2xl overflow-y-auto rounded-2xl border border-border bg-card p-5 shadow-2xl outline-none focus-visible:ring-2 focus-visible:ring-primary sm:p-7"
+        className="max-h-[calc(100dvh-2rem)] min-w-0 w-full max-w-2xl overflow-y-auto rounded-2xl border border-border bg-card p-5 shadow-2xl outline-none focus-visible:ring-2 focus-visible:ring-primary sm:p-7"
       >
         <div className="flex items-start justify-between gap-4">
-          <div>
-            <h2 id={titleId} className="font-serif text-2xl font-semibold tracking-[-0.02em]">
+          <div className="min-w-0">
+            <h2 id={titleId} className="break-words font-serif text-2xl font-semibold tracking-[-0.02em]">
               {title}
             </h2>
             {description && <p className="mt-2 text-sm leading-6 text-muted-foreground">{description}</p>}
@@ -430,8 +430,8 @@ function LibraryRow({
         <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-primary/10 text-primary">{icon}</div>
         <div className="min-w-0">
           <h3 className="truncate text-sm font-bold">{title}</h3>
-          <p className="mt-1 text-[11px] text-muted-foreground">{meta}</p>
-          {description && <p className="mt-2 max-w-2xl text-sm leading-5 text-muted-foreground">{description}</p>}
+          <p className="mt-1 break-words text-[11px] text-muted-foreground">{meta}</p>
+          {description && <p className="mt-2 max-w-2xl break-words text-sm leading-5 text-muted-foreground">{description}</p>}
         </div>
       </div>
       {actions}
