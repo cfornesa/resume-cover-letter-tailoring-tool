@@ -635,6 +635,46 @@ async function readProviderRequests(client, sessionId) {
   );
 }
 
+async function setSelectValue(client, sessionId, testId, value) {
+  const encodedId = JSON.stringify(testId);
+  const encodedValue = JSON.stringify(value);
+  await evaluate(
+    client,
+    sessionId,
+    `(() => {
+      const element = document.querySelector('[data-testid=' + ${encodedId} + ']');
+      if (!(element instanceof HTMLSelectElement)) {
+        throw new Error("Select was not found: " + ${encodedId});
+      }
+      const setter = Object.getOwnPropertyDescriptor(
+        HTMLSelectElement.prototype,
+        "value",
+      ).set;
+      setter.call(element, ${encodedValue});
+      element.dispatchEvent(new Event("change", { bubbles: true }));
+      return element.value;
+    })()`,
+  );
+}
+
+async function captureProviderFixtureRequests(client, sessionId) {
+  const requests = [];
+  await client.send("Network.enable", {}, sessionId);
+  const listeners = client.listeners.get("Network.requestWillBeSent") ?? new Set();
+  client.listeners.set("Network.requestWillBeSent", listeners);
+  listeners.add((message) => {
+    if (message.sessionId !== sessionId) return;
+    const request = message.params.request;
+    if (!request.url.includes("/api/provider-fixture/")) return;
+    requests.push({
+      url: request.url,
+      method: request.method,
+      postData: request.postData,
+    });
+  });
+  return requests;
+}
+
 async function installDownloadMock(client, sessionId) {
   await evaluate(
     client,
@@ -1112,6 +1152,268 @@ test("preserves unsaved edits while resolving a newer draft from another live ta
     await client?.close();
     await stopProcess(browser);
     await stopProcess(appProcess);
+    await rm(browserProfile, {
+      recursive: true,
+      force: true,
+      maxRetries: 10,
+      retryDelay: 100,
+    });
+  }
+});
+
+test("runs provider flows through the local fixture route without credentials", async () => {
+  const apiPort = await getFreePort();
+  const appPort = await getFreePort();
+  const apiProcess = spawn(
+    "pnpm",
+    ["--filter", "@workspace/api-server", "run", "dev"],
+    {
+      env: {
+        ...process.env,
+        PORT: String(apiPort),
+        NODE_ENV: "development",
+        DRAFTLINE_PROVIDER_FIXTURE: "1",
+      },
+      detached: true,
+      stdio: "ignore",
+    },
+  );
+  const appProcess = spawn(
+    "pnpm",
+    ["--filter", "@workspace/resume-tailoring", "run", "dev"],
+    {
+      env: {
+        ...process.env,
+        BASE_PATH: "/",
+        PORT: String(appPort),
+        API_SERVER_PORT: String(apiPort),
+        NODE_ENV: "development",
+        VITE_DRAFTLINE_PROVIDER_FIXTURE: "1",
+      },
+      detached: true,
+      stdio: "ignore",
+    },
+  );
+  const browserProfile = await mkdtemp(join(tmpdir(), "provider-fixture-browser-"));
+  let browser;
+  let client;
+  let sessionId;
+
+  try {
+    await waitForHttp(`http://127.0.0.1:${apiPort}/api/healthz`);
+    const appUrl = `http://127.0.0.1:${appPort}/`;
+    await waitForHttp(appUrl);
+    ({ browser, client, sessionId } = await launchBrowser(
+      appUrl,
+      browserProfile,
+    ));
+    await waitForTestId(client, sessionId, "provider-fixture-panel");
+
+    const sourceRecords = await seedSourceRecords(client, sessionId);
+    await reloadPage(client, sessionId);
+    await waitForTestId(client, sessionId, "select-active-profile");
+    await waitForTestId(client, sessionId, "provider-fixture-panel");
+    assert.equal(
+      await evaluate(
+        client,
+        sessionId,
+        `document.querySelector('[data-testid="checkbox-provider-fixture"]')?.checked`,
+      ),
+      false,
+    );
+
+    await clickTestId(client, sessionId, "checkbox-provider-fixture");
+    assert.equal(
+      await evaluate(
+        client,
+        sessionId,
+        `document.querySelector('[data-testid="checkbox-provider-fixture"]')?.checked`,
+      ),
+      true,
+    );
+    assert.equal(
+      await evaluate(
+        client,
+        sessionId,
+        `document.querySelector('[data-testid="select-provider-fixture-mode"]')?.value`,
+      ),
+      "success",
+    );
+
+    const fixtureRequests = await captureProviderFixtureRequests(
+      client,
+      sessionId,
+    );
+    const jobDescription =
+      "Senior frontend engineer building reliable TypeScript and React products.";
+    await setTextarea(client, sessionId, "textarea-job-description", jobDescription);
+    await clickTestId(client, sessionId, "button-parse-job-description");
+    await waitForTestId(client, sessionId, "parsed-job-description");
+    await waitForTestIdText(
+      client,
+      sessionId,
+      "job-description-feedback",
+      "parsed and saved",
+    );
+
+    await clickTestId(client, sessionId, "button-generate-resume");
+    await waitForTestId(client, sessionId, "textarea-generated-resume");
+    assert.equal(
+      await readGeneratedValue(client, sessionId, "resume"),
+      "Fixture tailored resume for Alex Candidate",
+    );
+    await waitForTestIdText(
+      client,
+      sessionId,
+      "generation-feedback-resume",
+      "saved in this browser",
+    );
+
+    await clickTestId(client, sessionId, "button-analyze-ats-resume");
+    await waitForTestId(client, sessionId, "ats-report");
+    await waitForTestIdText(
+      client,
+      sessionId,
+      "ats-feedback-resume",
+      "analysis saved",
+    );
+    assert.equal(
+      await evaluate(
+        client,
+        sessionId,
+        `document.querySelector('[data-testid="ats-report"] [role="progressbar"]')?.getAttribute("aria-valuenow")`,
+      ),
+      "87",
+    );
+
+    await setSelectValue(
+      client,
+      sessionId,
+      "select-provider-fixture-mode",
+      "retryable-error",
+    );
+    await clickTestId(client, sessionId, "button-parse-job-description");
+    await waitForTestIdText(
+      client,
+      sessionId,
+      "job-description-feedback",
+      "The provider request failed.",
+    );
+
+    await setSelectValue(
+      client,
+      sessionId,
+      "select-provider-fixture-mode",
+      "malformed-response",
+    );
+    await clickTestId(client, sessionId, "button-parse-job-description");
+    await waitForTestIdText(
+      client,
+      sessionId,
+      "job-description-feedback",
+      "The provider returned an invalid response.",
+    );
+
+    await setSelectValue(
+      client,
+      sessionId,
+      "select-provider-fixture-mode",
+      "slow",
+    );
+    await clickTestId(client, sessionId, "button-parse-job-description");
+    await waitForTestIdText(
+      client,
+      sessionId,
+      "button-parse-job-description",
+      "Parsing…",
+    );
+    await clickTestId(client, sessionId, "button-cancel-job-description");
+    await waitForTestIdText(
+      client,
+      sessionId,
+      "job-description-feedback",
+      "Parsing canceled.",
+    );
+
+    const requests = fixtureRequests.map((request) => {
+      assert.equal(request.method, "POST");
+      assert.ok(request.postData, "fixture requests should include a JSON body");
+      const body = JSON.parse(request.postData);
+      assert.equal(body.apiKey, undefined);
+      assert.equal(body.provider, undefined);
+      assert.doesNotMatch(
+        request.postData,
+        /test-provider-key|raw-upstream-provider-payload/,
+      );
+      return {
+        operation: request.url.split("/api/provider-fixture/")[1],
+        body,
+      };
+    });
+    assert.ok(
+      requests.some(
+        (request) =>
+          request.operation === "parse-jd" &&
+          request.body.fixtureMode === "success",
+      ),
+      "the successful parse should use the fixture route",
+    );
+    assert.ok(
+      requests.some(
+        (request) =>
+          request.operation === "generate" &&
+          request.body.type === "resume" &&
+          request.body.fixtureMode === "success",
+      ),
+      "generation should use the credential-free fixture route",
+    );
+    assert.ok(
+      requests.some(
+        (request) =>
+          request.operation === "ats-check" &&
+          request.body.fixtureMode === "success",
+      ),
+      "ATS analysis should use the fixture route",
+    );
+    assert.ok(
+      requests.some(
+        (request) =>
+          request.operation === "parse-jd" &&
+          request.body.fixtureMode === "retryable-error",
+      ),
+      "retryable errors should come from the fixture route",
+    );
+    assert.ok(
+      requests.some(
+        (request) =>
+          request.operation === "parse-jd" &&
+          request.body.fixtureMode === "malformed-response",
+      ),
+      "malformed responses should come from the fixture route",
+    );
+    assert.ok(
+      requests.some(
+        (request) =>
+          request.operation === "parse-jd" && request.body.fixtureMode === "slow",
+      ),
+      "cancellation should start the slow fixture request",
+    );
+
+    const pageMarkup = await readPageMarkup(client, sessionId);
+    assert.doesNotMatch(
+      pageMarkup,
+      /test-provider-key|raw-upstream-provider-payload/,
+    );
+    assert.equal(
+      pageMarkup.includes(sourceRecords.profileId),
+      true,
+      "the real fixture flow should use the seeded local profile",
+    );
+  } finally {
+    await client?.close();
+    await stopProcess(browser);
+    await stopProcess(appProcess);
+    await stopProcess(apiProcess);
     await rm(browserProfile, {
       recursive: true,
       force: true,

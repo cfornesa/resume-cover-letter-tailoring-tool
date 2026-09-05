@@ -27,6 +27,8 @@ if (!basePath) {
   );
 }
 
+const apiServerPort = process.env.API_SERVER_PORT;
+
 export default defineConfig({
   base: basePath,
   plugins: [
@@ -69,6 +71,15 @@ export default defineConfig({
     strictPort: true,
     host: '0.0.0.0',
     allowedHosts: true,
+    ...(apiServerPort
+      ? {
+          proxy: {
+            '/api': {
+              target: `http://127.0.0.1:${apiServerPort}`,
+            },
+          },
+        }
+      : {}),
     fs: {
       strict: true,
     },
