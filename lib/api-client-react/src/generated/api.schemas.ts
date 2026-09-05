@@ -279,6 +279,21 @@ export interface ParseJobDescriptionRequest {
      * @maxLength 1000
      */
   apiKey: string;
+  /**
+     * @maxLength 2000
+     * @pattern ^https?://
+     */
+  baseUrl?: string;
+  /**
+     * @minLength 1
+     * @maxLength 200
+     */
+  model?: string;
+  /**
+     * @minLength 1
+     * @maxLength 200
+     */
+  organization?: string;
 }
 
 export interface GenerateRequest {
@@ -297,6 +312,21 @@ export interface GenerateRequest {
      */
   apiKey: string;
   options?: GenerationOptions;
+  /**
+     * @maxLength 2000
+     * @pattern ^https?://
+     */
+  baseUrl?: string;
+  /**
+     * @minLength 1
+     * @maxLength 200
+     */
+  model?: string;
+  /**
+     * @minLength 1
+     * @maxLength 200
+     */
+  organization?: string;
 }
 
 export interface AtsCheckRequest {
@@ -312,6 +342,21 @@ export interface AtsCheckRequest {
      * @maxLength 1000
      */
   apiKey: string;
+  /**
+     * @maxLength 2000
+     * @pattern ^https?://
+     */
+  baseUrl?: string;
+  /**
+     * @minLength 1
+     * @maxLength 200
+     */
+  model?: string;
+  /**
+     * @minLength 1
+     * @maxLength 200
+     */
+  organization?: string;
 }
 
 export interface GeneratedContent {

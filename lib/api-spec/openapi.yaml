@@ -454,6 +454,18 @@ components:
           writeOnly: true
           minLength: 1
           maxLength: 1000
+        baseUrl:
+          type: string
+          pattern: "^https?://"
+          maxLength: 2000
+        model:
+          type: string
+          minLength: 1
+          maxLength: 200
+        organization:
+          type: string
+          minLength: 1
+          maxLength: 200
       required: [jdText, provider, apiKey]
     GenerateRequest:
       type: object
@@ -478,6 +490,18 @@ components:
           maxLength: 1000
         options:
           $ref: "#/components/schemas/GenerationOptions"
+        baseUrl:
+          type: string
+          pattern: "^https?://"
+          maxLength: 2000
+        model:
+          type: string
+          minLength: 1
+          maxLength: 200
+        organization:
+          type: string
+          minLength: 1
+          maxLength: 200
       required: [type, profile, parsedJD, provider, apiKey]
     AtsCheckRequest:
       type: object
@@ -496,6 +520,18 @@ components:
           writeOnly: true
           minLength: 1
           maxLength: 1000
+        baseUrl:
+          type: string
+          pattern: "^https?://"
+          maxLength: 2000
+        model:
+          type: string
+          minLength: 1
+          maxLength: 200
+        organization:
+          type: string
+          minLength: 1
+          maxLength: 200
       required: [generatedContent, parsedJD, provider, apiKey]
     GeneratedContent:
       type: object

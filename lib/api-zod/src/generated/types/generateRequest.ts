@@ -27,4 +27,19 @@ export interface GenerateRequest {
      */
   apiKey: string;
   options?: GenerationOptions;
+  /**
+     * @maxLength 2000
+     * @pattern ^https?://
+     */
+  baseUrl?: string;
+  /**
+     * @minLength 1
+     * @maxLength 200
+     */
+  model?: string;
+  /**
+     * @minLength 1
+     * @maxLength 200
+     */
+  organization?: string;
 }

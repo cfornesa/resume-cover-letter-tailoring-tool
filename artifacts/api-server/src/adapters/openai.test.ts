@@ -1,0 +1,270 @@
+import assert from "node:assert/strict";
+import test from "node:test";
+import {
+  OpenAIAdapter,
+  OpenAITransport,
+  type OpenAICompletionRequest,
+} from "./openai";
+
+const timestamp = "2026-09-05T12:00:00.000Z";
+const parsedJD = {
+  requiredKeywords: ["TypeScript"],
+  preferredKeywords: ["React"],
+  industry: "Technology",
+  seniorityLevel: "Senior",
+};
+const profile = {
+  id: "profile-1",
+  name: "Candidate",
+  skills: ["TypeScript"],
+  workHistory: [],
+  achievements: [],
+  education: [],
+  createdAt: timestamp,
+  updatedAt: timestamp,
+};
+
+function completion(content: string, status = 200): Response {
+  return new Response(
+    JSON.stringify(
+      status >= 200 && status < 300
+        ? { choices: [{ message: { role: "assistant", content } }] }
+        : { error: { message: "private upstream details", code: "bad_request" } },
+    ),
+    { status, headers: { "content-type": "application/json" } },
+  );
+}
+
+function fakeFetch(
+  response: Response | (() => Response),
+  requests: RequestInit[] = [],
+): typeof fetch {
+  return async (_input, init) => {
+    requests.push(init ?? {});
+    return typeof response === "function" ? response() : response;
+  };
+}
+
+function transportFor(
+  response: Response | (() => Response),
+  requests: RequestInit[] = [],
+  options: Partial<ConstructorParameters<typeof OpenAITransport>[0]> = {},
+): OpenAITransport {
+  return new OpenAITransport({
+    baseUrl: "https://configured.example/v1",
+    model: "configured-model",
+    maxRetries: 0,
+    fetch: fakeFetch(response, requests),
+    sleep: async () => {},
+    ...options,
+  });
+}
+
+test("constructs an OpenAI-compatible request from configured settings", async () => {
+  const requests: RequestInit[] = [];
+  const transport = transportFor(
+    completion('{"ok":true}'),
+    requests,
+  );
+
+  await transport.complete({
+    apiKey: "secret-key-that-must-not-be-in-errors",
+    organization: "org-team",
+    messages: [{ role: "user", content: "private prompt" }],
+  });
+
+  assert.equal(requests.length, 1);
+  assert.equal(
+    requests[0]?.headers &&
+      new Headers(requests[0].headers).get("authorization"),
+    "Bearer secret-key-that-must-not-be-in-errors",
+  );
+  assert.equal(
+    new Headers(requests[0]?.headers).get("OpenAI-Organization"),
+    "org-team",
+  );
+  assert.deepEqual(JSON.parse(String(requests[0]?.body)), {
+    model: "configured-model",
+    messages: [{ role: "user", content: "private prompt" }],
+    response_format: { type: "json_object" },
+  });
+});
+
+test("normalizes parse, generation, and ATS operations", async () => {
+  const responses = [
+    '{"requiredKeywords":["TypeScript"],"preferredKeywords":["React"],"industry":"Technology","seniorityLevel":"Senior"}',
+    '{"type":"resume","content":"A tailored resume"}',
+    '{"matchScore":82,"missingCritical":["Docker"],"missingPreferred":[],"inferredIndustryGaps":[]}',
+  ];
+  const transport = new OpenAITransport({
+    maxRetries: 0,
+    fetch: async () =>
+      completion(responses.shift() ?? "{}"),
+    sleep: async () => {},
+  });
+  const adapter = new OpenAIAdapter({ transport });
+
+  assert.deepEqual(
+    await adapter.parseJobDescription({
+      jdText: "Build reliable systems.",
+      provider: "openai",
+      apiKey: "secret",
+    }),
+    parsedJD,
+  );
+  assert.deepEqual(
+    await adapter.generate({
+      type: "resume",
+      profile,
+      parsedJD,
+      provider: "openai",
+      apiKey: "secret",
+    }),
+    { type: "resume", content: "A tailored resume" },
+  );
+  assert.deepEqual(
+    await adapter.checkAts({
+      generatedContent: "A tailored resume",
+      parsedJD,
+      provider: "openai",
+      apiKey: "secret",
+    }),
+    {
+      matchScore: 82,
+      missingCritical: ["Docker"],
+      missingPreferred: [],
+      inferredIndustryGaps: [],
+    },
+  );
+});
+
+test("rejects malformed structured output without exposing response text", async () => {
+  const secret = "private-provider-response";
+  const transport = transportFor(completion(`not-json ${secret}`));
+  const adapter = new OpenAIAdapter({ transport });
+
+  await assert.rejects(
+    adapter.parseJobDescription({
+      jdText: "private prompt",
+      provider: "openai",
+      apiKey: "private-key",
+    }),
+    (error: unknown) => {
+      assert.deepEqual(error, {
+        code: "malformed_response",
+        message: "The provider returned an invalid response.",
+        provider: "openai",
+        retryable: false,
+      });
+      assert.doesNotMatch(JSON.stringify(error), /private-key|private-provider-response/);
+      return true;
+    },
+  );
+});
+
+test("maps authentication, refusal, rate-limit, upstream, and timeout failures", async () => {
+  for (const [status, code, retryable] of [
+    [401, "configuration_error", false],
+    [429, "rate_limited", true],
+    [500, "upstream_error", true],
+  ] as const) {
+    const transport = transportFor(completion("private", status));
+    await assert.rejects(
+      transport.complete({ apiKey: "private-key", messages: [] }),
+      (error: unknown) => {
+        assert.equal((error as { code: string }).code, code);
+        assert.equal((error as { retryable: boolean }).retryable, retryable);
+        assert.doesNotMatch(JSON.stringify(error), /private-key|private/);
+        return true;
+      },
+    );
+  }
+
+  const refusal = new Response(
+    JSON.stringify({
+      choices: [{ message: { refusal: "private refusal details", content: null } }],
+    }),
+    { status: 200 },
+  );
+  await assert.rejects(
+    transportFor(refusal).complete({ apiKey: "private-key", messages: [] }),
+    (error: unknown) => {
+      assert.equal((error as { code: string }).code, "refused");
+      assert.doesNotMatch(JSON.stringify(error), /private-key|private refusal/);
+      return true;
+    },
+  );
+
+  const timeoutTransport = new OpenAITransport({
+    timeoutMs: 1,
+    maxRetries: 0,
+    fetch: async (_input, init) =>
+      new Promise<Response>((_resolve, reject) => {
+        init?.signal?.addEventListener("abort", () => {
+          const error = new Error("private timeout details");
+          error.name = "AbortError";
+          reject(error);
+        });
+      }),
+    sleep: async () => {},
+  });
+  await assert.rejects(
+    timeoutTransport.complete({ apiKey: "private-key", messages: [] }),
+    (error: unknown) => {
+      assert.equal((error as { code: string }).code, "timeout");
+      assert.doesNotMatch(JSON.stringify(error), /private-key|private timeout/);
+      return true;
+    },
+  );
+});
+
+test("retries transient failures with bounded backoff", async () => {
+  let attempts = 0;
+  const delays: number[] = [];
+  const transport = new OpenAITransport({
+    maxRetries: 2,
+    fetch: async () => {
+      attempts += 1;
+      return attempts < 3
+        ? completion("private", 503)
+        : completion('{"ok":true}');
+    },
+    sleep: async (milliseconds) => {
+      delays.push(milliseconds);
+    },
+  });
+
+  assert.equal(
+    await transport.complete({ apiKey: "private-key", messages: [] }),
+    '{"ok":true}',
+  );
+  assert.equal(attempts, 3);
+  assert.deepEqual(delays, [100, 200]);
+});
+
+test("rejects unsafe endpoints as configuration errors", async () => {
+  const transport = transportFor(completion('{"ok":true}'));
+
+  await assert.rejects(
+    transport.complete({
+      apiKey: "private-key",
+      baseUrl: "https://user:password@example.com/v1",
+      messages: [],
+    }),
+    (error: unknown) => {
+      assert.deepEqual(error, {
+        code: "configuration_error",
+        message: "Provider configuration is invalid.",
+        provider: "openai",
+        retryable: false,
+      });
+      return true;
+    },
+  );
+});
+
+const requestTypeCheck: OpenAICompletionRequest = {
+  apiKey: "key",
+  messages: [],
+};
+void requestTypeCheck;

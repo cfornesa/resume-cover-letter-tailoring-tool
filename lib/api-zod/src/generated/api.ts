@@ -24,12 +24,23 @@ export const parseJobDescriptionBodyJdTextMax = 100000;
 
 export const parseJobDescriptionBodyApiKeyMax = 1000;
 
+export const parseJobDescriptionBodyBaseUrlMax = 2000;
+
+
+export const parseJobDescriptionBodyBaseUrlRegExp = new RegExp('^https?:/');
+export const parseJobDescriptionBodyModelMax = 200;
+
+export const parseJobDescriptionBodyOrganizationMax = 200;
+
 
 
 export const ParseJobDescriptionBody = zod.object({
   "jdText": zod.string().min(1).max(parseJobDescriptionBodyJdTextMax),
   "provider": zod.enum(['openai', 'anthropic', 'gemini', 'mistral', 'opencode-go']),
-  "apiKey": zod.string().min(1).max(parseJobDescriptionBodyApiKeyMax)
+  "apiKey": zod.string().min(1).max(parseJobDescriptionBodyApiKeyMax),
+  "baseUrl": zod.string().max(parseJobDescriptionBodyBaseUrlMax).regex(parseJobDescriptionBodyBaseUrlRegExp).optional(),
+  "model": zod.string().min(1).max(parseJobDescriptionBodyModelMax).optional(),
+  "organization": zod.string().min(1).max(parseJobDescriptionBodyOrganizationMax).optional()
 })
 
 export const parseJobDescriptionResponseRequiredKeywordsItemMax = 200;
@@ -117,6 +128,14 @@ export const generateContentBodyApiKeyMax = 1000;
 
 export const generateContentBodyOptionsToneMax = 100;
 
+export const generateContentBodyBaseUrlMax = 2000;
+
+
+export const generateContentBodyBaseUrlRegExp = new RegExp('^https?:/');
+export const generateContentBodyModelMax = 200;
+
+export const generateContentBodyOrganizationMax = 200;
+
 
 
 export const GenerateContentBody = zod.object({
@@ -158,7 +177,10 @@ export const GenerateContentBody = zod.object({
   "options": zod.object({
   "tone": zod.string().min(1).max(generateContentBodyOptionsToneMax).optional(),
   "format": zod.enum(['markdown', 'plainText']).optional()
-}).optional()
+}).optional(),
+  "baseUrl": zod.string().max(generateContentBodyBaseUrlMax).regex(generateContentBodyBaseUrlRegExp).optional(),
+  "model": zod.string().min(1).max(generateContentBodyModelMax).optional(),
+  "organization": zod.string().min(1).max(generateContentBodyOrganizationMax).optional()
 })
 
 export const generateContentResponseContentMax = 100000;
@@ -190,6 +212,14 @@ export const checkAtsBodyParsedJDSeniorityLevelMax = 100;
 
 export const checkAtsBodyApiKeyMax = 1000;
 
+export const checkAtsBodyBaseUrlMax = 2000;
+
+
+export const checkAtsBodyBaseUrlRegExp = new RegExp('^https?:/');
+export const checkAtsBodyModelMax = 200;
+
+export const checkAtsBodyOrganizationMax = 200;
+
 
 
 export const CheckAtsBody = zod.object({
@@ -201,7 +231,10 @@ export const CheckAtsBody = zod.object({
   "seniorityLevel": zod.string().min(1).max(checkAtsBodyParsedJDSeniorityLevelMax)
 }),
   "provider": zod.enum(['openai', 'anthropic', 'gemini', 'mistral', 'opencode-go']),
-  "apiKey": zod.string().min(1).max(checkAtsBodyApiKeyMax)
+  "apiKey": zod.string().min(1).max(checkAtsBodyApiKeyMax),
+  "baseUrl": zod.string().max(checkAtsBodyBaseUrlMax).regex(checkAtsBodyBaseUrlRegExp).optional(),
+  "model": zod.string().min(1).max(checkAtsBodyModelMax).optional(),
+  "organization": zod.string().min(1).max(checkAtsBodyOrganizationMax).optional()
 })
 
 export const checkAtsResponseMatchScoreMin = 0;

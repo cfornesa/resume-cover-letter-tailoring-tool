@@ -1,10 +1,15 @@
 import { Router, type IRouter } from "express";
 import healthRouter from "./health";
-import productRouter from "./product";
+import { createProductRouter } from "./product";
+import { createOpenAIAdapter, ProviderAdapterRegistry } from "../adapters";
 
 const router: IRouter = Router();
 
 router.use(healthRouter);
-router.use(productRouter);
+router.use(
+  createProductRouter(
+    new ProviderAdapterRegistry([createOpenAIAdapter()]),
+  ),
+);
 
 export default router;

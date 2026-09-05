@@ -142,6 +142,17 @@ export const ProviderSettingsSchema = z
   .strict();
 export type ProviderSettings = z.infer<typeof ProviderSettingsSchema>;
 
+export const ProviderRequestOptionsSchema = z
+  .object({
+    baseUrl: z.string().url().max(2000).optional(),
+    model: z.string().trim().min(1).max(200).optional(),
+    organization: z.string().trim().min(1).max(200).optional(),
+  })
+  .strict();
+export type ProviderRequestOptions = z.infer<
+  typeof ProviderRequestOptionsSchema
+>;
+
 export const GenerationOptionsSchema = z
   .object({
     tone: z.string().trim().min(1).max(100).optional(),
@@ -168,6 +179,7 @@ export const ParseJobDescriptionRequestSchema = z
     jdText: NonEmptyTextSchema.max(100_000),
     provider: ProviderSchema,
     apiKey: NonEmptyTextSchema.max(1000),
+    ...ProviderRequestOptionsSchema.shape,
   })
   .strict();
 export type ParseJobDescriptionRequest = z.infer<
@@ -183,6 +195,7 @@ export const GenerateRequestSchema = z
     provider: ProviderSchema,
     apiKey: NonEmptyTextSchema.max(1000),
     options: GenerationOptionsSchema.optional(),
+    ...ProviderRequestOptionsSchema.shape,
   })
   .strict();
 export type GenerateRequest = z.infer<typeof GenerateRequestSchema>;
@@ -193,6 +206,7 @@ export const AtsCheckRequestSchema = z
     parsedJD: ParsedJobDescriptionSchema,
     provider: ProviderSchema,
     apiKey: NonEmptyTextSchema.max(1000),
+    ...ProviderRequestOptionsSchema.shape,
   })
   .strict();
 export type AtsCheckRequest = z.infer<typeof AtsCheckRequestSchema>;

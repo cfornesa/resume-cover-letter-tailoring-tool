@@ -179,3 +179,12 @@ export function createProviderAdapterRegistry(
 }
 
 export { ProviderSchema };
+export {
+  createOpenAIAdapter,
+  createOpenAITransport,
+  OpenAIAdapter,
+  OpenAITransport,
+  type OpenAIAdapterOptions,
+  type OpenAICompletionRequest,
+  type OpenAITransportOptions,
+} from "./openai";
