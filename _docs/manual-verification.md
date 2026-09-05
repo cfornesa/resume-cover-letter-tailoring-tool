@@ -11,6 +11,10 @@ checks. Never put a real API key, resume, job description, generated content,
 or provider response in a screenshot, issue, terminal transcript, or test
 fixture.
 
+For a complete no-key provider pass, use the development-only fixture described
+in CFG-08 through CFG-11. It is disabled in production builds, is not listed as
+a live provider, and accepts no credential field.
+
 ## How to record evidence
 
 For every check, record one of the following in the release or QA record:
@@ -55,6 +59,10 @@ Use Settings from the sidebar or the `Choose your provider` card.
 | CFG-05 | In browser storage inspection, inspect `draftline-provider-settings`. | The entry contains only non-secret preferences. It has no `apiKey` field and no resume, JD, prompt, or generated content. | [ ] PASS [ ] FAIL [ ] N/A — |
 | CFG-06 | Choose Reset in Settings, then reload. | The provider settings are reset, the transient key is cleared, and the persisted non-secret entry is removed. | [ ] PASS [ ] FAIL [ ] N/A — |
 | CFG-07 | With no key configured, try Parse, Generate resume, Generate cover letter, and ATS analysis when each control is available. | Each action fails locally with an actionable “Add a provider API key in Settings” message; no request is sent. | [ ] PASS [ ] FAIL [ ] N/A — |
+| CFG-08 | For a repeatable no-key pass, start the API with `NODE_ENV=development DRAFTLINE_PROVIDER_FIXTURE=1` and the frontend with `NODE_ENV=development VITE_DRAFTLINE_PROVIDER_FIXTURE=1`. On Workspace, enable **Local provider fixture**. | The development-only control is visible. It sends no API key or provider credential and uses only the local fixture route. | [ ] PASS [ ] FAIL [ ] N/A — |
+| CFG-09 | With the fixture enabled, run Parse, Generate resume, Generate cover letter, and ATS analysis using the **Success** scenario. | All three provider operations complete with deterministic local results that can be saved and inspected without contacting a third party. | [ ] PASS [ ] FAIL [ ] N/A — |
+| CFG-10 | Switch the fixture scenario to **Retryable safe error**, retry each failed operation, then switch to **Malformed response** and retry again. | Retry labels and safe error feedback remain visible; malformed provider output is reduced to the documented safe error without raw response text. | [ ] PASS [ ] FAIL [ ] N/A — |
+| CFG-11 | Switch the fixture scenario to **Slow response (cancel parse)**, start parsing, then choose Cancel. | Cancellation is observable, the job description remains intact, and no parsed result or false success is saved. | [ ] PASS [ ] FAIL [ ] N/A — |
 
 ## 2. Intake: profile, resume, and job description
 

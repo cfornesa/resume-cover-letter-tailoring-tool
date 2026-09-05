@@ -23,11 +23,17 @@ import {
   GeneratedContentSchema,
   GenerateRequestSchema,
   ParsedJobDescriptionSchema,
+  ProviderFixtureAtsCheckRequestSchema,
+  ProviderFixtureGenerateRequestSchema,
+  ProviderFixtureParseRequestSchema,
   ParseJobDescriptionRequestSchema,
   ResumePasteInputSchema,
   type AtsReport,
   type Generation,
   type GenerationType,
+  type GenerateRequest,
+  type AtsCheckRequest,
+  type ParseJobDescriptionRequest,
   type ParsedJobDescription,
   type Profile,
 } from '@workspace/api-zod';
@@ -69,6 +75,14 @@ import {
   providerSettingsStore,
   type ProviderSettingsForm,
 } from '@/lib/provider-settings';
+import {
+  getProviderFixtureMode,
+  getProviderFixtureSettings,
+  providerFixtureAvailable,
+  requestProviderFixture,
+  setProviderFixtureEnabled,
+  setProviderFixtureMode,
+} from '@/lib/provider-fixture';
 import {
   ArrowUpRight,
   BriefcaseBusiness,
@@ -167,12 +181,20 @@ function Home() {
   }>();
   const [resumeSaving, setResumeSaving] = useState(false);
   const [resumeImporting, setResumeImporting] = useState(false);
+  const [fixtureParsePending, setFixtureParsePending] = useState(false);
+  const [fixtureGenerationPending, setFixtureGenerationPending] = useState<
+    Partial<Record<GenerationType, boolean>>
+  >({});
+  const [fixtureAtsPending, setFixtureAtsPending] = useState<
+    Partial<Record<GenerationType, boolean>>
+  >({});
   const [mobileNavOpen, setMobileNavOpen] = useState(false);
   const resumeRef = useRef<HTMLTextAreaElement>(null);
   const draftHydratedRef = useRef(false);
   const resumeInteractionRef = useRef(false);
   const jobDescriptionInteractionRef = useRef(false);
   const parseAttemptRef = useRef(0);
+  const fixtureParseAbortRef = useRef<AbortController | undefined>(undefined);
   const generationAttemptRef = useRef<Record<GenerationType, number>>({
     resume: 0,
     coverLetter: 0,
@@ -573,9 +595,10 @@ function Home() {
   };
 
   const submitJobDescription = async () => {
+    const fixtureSettings = getProviderFixtureSettings();
     const providerSettings =
       providerSettingsStore.getTransientProviderRequestSettings();
-    if (!providerSettings) {
+    if (!fixtureSettings && !providerSettings) {
       setJobDescriptionFeedback({
         kind: 'error',
         message:
@@ -584,10 +607,15 @@ function Home() {
       return;
     }
 
-    const parsedRequest = ParseJobDescriptionRequestSchema.safeParse({
-      jdText: jobDescription,
-      ...providerSettings,
-    });
+    const parsedRequest = fixtureSettings
+      ? ProviderFixtureParseRequestSchema.safeParse({
+          jdText: jobDescription,
+          ...fixtureSettings,
+        })
+      : ParseJobDescriptionRequestSchema.safeParse({
+          jdText: jobDescription,
+          ...providerSettings,
+        });
     if (!parsedRequest.success) {
       setJobDescriptionFeedback({
         kind: 'error',
@@ -602,11 +630,22 @@ function Home() {
     const attempt = parseAttemptRef.current + 1;
     parseAttemptRef.current = attempt;
     setJobDescriptionFeedback(undefined);
+    const fixtureAbortController = fixtureSettings
+      ? new AbortController()
+      : undefined;
+    fixtureParseAbortRef.current = fixtureAbortController;
+    setFixtureParsePending(Boolean(fixtureSettings));
 
     try {
-      const response = await parseJobDescriptionMutation.mutateAsync({
-        data: parsedRequest.data,
-      });
+      const response: unknown = fixtureSettings
+        ? await requestProviderFixture(
+            'parse-jd',
+            parsedRequest.data,
+            fixtureAbortController?.signal,
+          )
+        : await parseJobDescriptionMutation.mutateAsync({
+            data: parsedRequest.data as ParseJobDescriptionRequest,
+          });
       if (parseAttemptRef.current !== attempt) return;
 
       const normalizedResult = ParsedJobDescriptionSchema.parse(response);
@@ -647,6 +686,11 @@ function Home() {
           'The job description could not be parsed. Check your provider settings and try again.',
         ),
       });
+    } finally {
+      if (fixtureParseAbortRef.current === fixtureAbortController) {
+        fixtureParseAbortRef.current = undefined;
+      }
+      setFixtureParsePending(false);
     }
   };
 
@@ -659,10 +703,11 @@ function Home() {
     );
 
   const generate = async (type: GenerationType) => {
+    const fixtureSettings = getProviderFixtureSettings();
     const providerSettings =
       providerSettingsStore.getTransientProviderRequestSettings();
     const profile = profiles.find((item) => item.id === activeProfileId);
-    if (!providerSettings) {
+    if (!fixtureSettings && !providerSettings) {
       setGenerationFeedback((current) => ({
         ...current,
         [type]: {
@@ -695,13 +740,21 @@ function Home() {
       return;
     }
 
-    const parsedRequest = GenerateRequestSchema.safeParse({
-      type,
-      profile,
-      resumeText: resume,
-      parsedJD: parsedJobDescription,
-      ...providerSettings,
-    });
+    const parsedRequest = fixtureSettings
+      ? ProviderFixtureGenerateRequestSchema.safeParse({
+          type,
+          profile,
+          resumeText: resume,
+          parsedJD: parsedJobDescription,
+          ...fixtureSettings,
+        })
+      : GenerateRequestSchema.safeParse({
+          type,
+          profile,
+          resumeText: resume,
+          parsedJD: parsedJobDescription,
+          ...providerSettings,
+        });
     if (!parsedRequest.success) {
       setGenerationFeedback((current) => ({
         ...current,
@@ -722,13 +775,21 @@ function Home() {
       delete next[type];
       return next;
     });
+    setFixtureGenerationPending((current) => ({
+      ...current,
+      [type]: Boolean(fixtureSettings),
+    }));
     const mutation =
       type === 'resume'
         ? resumeGenerationMutation
         : coverLetterGenerationMutation;
 
     try {
-      const response = await mutation.mutateAsync({ data: parsedRequest.data });
+      const response: unknown = fixtureSettings
+        ? await requestProviderFixture('generate', parsedRequest.data)
+        : await mutation.mutateAsync({
+            data: parsedRequest.data as GenerateRequest,
+          });
       if (generationAttemptRef.current[type] !== attempt) return;
       const normalized = GeneratedContentSchema.parse(response);
       if (normalized.type !== type) {
@@ -768,16 +829,22 @@ function Home() {
           ),
         },
       }));
+    } finally {
+      setFixtureGenerationPending((current) => ({
+        ...current,
+        [type]: false,
+      }));
     }
   };
 
   const analyzeAts = async (type: GenerationType) => {
+    const fixtureSettings = getProviderFixtureSettings();
     const providerSettings =
       providerSettingsStore.getTransientProviderRequestSettings();
     const record = generationRecord(type);
     const generatedContent = generatedDrafts[type]?.trim();
 
-    if (!providerSettings) {
+    if (!fixtureSettings && !providerSettings) {
       setAtsFeedback((current) => ({
         ...current,
         [type]: {
@@ -810,11 +877,17 @@ function Home() {
       return;
     }
 
-    const parsedRequest = AtsCheckRequestSchema.safeParse({
-      generatedContent,
-      parsedJD: parsedJobDescription,
-      ...providerSettings,
-    });
+    const parsedRequest = fixtureSettings
+      ? ProviderFixtureAtsCheckRequestSchema.safeParse({
+          generatedContent,
+          parsedJD: parsedJobDescription,
+          ...fixtureSettings,
+        })
+      : AtsCheckRequestSchema.safeParse({
+          generatedContent,
+          parsedJD: parsedJobDescription,
+          ...providerSettings,
+        });
     if (!parsedRequest.success) {
       setAtsFeedback((current) => ({
         ...current,
@@ -835,11 +908,19 @@ function Home() {
       delete next[type];
       return next;
     });
+    setFixtureAtsPending((current) => ({
+      ...current,
+      [type]: Boolean(fixtureSettings),
+    }));
     const mutation =
       type === 'resume' ? resumeAtsMutation : coverLetterAtsMutation;
 
     try {
-      const response = await mutation.mutateAsync({ data: parsedRequest.data });
+      const response: unknown = fixtureSettings
+        ? await requestProviderFixture('ats-check', parsedRequest.data)
+        : await mutation.mutateAsync({
+            data: parsedRequest.data as AtsCheckRequest,
+          });
       if (atsAttemptRef.current[type] !== attempt) return;
       const report = AtsReportSchema.parse(response);
       const saved = await updateGeneration(record.id, { atsReport: report });
@@ -866,6 +947,11 @@ function Home() {
             'ATS analysis could not be completed. Your draft is still here to retry.',
           ),
         },
+      }));
+    } finally {
+      setFixtureAtsPending((current) => ({
+        ...current,
+        [type]: false,
       }));
     }
   };
@@ -932,6 +1018,8 @@ function Home() {
 
   const cancelJobDescriptionParse = () => {
     parseAttemptRef.current += 1;
+    fixtureParseAbortRef.current?.abort();
+    fixtureParseAbortRef.current = undefined;
     parseJobDescriptionMutation.reset();
     setJobDescriptionFeedback({
       kind: 'success',
@@ -1520,18 +1608,19 @@ function Home() {
                     onClick={() => void submitJobDescription()}
                     disabled={
                       parseJobDescriptionMutation.isPending ||
+                      fixtureParsePending ||
                       !jobDescription.trim()
                     }
                     data-testid="button-parse-job-description"
                     className="rounded-lg bg-accent px-3 py-2 text-xs font-bold text-accent-foreground transition hover:bg-accent/90 disabled:cursor-not-allowed disabled:opacity-50"
                   >
-                    {parseJobDescriptionMutation.isPending
+                    {parseJobDescriptionMutation.isPending || fixtureParsePending
                       ? 'Parsing…'
                       : parsedJobDescription
                         ? 'Parse again'
                         : 'Parse job description'}
                   </button>
-                  {parseJobDescriptionMutation.isPending && (
+                  {(parseJobDescriptionMutation.isPending || fixtureParsePending) && (
                     <button
                       type="button"
                       onClick={cancelJobDescriptionParse}
@@ -1546,6 +1635,7 @@ function Home() {
                     onClick={() => void resetJobDescription()}
                     disabled={
                       parseJobDescriptionMutation.isPending ||
+                      fixtureParsePending ||
                       (!jobDescription && !parsedJobDescription)
                     }
                     data-testid="button-reset-job-description"
@@ -1577,10 +1667,22 @@ function Home() {
                 coverLetterFeedback={generationFeedback.coverLetter}
                 resumeAtsFeedback={atsFeedback.resume}
                 coverLetterAtsFeedback={atsFeedback.coverLetter}
-                resumeLoading={resumeGenerationMutation.isPending}
-                coverLetterLoading={coverLetterGenerationMutation.isPending}
-                resumeAtsLoading={resumeAtsMutation.isPending}
-                coverLetterAtsLoading={coverLetterAtsMutation.isPending}
+                resumeLoading={
+                  resumeGenerationMutation.isPending ||
+                  Boolean(fixtureGenerationPending.resume)
+                }
+                coverLetterLoading={
+                  coverLetterGenerationMutation.isPending ||
+                  Boolean(fixtureGenerationPending.coverLetter)
+                }
+                resumeAtsLoading={
+                  resumeAtsMutation.isPending ||
+                  Boolean(fixtureAtsPending.resume)
+                }
+                coverLetterAtsLoading={
+                  coverLetterAtsMutation.isPending ||
+                  Boolean(fixtureAtsPending.coverLetter)
+                }
                 onGenerate={generate}
                 onAnalyzeAts={analyzeAts}
                 onEdit={(type, value) =>
@@ -2527,7 +2629,90 @@ function HistoryCard({
 
 function SettingsCard() {
   const settings = providerSettingsStore.load();
-  return <section className="rounded-2xl border border-border bg-card/70 p-5 sm:p-6"><div className="flex items-start justify-between"><div><p className="label-caps">Configuration</p><h2 className="mt-2 font-serif text-2xl font-semibold tracking-[-0.02em]">Choose your provider</h2></div><Settings2 className="h-5 w-5 text-primary" /></div><p className="mt-3 max-w-md text-sm leading-6 text-muted-foreground">{settings.hasApiKey ? 'Your provider settings are ready in this browser.' : 'Choose an LLM provider and keep its connection details close at hand.'}</p><Link href="/settings" data-testid="link-settings-card" className="mt-5 inline-flex items-center gap-2 text-xs font-bold text-primary transition hover:gap-3">Open provider settings <ChevronRight className="h-3.5 w-3.5" /></Link></section>;
+  return (
+    <section className="rounded-2xl border border-border bg-card/70 p-5 sm:p-6">
+      <div className="flex items-start justify-between">
+        <div>
+          <p className="label-caps">Configuration</p>
+          <h2 className="mt-2 font-serif text-2xl font-semibold tracking-[-0.02em]">
+            Choose your provider
+          </h2>
+        </div>
+        <Settings2 className="h-5 w-5 text-primary" />
+      </div>
+      <p className="mt-3 max-w-md text-sm leading-6 text-muted-foreground">
+        {settings.hasApiKey
+          ? 'Your provider settings are ready in this browser.'
+          : 'Choose an LLM provider and keep its connection details close at hand.'}
+      </p>
+      {providerFixtureAvailable && <ProviderFixtureControls />}
+      <Link
+        href="/settings"
+        data-testid="link-settings-card"
+        className="mt-5 inline-flex items-center gap-2 text-xs font-bold text-primary transition hover:gap-3"
+      >
+        Open provider settings <ChevronRight className="h-3.5 w-3.5" />
+      </Link>
+    </section>
+  );
+}
+
+function ProviderFixtureControls() {
+  const [enabled, setEnabled] = useState(Boolean(getProviderFixtureSettings()));
+  const [mode, setMode] = useState(getProviderFixtureMode);
+
+  return (
+    <div
+      className="mt-5 rounded-xl border border-dashed border-accent/40 bg-accent/[0.04] p-4"
+      data-testid="provider-fixture-panel"
+    >
+      <p className="label-caps text-accent">Development only</p>
+      <h3 className="mt-2 text-sm font-bold">Local provider fixture</h3>
+      <p className="mt-2 text-xs leading-5 text-muted-foreground">
+        Deterministic parse, generation, and ATS responses run locally. No API
+        key is accepted, sent, or stored.
+      </p>
+      <label className="mt-4 flex items-center gap-3 text-sm font-semibold">
+        <input
+          type="checkbox"
+          data-testid="checkbox-provider-fixture"
+          checked={enabled}
+          onChange={(event) => {
+            const next = event.target.checked;
+            setEnabled(next);
+            setProviderFixtureEnabled(next);
+          }}
+        />
+        Use local fixture
+      </label>
+      {enabled && (
+        <div className="mt-4">
+          <label
+            htmlFor="provider-fixture-mode"
+            className="block text-xs font-bold uppercase tracking-[0.12em] text-muted-foreground"
+          >
+            Scenario
+          </label>
+          <select
+            id="provider-fixture-mode"
+            data-testid="select-provider-fixture-mode"
+            value={mode}
+            onChange={(event) => {
+              const next = event.target.value as typeof mode;
+              setMode(next);
+              setProviderFixtureMode(next);
+            }}
+            className="mt-2 h-10 w-full rounded-lg border border-input bg-background px-3 text-sm text-foreground"
+          >
+            <option value="success">Success</option>
+            <option value="retryable-error">Retryable safe error</option>
+            <option value="slow">Slow response (cancel parse)</option>
+            <option value="malformed-response">Malformed response</option>
+          </select>
+        </div>
+      )}
+    </div>
+  );
 }
 
 function SettingsPage() {

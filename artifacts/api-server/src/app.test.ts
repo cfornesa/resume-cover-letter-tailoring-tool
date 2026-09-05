@@ -7,8 +7,10 @@ import {
 import test from "node:test";
 import { createApp } from "./app";
 import { createProductRouter } from "./routes/product";
+import { createProviderFixtureRouter } from "./routes/provider-fixture";
 import {
   createDeterministicTestAdapter,
+  createProviderFixtureAdapter,
   ProviderAdapterRegistry,
   providerError,
 } from "./adapters";
@@ -73,6 +75,108 @@ test("keeps health behavior and correlates requests", async () => {
     assert.equal(response.headers.get("x-request-id"), "health-check-1");
     assert.deepEqual(await response.json(), { status: "ok" });
   });
+});
+
+test("runs the opt-in provider fixture without credentials and keeps failures safe", async () => {
+  const adapter = createProviderFixtureAdapter();
+  await withServer(
+    createServer(createApp(createProviderFixtureRouter(adapter))),
+    async (baseUrl) => {
+      const success = await post(
+        baseUrl,
+        "/api/provider-fixture/parse-jd",
+        JSON.stringify({
+          jdText: "Build reliable systems.",
+          fixtureMode: "success",
+        }),
+      );
+      assert.equal(success.status, 200);
+      assert.deepEqual(JSON.parse(success.body), {
+        requiredKeywords: ["TypeScript", "React", "Kubernetes"],
+        preferredKeywords: ["GraphQL"],
+        industry: "Technology",
+        seniorityLevel: "Senior",
+      });
+      assert.doesNotMatch(success.body, /apiKey|credential/);
+
+      const profile = {
+        id: "fixture-profile",
+        name: "Fixture Candidate",
+        skills: ["TypeScript"],
+        workHistory: [],
+        achievements: [],
+        education: [],
+        createdAt: "2026-09-05T12:00:00.000Z",
+        updatedAt: "2026-09-05T12:00:00.000Z",
+      };
+      const generated = await post(
+        baseUrl,
+        "/api/provider-fixture/generate",
+        JSON.stringify({
+          type: "resume",
+          profile,
+          resumeText: "Fixture resume source.",
+          parsedJD: JSON.parse(success.body),
+          fixtureMode: "success",
+        }),
+      );
+      assert.equal(generated.status, 200);
+      assert.deepEqual(JSON.parse(generated.body), {
+        type: "resume",
+        content: "Fixture tailored resume for Alex Candidate",
+      });
+
+      const ats = await post(
+        baseUrl,
+        "/api/provider-fixture/ats-check",
+        JSON.stringify({
+          generatedContent: "Fixture tailored resume for Alex Candidate",
+          parsedJD: JSON.parse(success.body),
+          fixtureMode: "success",
+        }),
+      );
+      assert.equal(ats.status, 200);
+      assert.deepEqual(JSON.parse(ats.body), {
+        matchScore: 87,
+        missingCritical: ["Kubernetes"],
+        missingPreferred: ["GraphQL"],
+        inferredIndustryGaps: ["Fintech"],
+      });
+
+      for (const fixtureMode of ["retryable-error", "malformed-response"] as const) {
+        const failure = await post(
+          baseUrl,
+          "/api/provider-fixture/parse-jd",
+          JSON.stringify({
+            jdText: "Private job description text.",
+            fixtureMode,
+          }),
+        );
+        assert.equal(failure.status, 502);
+        const failureError = JSON.parse(failure.body).error;
+        assert.equal(failureError.code, "provider_error");
+        assert.equal(
+          failureError.message,
+          fixtureMode === "malformed-response"
+            ? "The provider returned an invalid response."
+            : "The provider request failed.",
+        );
+        assert.doesNotMatch(failure.body, /Private job description text|apiKey|credential/);
+      }
+
+      const credentialAttempt = await post(
+        baseUrl,
+        "/api/provider-fixture/parse-jd",
+        JSON.stringify({
+          jdText: "Build reliable systems.",
+          fixtureMode: "success",
+          apiKey: "must-never-be-accepted",
+        }),
+      );
+      assert.equal(credentialAttempt.status, 400);
+      assert.doesNotMatch(credentialAttempt.body, /must-never-be-accepted/);
+    },
+  );
 });
 
 test("dispatches only validated transient input and does not echo credentials", async () => {

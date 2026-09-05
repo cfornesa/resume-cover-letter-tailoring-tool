@@ -156,6 +156,10 @@ export {
 } from "./openai";
 export { providerError, restrictProviderError } from "./errors";
 export {
+  createProviderFixtureAdapter,
+  type ProviderFixtureAdapter,
+} from "./provider-fixture";
+export {
   createAnthropicAdapter,
   createAnthropicTransport,
   AnthropicAdapter,

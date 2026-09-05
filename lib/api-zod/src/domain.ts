@@ -211,6 +211,53 @@ export const AtsCheckRequestSchema = z
   .strict();
 export type AtsCheckRequest = z.infer<typeof AtsCheckRequestSchema>;
 
+/**
+ * Development-only provider fixture requests intentionally have no provider
+ * credentials. They are kept separate from live provider request schemas so a
+ * fixture opt-in can never accidentally turn into a credential-bearing call.
+ */
+export const ProviderFixtureModeSchema = z.enum([
+  "success",
+  "retryable-error",
+  "slow",
+  "malformed-response",
+]);
+export type ProviderFixtureMode = z.infer<typeof ProviderFixtureModeSchema>;
+
+export const ProviderFixtureParseRequestSchema = z
+  .object({
+    jdText: NonEmptyTextSchema.max(100_000),
+    fixtureMode: ProviderFixtureModeSchema,
+  })
+  .strict();
+export type ProviderFixtureParseRequest = z.infer<
+  typeof ProviderFixtureParseRequestSchema
+>;
+
+export const ProviderFixtureGenerateRequestSchema = z
+  .object({
+    type: GenerationTypeSchema,
+    profile: ProfileSchema,
+    resumeText: NonEmptyTextSchema.max(100_000),
+    parsedJD: ParsedJobDescriptionSchema,
+    fixtureMode: ProviderFixtureModeSchema,
+  })
+  .strict();
+export type ProviderFixtureGenerateRequest = z.infer<
+  typeof ProviderFixtureGenerateRequestSchema
+>;
+
+export const ProviderFixtureAtsCheckRequestSchema = z
+  .object({
+    generatedContent: NonEmptyTextSchema.max(100_000),
+    parsedJD: ParsedJobDescriptionSchema,
+    fixtureMode: ProviderFixtureModeSchema,
+  })
+  .strict();
+export type ProviderFixtureAtsCheckRequest = z.infer<
+  typeof ProviderFixtureAtsCheckRequestSchema
+>;
+
 export const GeneratedContentSchema = z
   .object({
     type: GenerationTypeSchema,
