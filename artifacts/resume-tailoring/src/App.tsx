@@ -51,6 +51,13 @@ import {
   updateGeneration,
   updateResume as updateStoredResume,
 } from '@/lib/indexed-db';
+import { ExportGateDialog } from '@/components/export-gate';
+import {
+  createExportFile,
+  downloadBlob,
+  isExportCancelled,
+  type ExportFormat,
+} from '@/lib/export';
 import {
   maskApiKey,
   providerSettingsStore,
@@ -63,6 +70,7 @@ import {
   ChevronRight,
   CircleHelp,
   Clock3,
+  Download,
   FileText,
   History,
   LayoutDashboard,
@@ -791,6 +799,15 @@ function Home() {
     });
   };
 
+  const exportGeneratedDraft = async (
+    type: GenerationType,
+    format: ExportFormat,
+    content: string,
+  ) => {
+    const file = createExportFile(type, format, content);
+    await downloadBlob(file.blob, file.filename);
+  };
+
   const cancelJobDescriptionParse = () => {
     parseAttemptRef.current += 1;
     parseJobDescriptionMutation.reset();
@@ -1393,6 +1410,7 @@ function Home() {
                 onSave={saveGeneratedEdit}
                 onReset={resetGeneratedDraft}
                 onAddResume={focusResume}
+                onExport={exportGeneratedDraft}
               />
               <div className="rounded-2xl border border-border bg-card/75 p-5 shadow-[var(--shadow-soft)]">
                 <div className="flex items-start justify-between gap-4">
@@ -1540,6 +1558,7 @@ function OutputCard({
   onSave,
   onReset,
   onAddResume,
+  onExport,
 }: {
   resumePresent: boolean;
   jobPresent: boolean;
@@ -1561,8 +1580,97 @@ function OutputCard({
   onSave: (type: GenerationType) => Promise<void>;
   onReset: (type: GenerationType) => void;
   onAddResume: () => void;
+  onExport: (
+    type: GenerationType,
+    format: ExportFormat,
+    content: string,
+  ) => Promise<void>;
 }) {
   const foundationReady = resumePresent && jobPresent;
+  const [pendingExport, setPendingExport] = useState<{
+    type: GenerationType;
+    format: ExportFormat;
+    content: string;
+    generation: Generation;
+  }>();
+  const [exportingFormat, setExportingFormat] = useState<{
+    type: GenerationType;
+    format: ExportFormat;
+  }>();
+  const [exportFeedback, setExportFeedback] = useState<
+    Partial<Record<GenerationType, { kind: 'success' | 'error'; message: string }>>
+  >({});
+
+  const completeExport = async (
+    type: GenerationType,
+    format: ExportFormat,
+    content: string,
+  ) => {
+    setExportingFormat({ type, format });
+    setExportFeedback((current) => {
+      const next = { ...current };
+      delete next[type];
+      return next;
+    });
+    try {
+      await onExport(type, format, content);
+      setPendingExport(undefined);
+      setExportFeedback((current) => ({
+        ...current,
+        [type]: {
+          kind: 'success',
+          message: `${format.toUpperCase()} downloaded. Your draft remains unchanged.`,
+        },
+      }));
+    } catch (error) {
+      setExportFeedback((current) => ({
+        ...current,
+        [type]: {
+          kind: isExportCancelled(error) ? 'success' : 'error',
+          message: isExportCancelled(error)
+            ? 'Export canceled. Your draft remains unchanged.'
+            : `The ${format.toUpperCase()} export failed. Your draft remains unchanged; try again.`,
+        },
+      }));
+    } finally {
+      setExportingFormat(undefined);
+    }
+  };
+
+  const requestExport = (
+    type: GenerationType,
+    format: ExportFormat,
+    result: string | undefined,
+    generation: Generation | undefined,
+  ) => {
+    const content = result;
+    if (!content?.trim()) {
+      setExportFeedback((current) => ({
+        ...current,
+        [type]: {
+          kind: 'error',
+          message: 'There is no generated content to export yet.',
+        },
+      }));
+      return;
+    }
+    if (!generation || generation.content !== content) {
+      setExportFeedback((current) => ({
+        ...current,
+        [type]: {
+          kind: 'error',
+          message: 'Save your draft edits before exporting this version.',
+        },
+      }));
+      return;
+    }
+    if (generation.atsReport?.missingCritical.length) {
+      setPendingExport({ type, format, content, generation });
+      return;
+    }
+    void completeExport(type, format, content);
+  };
+
   const renderDraft = (
     type: GenerationType,
     label: string,
@@ -1617,6 +1725,26 @@ function OutputCard({
               Reset result
             </button>
           </div>
+          <div className="mt-4 border-t border-primary-foreground/15 pt-3">
+            <p className="text-[10px] font-semibold uppercase tracking-[0.14em] text-primary-foreground/55">
+              Export this saved version
+            </p>
+            <div className="mt-2 flex flex-wrap gap-2">
+              {(['markdown', 'pdf', 'docx'] as ExportFormat[]).map((format) => (
+                <button
+                  key={format}
+                  type="button"
+                  onClick={() => requestExport(type, format, result, generation)}
+                  disabled={Boolean(exportingFormat)}
+                  data-testid={`button-export-${type}-${format}`}
+                  className="inline-flex items-center gap-1.5 rounded-lg border border-primary-foreground/25 px-3 py-2 text-xs font-bold text-primary-foreground transition hover:bg-primary-foreground/10 disabled:cursor-not-allowed disabled:opacity-50"
+                >
+                  <Download className="h-3.5 w-3.5" />
+                  {format === 'docx' ? 'DOCX' : format.toUpperCase()}
+                </button>
+              ))}
+            </div>
+          </div>
           <AtsReportPanel
             type={type}
             result={result}
@@ -1625,6 +1753,20 @@ function OutputCard({
             loading={atsLoading}
             onAnalyze={() => void onAnalyzeAts(type)}
           />
+          {exportFeedback[type] && (
+            <p
+              role={exportFeedback[type]?.kind === 'error' ? 'alert' : 'status'}
+              aria-live="polite"
+              data-testid={`export-feedback-${type}`}
+              className={`mt-3 rounded-lg px-3 py-2 text-xs leading-5 ${
+                exportFeedback[type]?.kind === 'error'
+                  ? 'bg-destructive/20 text-primary-foreground'
+                  : 'bg-primary-foreground/10 text-primary-foreground/80'
+              }`}
+            >
+              {exportFeedback[type]?.message}
+            </p>
+          )}
         </>
       ) : (
         <div className="mt-4">
@@ -1722,6 +1864,23 @@ function OutputCard({
           </button>
         </div>
       </div>
+      {pendingExport && (
+        <ExportGateDialog
+          open
+          type={pendingExport.type}
+          format={pendingExport.format}
+          report={pendingExport.generation.atsReport!}
+          busy={Boolean(exportingFormat)}
+          onCancel={() => setPendingExport(undefined)}
+          onConfirm={() =>
+            void completeExport(
+              pendingExport.type,
+              pendingExport.format,
+              pendingExport.content,
+            )
+          }
+        />
+      )}
     </article>
   );
 }
