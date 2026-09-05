@@ -1,6 +1,7 @@
 import {
   useEffect,
   useId,
+  useCallback,
   useMemo,
   useRef,
   useState,
@@ -278,10 +279,12 @@ function ProfileForm({
   profile,
   onClose,
   onSaved,
+  conflict,
 }: {
   profile?: Profile;
   onClose: () => void;
   onSaved: () => void;
+  conflict?: string;
 }) {
   const [form, setForm] = useState(() => profileToForm(profile));
   const [error, setError] = useState('');
@@ -300,7 +303,7 @@ function ProfileForm({
     setError('');
     try {
       const input = formToProfile(form);
-      if (profile) await updateProfile(profile.id, input);
+      if (profile) await updateProfile(profile.id, input, { expectedRecord: profile });
       else await createProfile(input);
       onSaved();
     } catch (caught) {
@@ -312,6 +315,7 @@ function ProfileForm({
 
   return (
     <form className="grid gap-4" onSubmit={submit}>
+      {conflict && <p role="alert" aria-atomic="true" className="rounded-lg border border-amber-500/30 bg-amber-500/10 px-3 py-2 text-sm leading-5 text-amber-800 dark:text-amber-200">{conflict}</p>}
       <Field label="Profile name">
         <input autoFocus value={form.name} onChange={(event) => update('name', event.target.value)} placeholder="e.g. Product design profile" className="library-input" />
       </Field>
@@ -341,11 +345,13 @@ function ResumeForm({
   profiles,
   onClose,
   onSaved,
+  conflict,
 }: {
   resume?: Resume;
   profiles: Profile[];
   onClose: () => void;
   onSaved: () => void;
+  conflict?: string;
 }) {
   const [form, setForm] = useState<ResumeFormState>(() =>
     resume ? { profileId: resume.profileId, rawText: resume.rawText, source: resume.source } : { ...emptyResume, profileId: profiles[0]?.id ?? '' },
@@ -360,7 +366,7 @@ function ResumeForm({
     setSaving(true);
     setError('');
     try {
-      if (resume) await updateResume(resume.id, { profileId: form.profileId, rawText: form.rawText.trim(), source: form.source });
+      if (resume) await updateResume(resume.id, { profileId: form.profileId, rawText: form.rawText.trim(), source: form.source }, { expectedRecord: resume });
       else await createResume({ profileId: form.profileId, rawText: form.rawText.trim(), source: form.source });
       onSaved();
     } catch (caught) {
@@ -372,6 +378,7 @@ function ResumeForm({
 
   return (
     <form className="grid gap-4" onSubmit={submit}>
+      {conflict && <p role="alert" aria-atomic="true" className="rounded-lg border border-amber-500/30 bg-amber-500/10 px-3 py-2 text-sm leading-5 text-amber-800 dark:text-amber-200">{conflict}</p>}
       <Field label="Profile">
         <select value={form.profileId} onChange={(event) => setForm((current) => ({ ...current, profileId: event.target.value }))} className="library-input">
           <option value="">Choose a profile</option>
@@ -514,6 +521,7 @@ export function LibraryPage() {
   const [activeDraft, setActiveDraft] = useState<{ profileId?: string; resumeId?: string; jdId?: string }>({});
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
+  const [libraryConflict, setLibraryConflict] = useState('');
   const [profileForm, setProfileForm] = useState<Profile | null | undefined>(undefined);
   const [resumeForm, setResumeForm] = useState<Resume | null | undefined>(undefined);
   const [deleteTarget, setDeleteTarget] = useState<DeleteTarget>();
@@ -545,7 +553,7 @@ export function LibraryPage() {
     }, GENERATION_UNDO_TIMEOUT_MS);
   };
 
-  const refresh = async () => {
+  const refresh = useCallback(async () => {
     setLoading(true);
     setError('');
     try {
@@ -566,11 +574,38 @@ export function LibraryPage() {
     } finally {
       setLoading(false);
     }
-  };
+  }, []);
 
   useEffect(() => {
     void refresh();
-  }, []);
+  }, [refresh]);
+
+  useEffect(() => {
+    return localStore.subscribeToLibrary((change) => {
+      const profileIsOpen =
+        change.recordType === 'profile' && profileForm?.id === change.id;
+      const resumeIsOpen =
+        change.recordType === 'resume' && resumeForm?.id === change.id;
+      if (profileIsOpen || resumeIsOpen) {
+        setLibraryConflict(
+          change.operation === 'deleted'
+            ? 'This saved item was deleted in another tab. Your unsaved edits are still here, but they cannot replace that deletion.'
+            : 'This saved item changed in another tab. Your unsaved edits are still here; close and reopen it to review the latest version before saving.',
+        );
+      }
+      void refresh();
+    });
+  }, [profileForm?.id, refresh, resumeForm?.id]);
+
+  const openProfileForm = (profile: Profile | null) => {
+    setLibraryConflict('');
+    setProfileForm(profile);
+  };
+
+  const openResumeForm = (resume: Resume | null) => {
+    setLibraryConflict('');
+    setResumeForm(resume);
+  };
 
   const useProfile = async (profile: Profile) => {
     const resume = resumes.find((item) => item.profileId === profile.id);
@@ -613,18 +648,18 @@ export function LibraryPage() {
     try {
       const draft = await getWorkspaceDraft();
       if (kind === 'profile') {
-        await deleteProfile(record.id);
+        await deleteProfile(record.id, { expectedRecord: record });
         if (draft?.profileId === record.id) {
           await saveWorkspaceDraft({ profileId: null, resumeId: null, resumeText: '' });
         }
       } else if (kind === 'resume') {
-        await deleteResume(record.id);
+        await deleteResume(record.id, { expectedRecord: record });
         if (draft?.resumeId === record.id) await saveWorkspaceDraft({ resumeId: null, resumeText: '' });
       } else if (kind === 'job') {
-        await deleteJobDescription(record.id);
+        await deleteJobDescription(record.id, { expectedRecord: record });
         if (draft?.jdId === record.id) await saveWorkspaceDraft({ jdId: null, jobDescriptionText: '' });
       } else if (kind === 'generation') {
-        await deleteGeneration(record.id);
+        await deleteGeneration(record.id, { expectedRecord: record });
         offerGenerationUndo(record);
       }
       setDeleteTarget(undefined);
@@ -711,7 +746,7 @@ export function LibraryPage() {
               <h2 className="mt-1 font-serif text-2xl font-semibold tracking-[-0.02em]">{tabItems.find((item) => item.id === tab)?.label}</h2>
             </div>
             {(tab === 'profiles' || tab === 'resumes') && (
-              <button type="button" data-testid={tab === 'profiles' ? 'button-new-profile' : 'button-new-resume'} onClick={() => tab === 'profiles' ? setProfileForm(null) : setResumeForm(null)} className="library-button self-start"><Plus className="h-4 w-4" aria-hidden="true" /> New {tab === 'profiles' ? 'profile' : 'resume'}</button>
+              <button type="button" data-testid={tab === 'profiles' ? 'button-new-profile' : 'button-new-resume'} onClick={() => tab === 'profiles' ? openProfileForm(null) : openResumeForm(null)} className="library-button self-start"><Plus className="h-4 w-4" aria-hidden="true" /> New {tab === 'profiles' ? 'profile' : 'resume'}</button>
             )}
           </div>
           {loading ? <p role="status" aria-live="polite" className="py-10 text-center text-sm text-muted-foreground">Loading your saved items…</p> : (
@@ -719,9 +754,9 @@ export function LibraryPage() {
               {tab === 'profiles' && profiles.map((profile) => {
                 const resumeCount = resumes.filter((resume) => resume.profileId === profile.id).length;
                 const generationCount = generations.filter((generation) => generation.profileId === profile.id).length;
-                 return <LibraryRow key={profile.id} icon={<UserRound className="h-4 w-4" />} title={profile.name} meta={`Updated ${dateLabel(profile.updatedAt)} · ${profile.skills.length} skills · ${resumeCount} resume${resumeCount === 1 ? '' : 's'} · ${generationCount} result${generationCount === 1 ? '' : 's'}`} description={profile.achievements[0] ? excerpt(profile.achievements[0]) : 'Structured profile ready to reuse across applications.'} actions={<RecordActions itemLabel={`profile ${profile.name}`} onUse={() => void useProfile(profile)} onEdit={() => setProfileForm(profile)} onDelete={() => setDeleteTarget({ kind: 'profile', record: profile })} />} />;
+                 return <LibraryRow key={profile.id} icon={<UserRound className="h-4 w-4" />} title={profile.name} meta={`Updated ${dateLabel(profile.updatedAt)} · ${profile.skills.length} skills · ${resumeCount} resume${resumeCount === 1 ? '' : 's'} · ${generationCount} result${generationCount === 1 ? '' : 's'}`} description={profile.achievements[0] ? excerpt(profile.achievements[0]) : 'Structured profile ready to reuse across applications.'} actions={<RecordActions itemLabel={`profile ${profile.name}`} onUse={() => void useProfile(profile)} onEdit={() => openProfileForm(profile)} onDelete={() => setDeleteTarget({ kind: 'profile', record: profile })} />} />;
               })}
-               {tab === 'resumes' && resumes.map((resume) => <LibraryRow key={resume.id} icon={<FileText className="h-4 w-4" />} title={`${profileById.get(resume.profileId)?.name ?? 'Unlinked profile'} resume`} meta={`Saved ${dateLabel(resume.createdAt)} · ${resume.source === 'paste' ? 'Pasted text' : 'Imported file'} · ${resume.rawText.length.toLocaleString()} characters`} description={excerpt(resume.rawText)} actions={<RecordActions itemLabel={`${profileById.get(resume.profileId)?.name ?? 'unlinked profile'} resume`} onUse={() => void useResume(resume)} onEdit={() => setResumeForm(resume)} onDelete={() => setDeleteTarget({ kind: 'resume', record: resume })} />} />)}
+              {tab === 'resumes' && resumes.map((resume) => <LibraryRow key={resume.id} icon={<FileText className="h-4 w-4" />} title={`${profileById.get(resume.profileId)?.name ?? 'Unlinked profile'} resume`} meta={`Saved ${dateLabel(resume.createdAt)} · ${resume.source === 'paste' ? 'Pasted text' : 'Imported file'} · ${resume.rawText.length.toLocaleString()} characters`} description={excerpt(resume.rawText)} actions={<RecordActions itemLabel={`${profileById.get(resume.profileId)?.name ?? 'unlinked profile'} resume`} onUse={() => void useResume(resume)} onEdit={() => openResumeForm(resume)} onDelete={() => setDeleteTarget({ kind: 'resume', record: resume })} />} />)}
               {tab === 'jobs' && jobs.map((job) => {
                 const resultCount = generations.filter((generation) => generation.jdId === job.id).length;
                  return <LibraryRow key={job.id} icon={<History className="h-4 w-4" />} title={`${job.parsedResult.industry} · ${job.parsedResult.seniorityLevel}`} meta={`Saved ${dateLabel(job.createdAt)} · ${job.parsedResult.requiredKeywords.length} required keywords · ${resultCount} result${resultCount === 1 ? '' : 's'}`} description={excerpt(job.jdText)} actions={<RecordActions itemLabel={`job description for ${job.parsedResult.industry}`} onUse={() => void useJob(job)} onDelete={() => setDeleteTarget({ kind: 'job', record: job })} />} />;
@@ -737,8 +772,8 @@ export function LibraryPage() {
           )}
         </section>
       </main>
-      {profileForm !== undefined && <Modal title={profileForm ? 'Edit profile' : 'Create a profile'} description="Keep the structured details you want to reuse across applications." onClose={() => setProfileForm(undefined)}><ProfileForm profile={profileForm ?? undefined} onClose={() => setProfileForm(undefined)} onSaved={() => { setProfileForm(undefined); void refresh(); }} /></Modal>}
-      {resumeForm !== undefined && <Modal title={resumeForm ? 'Edit saved resume' : 'Save a resume'} description={profiles.length ? 'Attach this source material to a saved profile.' : 'Create a profile first so this resume has a home.'} onClose={() => setResumeForm(undefined)}><ResumeForm resume={resumeForm ?? undefined} profiles={profiles} onClose={() => setResumeForm(undefined)} onSaved={() => { setResumeForm(undefined); void refresh(); }} /></Modal>}
+      {profileForm !== undefined && <Modal title={profileForm ? 'Edit profile' : 'Create a profile'} description="Keep the structured details you want to reuse across applications." onClose={() => { setLibraryConflict(''); setProfileForm(undefined); }}><ProfileForm profile={profileForm ?? undefined} conflict={profileForm ? libraryConflict : undefined} onClose={() => { setLibraryConflict(''); setProfileForm(undefined); }} onSaved={() => { setLibraryConflict(''); setProfileForm(undefined); void refresh(); }} /></Modal>}
+      {resumeForm !== undefined && <Modal title={resumeForm ? 'Edit saved resume' : 'Save a resume'} description={profiles.length ? 'Attach this source material to a saved profile.' : 'Create a profile first so this resume has a home.'} onClose={() => { setLibraryConflict(''); setResumeForm(undefined); }}><ResumeForm resume={resumeForm ?? undefined} conflict={resumeForm ? libraryConflict : undefined} profiles={profiles} onClose={() => { setLibraryConflict(''); setResumeForm(undefined); }} onSaved={() => { setLibraryConflict(''); setResumeForm(undefined); void refresh(); }} /></Modal>}
       <ConfirmDelete target={deleteTarget} relatedResumes={relatedResumes} relatedGenerations={relatedGenerations} onCancel={() => setDeleteTarget(undefined)} onConfirm={() => void confirmDelete()} />
     </>
   );

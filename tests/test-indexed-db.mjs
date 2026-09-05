@@ -330,6 +330,122 @@ test("persists and updates related profiles, resumes, JDs, and generations", asy
   assert.equal(await store.getGeneration(generation.id), undefined);
 });
 
+test("rejects stale library edits instead of replacing a newer tab record", async () => {
+  const indexedDB = new FakeIndexedDB();
+  const options = {
+    indexedDB,
+    databaseName: "shared-library-conflict",
+    idFactory: (() => {
+      let id = 0;
+      return () => `shared-record-${++id}`;
+    })(),
+    now: (() => {
+      let time = 0;
+      return () => `2026-09-05T12:10:0${++time}.000Z`;
+    })(),
+  };
+  const firstTab = createLocalStore(options);
+  const secondTab = createLocalStore(options);
+  const profile = await firstTab.createProfile({
+    name: "Shared profile",
+    skills: [],
+    workHistory: [],
+    achievements: [],
+    education: [],
+  });
+  const staleProfile = await secondTab.getProfile(profile.id);
+
+  const newerProfile = await firstTab.updateProfile(profile.id, {
+    name: "Newer profile",
+  });
+
+  await assert.rejects(
+    secondTab.updateProfile(
+      profile.id,
+      { name: "Stale tab profile" },
+      { expectedRecord: staleProfile },
+    ),
+    (error) => {
+      assert.equal(error.name, "LibraryRecordConflictError");
+      assert.equal(error.currentRecord.name, "Newer profile");
+      return true;
+    },
+  );
+  assert.deepEqual(await firstTab.getProfile(profile.id), newerProfile);
+});
+
+test("notifies another tab when a library record changes", async () => {
+  const indexedDB = new FakeIndexedDB();
+  const channels = new Map();
+  const previousWindow = globalThis.window;
+  const previousBroadcastChannel = globalThis.BroadcastChannel;
+
+  class TestBroadcastChannel {
+    constructor(name) {
+      this.name = name;
+      this.onmessage = null;
+      const peers = channels.get(name) ?? new Set();
+      peers.add(this);
+      channels.set(name, peers);
+    }
+
+    postMessage(data) {
+      for (const peer of channels.get(this.name) ?? []) {
+        if (peer === this) continue;
+        queueMicrotask(() => peer.onmessage?.({ data: clone(data) }));
+      }
+    }
+
+    close() {
+      channels.get(this.name)?.delete(this);
+    }
+  }
+
+  globalThis.BroadcastChannel = TestBroadcastChannel;
+  globalThis.window = {
+    addEventListener() {},
+    removeEventListener() {},
+  };
+
+  try {
+    const options = {
+      indexedDB,
+      databaseName: "shared-library-notifications",
+      idFactory: (() => {
+        let id = 0;
+        return () => `notification-record-${++id}`;
+      })(),
+      now: () => "2026-09-05T12:20:00.000Z",
+    };
+    const firstTab = createLocalStore(options);
+    const secondTab = createLocalStore(options);
+    const change = new Promise((resolve) => {
+      const unsubscribe = firstTab.subscribeToLibrary((nextChange) => {
+        unsubscribe();
+        resolve(nextChange);
+      });
+    });
+
+    const profile = await secondTab.createProfile({
+      name: "Cross-tab profile",
+      skills: [],
+      workHistory: [],
+      achievements: [],
+      education: [],
+    });
+    assert.deepEqual(await change, {
+      type: "library-record-changed",
+      recordType: "profile",
+      operation: "created",
+      id: profile.id,
+      record: profile,
+    });
+  } finally {
+    globalThis.window = previousWindow;
+    globalThis.BroadcastChannel = previousBroadcastChannel;
+  }
+});
+
 test("deleting a generation does not change the active workspace draft", async () => {
   const store = makeStore();
   const profile = await store.createProfile({

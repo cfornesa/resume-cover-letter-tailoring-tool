@@ -81,6 +81,35 @@ export interface WorkspaceDraftSaveOptions {
 
 export type WorkspaceDraftListener = (draft: WorkspaceDraft) => void;
 
+/**
+ * Library persistence is coordinated across open tabs for profiles, saved
+ * resumes, job descriptions, and generated results. The active workspace
+ * draft has its own subscription because it also carries text-edit conflicts.
+ */
+export type LibraryRecordType =
+  | "profile"
+  | "resume"
+  | "jobDescription"
+  | "generation";
+export type LibraryRecord = Profile | Resume | JobDescription | Generation;
+export type LibraryChangeOperation = "created" | "updated" | "deleted";
+export interface LibraryChange {
+  type: "library-record-changed";
+  recordType: LibraryRecordType;
+  operation: LibraryChangeOperation;
+  id: string;
+  record?: LibraryRecord;
+}
+export type LibraryListener = (change: LibraryChange) => void;
+
+export interface LibraryRecordSaveOptions {
+  /**
+   * The complete record last seen by the caller. A mismatch means another
+   * tab committed a change, so the write is rejected rather than lost.
+   */
+  expectedRecord?: LibraryRecord;
+}
+
 export class WorkspaceDraftConflictError extends Error {
   readonly currentDraft: WorkspaceDraft;
 
@@ -88,6 +117,16 @@ export class WorkspaceDraftConflictError extends Error {
     super("The workspace draft was changed in another browser tab.");
     this.name = "WorkspaceDraftConflictError";
     this.currentDraft = currentDraft;
+  }
+}
+
+export class LibraryRecordConflictError extends Error {
+  readonly currentRecord?: LibraryRecord;
+
+  constructor(currentRecord?: LibraryRecord) {
+    super("This saved item was changed in another browser tab.");
+    this.name = "LibraryRecordConflictError";
+    this.currentRecord = currentRecord;
   }
 }
 
@@ -193,14 +232,22 @@ export interface LocalStore {
   createProfile(input: CreateProfileInput): Promise<Profile>;
   getProfile(id: string): Promise<Profile | undefined>;
   listProfiles(): Promise<Profile[]>;
-  updateProfile(id: string, input: UpdateProfileInput): Promise<Profile>;
-  deleteProfile(id: string): Promise<void>;
+  updateProfile(
+    id: string,
+    input: UpdateProfileInput,
+    options?: LibraryRecordSaveOptions,
+  ): Promise<Profile>;
+  deleteProfile(id: string, options?: LibraryRecordSaveOptions): Promise<void>;
 
   createResume(input: CreateResumeInput): Promise<Resume>;
   getResume(id: string): Promise<Resume | undefined>;
   listResumes(profileId?: string): Promise<Resume[]>;
-  updateResume(id: string, input: UpdateResumeInput): Promise<Resume>;
-  deleteResume(id: string): Promise<void>;
+  updateResume(
+    id: string,
+    input: UpdateResumeInput,
+    options?: LibraryRecordSaveOptions,
+  ): Promise<Resume>;
+  deleteResume(id: string, options?: LibraryRecordSaveOptions): Promise<void>;
 
   createJobDescription(input: CreateJobDescriptionInput): Promise<JobDescription>;
   getJobDescription(id: string): Promise<JobDescription | undefined>;
@@ -208,8 +255,12 @@ export interface LocalStore {
   updateJobDescription(
     id: string,
     input: UpdateJobDescriptionInput,
+    options?: LibraryRecordSaveOptions,
   ): Promise<JobDescription>;
-  deleteJobDescription(id: string): Promise<void>;
+  deleteJobDescription(
+    id: string,
+    options?: LibraryRecordSaveOptions,
+  ): Promise<void>;
 
   createGeneration(input: CreateGenerationInput): Promise<Generation>;
   getGeneration(id: string): Promise<Generation | undefined>;
@@ -217,9 +268,19 @@ export interface LocalStore {
     profileId?: string;
     jdId?: string;
   }): Promise<Generation[]>;
-  updateGeneration(id: string, input: UpdateGenerationInput): Promise<Generation>;
-  deleteGeneration(id: string): Promise<void>;
-  restoreGeneration(generation: Generation): Promise<Generation>;
+  updateGeneration(
+    id: string,
+    input: UpdateGenerationInput,
+    options?: LibraryRecordSaveOptions,
+  ): Promise<Generation>;
+  deleteGeneration(
+    id: string,
+    options?: LibraryRecordSaveOptions,
+  ): Promise<void>;
+  restoreGeneration(
+    generation: Generation,
+    options?: LibraryRecordSaveOptions,
+  ): Promise<Generation>;
 
   getWorkspaceDraft(): Promise<WorkspaceDraft | undefined>;
   saveWorkspaceDraft(
@@ -227,6 +288,7 @@ export interface LocalStore {
     options?: WorkspaceDraftSaveOptions,
   ): Promise<WorkspaceDraft>;
   subscribeToWorkspaceDraft(listener: WorkspaceDraftListener): () => void;
+  subscribeToLibrary(listener: LibraryListener): () => void;
   deleteWorkspaceDraft(): Promise<void>;
 }
 
@@ -346,6 +408,10 @@ function sortByUpdatedAt<T extends { updatedAt: string }>(records: T[]): T[] {
   );
 }
 
+function recordsMatch(left: LibraryRecord, right: LibraryRecord): boolean {
+  return JSON.stringify(left) === JSON.stringify(right);
+}
+
 function normalizeWorkspaceDraft(draft: WorkspaceDraft): WorkspaceDraft {
   const normalized = { ...draft };
   Object.defineProperty(normalized, "revision", {
@@ -378,6 +444,13 @@ export function createLocalStore(options: LocalStoreOptions = {}): LocalStore {
   let storageListenerAttached = false;
   const draftSignalValue = (draft: WorkspaceDraft) =>
     `${draft.revision}:${draft.updatedAt}`;
+
+  const libraryListeners = new Set<LibraryListener>();
+  const libraryChannelName = `${databaseName}:library`;
+  const libraryStorageSignalKey = `${libraryChannelName}:updated`;
+  let libraryChannel: BroadcastChannel | undefined;
+  let libraryStorageListenerAttached = false;
+  let librarySignalCounter = 0;
 
   /**
    * IndexedDB does not notify other tabs when a record changes. Broadcast the
@@ -448,6 +521,115 @@ export function createLocalStore(options: LocalStoreOptions = {}): LocalStore {
     };
   };
 
+  const getLibraryChannel = () => {
+    if (
+      !libraryChannel &&
+      typeof window !== "undefined" &&
+      typeof BroadcastChannel !== "undefined"
+    ) {
+      libraryChannel = new BroadcastChannel(libraryChannelName);
+      libraryChannel.onmessage = (event: MessageEvent<unknown>) => {
+        const change = event.data;
+        if (
+          typeof change === "object" &&
+          change !== null &&
+          "type" in change &&
+          change.type === "library-record-changed" &&
+          "recordType" in change &&
+          "operation" in change &&
+          "id" in change &&
+          typeof change.recordType === "string" &&
+          typeof change.operation === "string" &&
+          typeof change.id === "string"
+        ) {
+          for (const listener of libraryListeners) {
+            listener(change as LibraryChange);
+          }
+        }
+      };
+    }
+    return libraryChannel;
+  };
+
+  const getLibraryRecord = async (
+    recordType: LibraryRecordType,
+    id: string,
+  ): Promise<LibraryRecord | undefined> => {
+    if (recordType === "profile") return getProfile(id);
+    if (recordType === "resume") return getResume(id);
+    if (recordType === "jobDescription") return getJobDescription(id);
+    return getGeneration(id);
+  };
+
+  const handleLibraryStorageSignal = (event: StorageEvent) => {
+    if (event.key !== libraryStorageSignalKey || !event.newValue) return;
+    let change: LibraryChange;
+    try {
+      change = JSON.parse(event.newValue) as LibraryChange;
+    } catch {
+      return;
+    }
+    if (
+      change?.type !== "library-record-changed" ||
+      typeof change.recordType !== "string" ||
+      typeof change.operation !== "string" ||
+      typeof change.id !== "string"
+    ) {
+      return;
+    }
+    if (change.operation === "deleted") {
+      for (const listener of libraryListeners) listener(change);
+      return;
+    }
+    void getLibraryRecord(change.recordType, change.id).then((record) => {
+      if (!record) return;
+      for (const listener of libraryListeners) {
+        listener({ ...change, record });
+      }
+    });
+  };
+
+  const subscribeToLibrary = (listener: LibraryListener) => {
+    libraryListeners.add(listener);
+    getLibraryChannel();
+    if (!libraryStorageListenerAttached && typeof window !== "undefined") {
+      window.addEventListener("storage", handleLibraryStorageSignal);
+      libraryStorageListenerAttached = true;
+    }
+    return () => {
+      libraryListeners.delete(listener);
+      if (
+        libraryListeners.size === 0 &&
+        libraryStorageListenerAttached &&
+        typeof window !== "undefined"
+      ) {
+        window.removeEventListener("storage", handleLibraryStorageSignal);
+        libraryStorageListenerAttached = false;
+      }
+      if (libraryListeners.size === 0 && libraryChannel) {
+        libraryChannel.close();
+        libraryChannel = undefined;
+      }
+    };
+  };
+
+  const publishLibraryChange = (change: LibraryChange) => {
+    const channel = getLibraryChannel();
+    if (channel) {
+      channel.postMessage(change);
+      return;
+    }
+    if (typeof window === "undefined") return;
+    try {
+      window.localStorage.setItem(
+        libraryStorageSignalKey,
+        JSON.stringify({ ...change, signal: ++librarySignalCounter }),
+      );
+    } catch {
+      // A blocked fallback must not make a successful IndexedDB write fail.
+    }
+  };
+
   const getRecord = async <Name extends StoreName>(
     storeName: Name,
     id: string,
@@ -473,11 +655,65 @@ export function createLocalStore(options: LocalStoreOptions = {}): LocalStore {
     });
   };
 
-  const deleteRecord = async (storeName: StoreName, id: string) => {
+  const deleteRecord = async (
+    storeName: StoreName,
+    id: string,
+    options?: LibraryRecordSaveOptions,
+  ) => {
     const database = await getDatabase();
+    let conflict: LibraryRecordConflictError | undefined;
     await runTransaction(database, storeName, "readwrite", (transaction) => {
-      transaction.objectStore(storeName).delete(id);
+      const store = transaction.objectStore(storeName);
+      const request = store.get(id);
+      request.onsuccess = () => {
+        const existing = request.result as LibraryRecord | undefined;
+        if (
+          options?.expectedRecord &&
+          (!existing || !recordsMatch(existing, options.expectedRecord))
+        ) {
+          conflict = new LibraryRecordConflictError(existing);
+          return;
+        }
+        store.delete(id);
+      };
+      return undefined;
     });
+    if (conflict) throw conflict;
+  };
+
+  const updateRecord = async <Name extends StoreName>(
+    storeName: Name,
+    id: string,
+    options: LibraryRecordSaveOptions | undefined,
+    build: (existing: StoreRecordMap[Name]) => StoreRecordMap[Name],
+  ): Promise<StoreRecordMap[Name]> => {
+    const database = await getDatabase();
+    let updated: StoreRecordMap[Name] | undefined;
+    let failure: Error | undefined;
+    await runTransaction(database, storeName, "readwrite", (transaction) => {
+      const store = transaction.objectStore(storeName);
+      const request = store.get(id);
+      request.onsuccess = () => {
+        const existing = request.result as StoreRecordMap[Name] | undefined;
+        if (!existing) {
+          failure = new Error(`Saved item "${id}" was not found.`);
+          return;
+        }
+        if (
+          options?.expectedRecord &&
+          !recordsMatch(existing, options.expectedRecord)
+        ) {
+          failure = new LibraryRecordConflictError(existing);
+          return;
+        }
+        updated = build(existing);
+        store.put(updated);
+      };
+      return undefined;
+    });
+    if (failure) throw failure;
+    if (!updated) throw new LocalStorageError("temporary");
+    return updated;
   };
 
   const getAllRecords = async <Name extends StoreName>(
@@ -518,6 +754,13 @@ export function createLocalStore(options: LocalStoreOptions = {}): LocalStore {
       updatedAt: timestamp,
     };
     await putRecord(LOCAL_STORE_NAMES.profiles, profile);
+    publishLibraryChange({
+      type: "library-record-changed",
+      recordType: "profile",
+      operation: "created",
+      id: profile.id,
+      record: profile,
+    });
     return profile;
   };
 
@@ -532,31 +775,52 @@ export function createLocalStore(options: LocalStoreOptions = {}): LocalStore {
   const updateProfile = async (
     id: string,
     input: UpdateProfileInput,
+    options?: LibraryRecordSaveOptions,
   ): Promise<Profile> => {
-    const existing = await getProfile(id);
-    if (!existing) {
-      throw new Error(`Profile "${id}" was not found.`);
-    }
-    const profile: Profile = {
-      ...existing,
-      ...input,
-      id: existing.id,
-      createdAt: existing.createdAt,
-      updatedAt: now(),
-    };
-    await putRecord(LOCAL_STORE_NAMES.profiles, profile);
+    const profile = await updateRecord(
+      LOCAL_STORE_NAMES.profiles,
+      id,
+      options,
+      (existing) => ({
+        ...existing,
+        ...input,
+        id: existing.id,
+        createdAt: existing.createdAt,
+        updatedAt: now(),
+      }),
+    );
+    publishLibraryChange({
+      type: "library-record-changed",
+      recordType: "profile",
+      operation: "updated",
+      id: profile.id,
+      record: profile,
+    });
     return profile;
   };
 
-  const deleteProfile = async (id: string): Promise<void> => {
+  const deleteProfile = async (
+    id: string,
+    options?: LibraryRecordSaveOptions,
+  ): Promise<void> => {
     const existing = await getProfile(id);
-    if (!existing) return;
+    if (!existing) {
+      if (options?.expectedRecord) throw new LibraryRecordConflictError();
+      return;
+    }
+    if (
+      options?.expectedRecord &&
+      !recordsMatch(existing, options.expectedRecord)
+    ) {
+      throw new LibraryRecordConflictError(existing);
+    }
 
     const [resumes, generations, database] = await Promise.all([
       getIndexRecords(LOCAL_STORE_NAMES.resumes, "profileId", id),
       getIndexRecords(LOCAL_STORE_NAMES.generations, "profileId", id),
       getDatabase(),
     ]);
+    let conflict: LibraryRecordConflictError | undefined;
     await runTransaction(
       database,
       [
@@ -566,17 +830,57 @@ export function createLocalStore(options: LocalStoreOptions = {}): LocalStore {
       ],
       "readwrite",
       (transaction) => {
-        transaction.objectStore(LOCAL_STORE_NAMES.profiles).delete(id);
-        for (const resume of resumes) {
-          transaction.objectStore(LOCAL_STORE_NAMES.resumes).delete(resume.id);
+        const removeRecords = () => {
+          transaction.objectStore(LOCAL_STORE_NAMES.profiles).delete(id);
+          for (const resume of resumes) {
+            transaction.objectStore(LOCAL_STORE_NAMES.resumes).delete(resume.id);
+          }
+          for (const generation of generations) {
+            transaction
+              .objectStore(LOCAL_STORE_NAMES.generations)
+              .delete(generation.id);
+          }
+        };
+        if (!options?.expectedRecord) {
+          removeRecords();
+          return;
         }
-        for (const generation of generations) {
-          transaction
-            .objectStore(LOCAL_STORE_NAMES.generations)
-            .delete(generation.id);
-        }
+        const request = transaction
+          .objectStore(LOCAL_STORE_NAMES.profiles)
+          .get(id);
+        request.onsuccess = () => {
+          const current = request.result as Profile | undefined;
+          if (!current || !recordsMatch(current, options.expectedRecord!)) {
+            conflict = new LibraryRecordConflictError(current);
+            return;
+          }
+          removeRecords();
+        };
       },
     );
+    if (conflict) throw conflict;
+    publishLibraryChange({
+      type: "library-record-changed",
+      recordType: "profile",
+      operation: "deleted",
+      id,
+    });
+    for (const resume of resumes) {
+      publishLibraryChange({
+        type: "library-record-changed",
+        recordType: "resume",
+        operation: "deleted",
+        id: resume.id,
+      });
+    }
+    for (const generation of generations) {
+      publishLibraryChange({
+        type: "library-record-changed",
+        recordType: "generation",
+        operation: "deleted",
+        id: generation.id,
+      });
+    }
   };
 
   const createResume = async (input: CreateResumeInput): Promise<Resume> => {
@@ -589,6 +893,13 @@ export function createLocalStore(options: LocalStoreOptions = {}): LocalStore {
       createdAt: now(),
     };
     await putRecord(LOCAL_STORE_NAMES.resumes, resume);
+    publishLibraryChange({
+      type: "library-record-changed",
+      recordType: "resume",
+      operation: "created",
+      id: resume.id,
+      record: resume,
+    });
     return resume;
   };
 
@@ -605,26 +916,51 @@ export function createLocalStore(options: LocalStoreOptions = {}): LocalStore {
   const updateResume = async (
     id: string,
     input: UpdateResumeInput,
+    options?: LibraryRecordSaveOptions,
   ): Promise<Resume> => {
     const existing = await getResume(id);
-    if (!existing) {
-      throw new Error(`Resume "${id}" was not found.`);
-    }
+    if (!existing) throw new Error(`Resume "${id}" was not found.`);
     if (input.profileId && !(await getProfile(input.profileId))) {
       throw new Error(`Profile "${input.profileId}" was not found.`);
     }
-    const resume: Resume = {
-      ...existing,
-      ...input,
-      id: existing.id,
-      createdAt: existing.createdAt,
-    };
-    await putRecord(LOCAL_STORE_NAMES.resumes, resume);
+    const resume = await updateRecord(
+      LOCAL_STORE_NAMES.resumes,
+      id,
+      options,
+      (current) => ({
+        ...current,
+        ...input,
+        id: current.id,
+        createdAt: current.createdAt,
+      }),
+    );
+    publishLibraryChange({
+      type: "library-record-changed",
+      recordType: "resume",
+      operation: "updated",
+      id: resume.id,
+      record: resume,
+    });
     return resume;
   };
 
-  const deleteResume = (id: string) =>
-    deleteRecord(LOCAL_STORE_NAMES.resumes, id);
+  const deleteResume = async (
+    id: string,
+    options?: LibraryRecordSaveOptions,
+  ) => {
+    const existing = await getResume(id);
+    if (!existing) {
+      if (options?.expectedRecord) throw new LibraryRecordConflictError();
+      return;
+    }
+    await deleteRecord(LOCAL_STORE_NAMES.resumes, id, options);
+    publishLibraryChange({
+      type: "library-record-changed",
+      recordType: "resume",
+      operation: "deleted",
+      id,
+    });
+  };
 
   const createJobDescription = async (
     input: CreateJobDescriptionInput,
@@ -639,6 +975,13 @@ export function createLocalStore(options: LocalStoreOptions = {}): LocalStore {
       createdAt: now(),
     };
     await putRecord(LOCAL_STORE_NAMES.jdHistory, jobDescription);
+    publishLibraryChange({
+      type: "library-record-changed",
+      recordType: "jobDescription",
+      operation: "created",
+      id: jobDescription.id,
+      record: jobDescription,
+    });
     return jobDescription;
   };
 
@@ -655,46 +998,102 @@ export function createLocalStore(options: LocalStoreOptions = {}): LocalStore {
   const updateJobDescription = async (
     id: string,
     input: UpdateJobDescriptionInput,
+    options?: LibraryRecordSaveOptions,
   ): Promise<JobDescription> => {
-    const existing = await getJobDescription(id);
-    if (!existing) {
-      throw new Error(`Job description "${id}" was not found.`);
-    }
     const validatedInput = JobDescriptionSchema.partial()
       .pick({ jdText: true, parsedResult: true })
       .parse(input);
-    const jobDescription: JobDescription = {
-      ...existing,
-      ...validatedInput,
-      id: existing.id,
-      createdAt: existing.createdAt,
-    };
-    JobDescriptionSchema.parse(jobDescription);
-    await putRecord(LOCAL_STORE_NAMES.jdHistory, jobDescription);
+    const jobDescription = await updateRecord(
+      LOCAL_STORE_NAMES.jdHistory,
+      id,
+      options,
+      (existing) => {
+        const updated: JobDescription = {
+          ...existing,
+          ...validatedInput,
+          id: existing.id,
+          createdAt: existing.createdAt,
+        };
+        JobDescriptionSchema.parse(updated);
+        return updated;
+      },
+    );
+    publishLibraryChange({
+      type: "library-record-changed",
+      recordType: "jobDescription",
+      operation: "updated",
+      id: jobDescription.id,
+      record: jobDescription,
+    });
     return jobDescription;
   };
 
-  const deleteJobDescription = async (id: string): Promise<void> => {
+  const deleteJobDescription = async (
+    id: string,
+    options?: LibraryRecordSaveOptions,
+  ): Promise<void> => {
     const existing = await getJobDescription(id);
-    if (!existing) return;
+    if (!existing) {
+      if (options?.expectedRecord) throw new LibraryRecordConflictError();
+      return;
+    }
+    if (
+      options?.expectedRecord &&
+      !recordsMatch(existing, options.expectedRecord)
+    ) {
+      throw new LibraryRecordConflictError(existing);
+    }
 
     const [generations, database] = await Promise.all([
       getIndexRecords(LOCAL_STORE_NAMES.generations, "jdId", id),
       getDatabase(),
     ]);
+    let conflict: LibraryRecordConflictError | undefined;
     await runTransaction(
       database,
       [LOCAL_STORE_NAMES.jdHistory, LOCAL_STORE_NAMES.generations],
       "readwrite",
       (transaction) => {
-        transaction.objectStore(LOCAL_STORE_NAMES.jdHistory).delete(id);
-        for (const generation of generations) {
-          transaction
-            .objectStore(LOCAL_STORE_NAMES.generations)
-            .delete(generation.id);
+        const removeRecords = () => {
+          transaction.objectStore(LOCAL_STORE_NAMES.jdHistory).delete(id);
+          for (const generation of generations) {
+            transaction
+              .objectStore(LOCAL_STORE_NAMES.generations)
+              .delete(generation.id);
+          }
+        };
+        if (!options?.expectedRecord) {
+          removeRecords();
+          return;
         }
+        const request = transaction
+          .objectStore(LOCAL_STORE_NAMES.jdHistory)
+          .get(id);
+        request.onsuccess = () => {
+          const current = request.result as JobDescription | undefined;
+          if (!current || !recordsMatch(current, options.expectedRecord!)) {
+            conflict = new LibraryRecordConflictError(current);
+            return;
+          }
+          removeRecords();
+        };
       },
     );
+    if (conflict) throw conflict;
+    publishLibraryChange({
+      type: "library-record-changed",
+      recordType: "jobDescription",
+      operation: "deleted",
+      id,
+    });
+    for (const generation of generations) {
+      publishLibraryChange({
+        type: "library-record-changed",
+        recordType: "generation",
+        operation: "deleted",
+        id: generation.id,
+      });
+    }
   };
 
   const createGeneration = async (
@@ -716,6 +1115,13 @@ export function createLocalStore(options: LocalStoreOptions = {}): LocalStore {
       createdAt: now(),
     };
     await putRecord(LOCAL_STORE_NAMES.generations, generation);
+    publishLibraryChange({
+      type: "library-record-changed",
+      recordType: "generation",
+      operation: "created",
+      id: generation.id,
+      record: generation,
+    });
     return generation;
   };
 
@@ -757,28 +1163,68 @@ export function createLocalStore(options: LocalStoreOptions = {}): LocalStore {
   const updateGeneration = async (
     id: string,
     input: UpdateGenerationInput,
+    options?: LibraryRecordSaveOptions,
   ): Promise<Generation> => {
-    const existing = await getGeneration(id);
-    if (!existing) {
-      throw new Error(`Generation "${id}" was not found.`);
-    }
-    const generation: Generation = {
-      ...existing,
-      ...input,
-      id: existing.id,
-      profileId: existing.profileId,
-      jdId: existing.jdId,
-      createdAt: existing.createdAt,
-    };
-    await putRecord(LOCAL_STORE_NAMES.generations, generation);
+    const generation = await updateRecord(
+      LOCAL_STORE_NAMES.generations,
+      id,
+      options,
+      (existing) => ({
+        ...existing,
+        ...input,
+        id: existing.id,
+        profileId: existing.profileId,
+        jdId: existing.jdId,
+        createdAt: existing.createdAt,
+      }),
+    );
+    publishLibraryChange({
+      type: "library-record-changed",
+      recordType: "generation",
+      operation: "updated",
+      id: generation.id,
+      record: generation,
+    });
     return generation;
   };
 
-  const deleteGeneration = (id: string) =>
-    deleteRecord(LOCAL_STORE_NAMES.generations, id);
+  const deleteGeneration = async (
+    id: string,
+    options?: LibraryRecordSaveOptions,
+  ) => {
+    const existing = await getGeneration(id);
+    if (!existing) {
+      if (options?.expectedRecord) throw new LibraryRecordConflictError();
+      return;
+    }
+    await deleteRecord(LOCAL_STORE_NAMES.generations, id, options);
+    publishLibraryChange({
+      type: "library-record-changed",
+      recordType: "generation",
+      operation: "deleted",
+      id,
+    });
+  };
 
-  const restoreGeneration = async (generation: Generation): Promise<Generation> => {
+  const restoreGeneration = async (
+    generation: Generation,
+    options?: LibraryRecordSaveOptions,
+  ): Promise<Generation> => {
+    const existing = await getGeneration(generation.id);
+    if (
+      options?.expectedRecord &&
+      (!existing || !recordsMatch(existing, options.expectedRecord))
+    ) {
+      throw new LibraryRecordConflictError(existing);
+    }
     await putRecord(LOCAL_STORE_NAMES.generations, generation);
+    publishLibraryChange({
+      type: "library-record-changed",
+      recordType: "generation",
+      operation: existing ? "updated" : "created",
+      id: generation.id,
+      record: generation,
+    });
     return generation;
   };
 
@@ -933,6 +1379,7 @@ export function createLocalStore(options: LocalStoreOptions = {}): LocalStore {
     getWorkspaceDraft,
     saveWorkspaceDraft,
     subscribeToWorkspaceDraft,
+    subscribeToLibrary,
     deleteWorkspaceDraft,
   };
 }
@@ -978,6 +1425,7 @@ export const {
   getWorkspaceDraft,
   saveWorkspaceDraft,
   subscribeToWorkspaceDraft,
+  subscribeToLibrary,
   deleteWorkspaceDraft,
 } = localStore;
 
