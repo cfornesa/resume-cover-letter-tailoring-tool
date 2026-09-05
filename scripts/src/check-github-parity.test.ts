@@ -219,6 +219,51 @@ test("publishes a failed summary without changing the parity failure status", as
   }
 });
 
+test("publishes a passing summary without changing the parity success status", async () => {
+  const report = {
+    missingOnGitHub: [],
+    extraOnGitHub: [],
+    mismatched: [],
+    unreadable: [],
+    unsupported: [],
+    byteCheckFailures: [],
+  };
+  const summaryDirectory = await mkdtemp(join(tmpdir(), "github-parity-"));
+  const summaryFile = join(summaryDirectory, "summary.md");
+
+  try {
+    const statusBeforePublishing = githubParityExitCode(report);
+    await assert.doesNotReject(() =>
+      publishGithubSummary(summaryFile, formatGithubSummary(report)),
+    );
+    const publishedSummary = await readFile(summaryFile, "utf8");
+
+    assert.equal(statusBeforePublishing, 0);
+    assert.equal(githubParityExitCode(report), 0);
+    assert.match(publishedSummary, /\*\*Result: passed\*\*/);
+    assert.match(
+      publishedSummary,
+      /### Missing on GitHub\n\n_None\._/,
+    );
+    assert.match(publishedSummary, /### Extra in GitHub\n\n_None\._/);
+    assert.match(
+      publishedSummary,
+      /### Mismatched Git blob SHAs\n\n_None\._/,
+    );
+    assert.match(
+      publishedSummary,
+      /### Unreadable workspace paths\n\n_None\._/,
+    );
+    assert.match(
+      publishedSummary,
+      /### Unsupported GitHub tree entries\n\n_None\._/,
+    );
+    assert.match(publishedSummary, /### Byte-check failures\n\n_None\._/);
+  } finally {
+    await rm(summaryDirectory, { recursive: true, force: true });
+  }
+});
+
 test("calculates the Git blob SHA with the blob header", () => {
   assert.equal(
     gitBlobSha(Buffer.from("hello\n")),
