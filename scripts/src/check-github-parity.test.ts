@@ -383,6 +383,53 @@ test("publishes a missing workflow location in the parity summary", () => {
   assert.match(summary, /Actual path: _Missing\._/);
 });
 
+test("the parity command publishes repository discovery failures before remote access", async () => {
+  const repositoryRoot = await mkdtemp(
+    join(tmpdir(), "github-parity-no-repository-"),
+  );
+
+  try {
+    const summaryFile = join(repositoryRoot, "summary.md");
+    const scriptsRoot = resolve(dirname(fileURLToPath(import.meta.url)), "..");
+    const parityScript = resolve(scriptsRoot, "src/check-github-parity.ts");
+    const tsxBinary = resolve(scriptsRoot, "node_modules/.bin/tsx");
+    const result = spawnSync(
+      tsxBinary,
+      [parityScript, "--summary", summaryFile],
+      {
+        cwd: repositoryRoot,
+        encoding: "utf8",
+        env: {
+          ...process.env,
+          GITHUB_ACTIONS: "true",
+          GITHUB_TOKEN: "",
+        },
+      },
+    );
+    const output = `${result.stdout}${result.stderr}`;
+
+    assert.equal(result.status, 2);
+    assert.match(
+      output,
+      /Parity check could not complete: git rev-parse failed: fatal: not a git repository/,
+    );
+    assert.doesNotMatch(
+      output,
+      /GITHUB_TOKEN is required|GitHub API request failed|401 Unauthorized/,
+    );
+
+    const summary = await readFile(summaryFile, "utf8");
+    assert.match(summary, /\*\*Result: failed\*\*/);
+    assert.match(summary, /### Repository discovery/);
+    assert.match(
+      summary,
+      /Error: `git rev-parse failed: fatal: not a git repository/,
+    );
+  } finally {
+    await rm(repositoryRoot, { recursive: true, force: true });
+  }
+});
+
 test("the parity command publishes a missing workflow location before remote access", async () => {
   const repositoryRoot = await mkdtemp(
     join(tmpdir(), "github-parity-missing-command-"),

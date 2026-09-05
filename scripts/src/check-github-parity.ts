@@ -536,6 +536,7 @@ export type GithubParitySummary = SnapshotComparison & {
   unsupported: string[];
   byteCheckFailures: string[];
   workflowLocation?: WorkflowLocationResult;
+  repositoryDiscoveryError?: string;
 };
 
 export function githubParityExitCode(report: GithubParitySummary): number {
@@ -545,7 +546,8 @@ export function githubParityExitCode(report: GithubParitySummary): number {
     report.unreadable.length > 0 ||
     report.unsupported.length > 0 ||
     report.byteCheckFailures.length > 0 ||
-    report.workflowLocation !== undefined
+    report.workflowLocation !== undefined ||
+    report.repositoryDiscoveryError !== undefined
     ? 1
     : 0;
 }
@@ -571,6 +573,13 @@ function summaryList(title: string, paths: string[]): string {
 }
 
 export function formatGithubSummary(report: GithubParitySummary): string {
+  const repositoryDiscoverySummary = report.repositoryDiscoveryError
+    ? [
+        "### Repository discovery",
+        "",
+        `- Error: \`${summaryPath(report.repositoryDiscoveryError)}\``,
+      ].join("\n")
+    : undefined;
   const workflowLocationSummary = report.workflowLocation
     ? [
         "### Workflow location",
@@ -596,6 +605,7 @@ export function formatGithubSummary(report: GithubParitySummary): string {
     summaryList("Unreadable workspace paths", report.unreadable),
     summaryList("Unsupported GitHub tree entries", report.unsupported),
     summaryList("Byte-check failures", report.byteCheckFailures),
+    ...(repositoryDiscoverySummary ? [repositoryDiscoverySummary] : []),
     ...(workflowLocationSummary ? [workflowLocationSummary] : []),
     "",
   ].join("\n\n");
@@ -638,7 +648,27 @@ export function compareSnapshots(
 }
 
 async function run(options: Options): Promise<number> {
-  const repositoryRoot = findRepositoryRoot();
+  let repositoryRoot: string;
+  try {
+    repositoryRoot = findRepositoryRoot();
+  } catch (error) {
+    const repositoryDiscoveryError =
+      error instanceof Error ? error.message : "unknown error";
+    const summaryReport: GithubParitySummary = {
+      missingOnGitHub: [],
+      extraOnGitHub: [],
+      mismatched: [],
+      unreadable: [],
+      unsupported: [],
+      byteCheckFailures: [],
+      repositoryDiscoveryError,
+    };
+    await publishGithubSummary(
+      options.summaryPath ?? process.env.GITHUB_STEP_SUMMARY,
+      formatGithubSummary(summaryReport),
+    );
+    throw error;
+  }
   const workflowLocation = await findWorkflowLocationResult(repositoryRoot);
   if (workflowLocation) {
     const summaryReport: GithubParitySummary = {
