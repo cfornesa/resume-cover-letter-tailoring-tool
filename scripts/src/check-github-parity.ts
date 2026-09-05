@@ -464,6 +464,17 @@ export type GithubParitySummary = SnapshotComparison & {
   byteCheckFailures: string[];
 };
 
+export function githubParityExitCode(report: GithubParitySummary): number {
+  return report.missingOnGitHub.length > 0 ||
+    report.extraOnGitHub.length > 0 ||
+    report.mismatched.length > 0 ||
+    report.unreadable.length > 0 ||
+    report.unsupported.length > 0 ||
+    report.byteCheckFailures.length > 0
+    ? 1
+    : 0;
+}
+
 function summaryPath(path: string): string {
   return path
     .replaceAll(/[\u0000-\u001f\u007f]/g, " ")
@@ -485,17 +496,11 @@ function summaryList(title: string, paths: string[]): string {
 }
 
 export function formatGithubSummary(report: GithubParitySummary): string {
-  const hasDifferences =
-    report.missingOnGitHub.length > 0 ||
-    report.extraOnGitHub.length > 0 ||
-    report.mismatched.length > 0 ||
-    report.unreadable.length > 0 ||
-    report.unsupported.length > 0 ||
-    report.byteCheckFailures.length > 0;
-
   return [
     "## GitHub parity",
-    hasDifferences ? "**Result: failed**" : "**Result: passed**",
+    githubParityExitCode(report) !== 0
+      ? "**Result: failed**"
+      : "**Result: passed**",
     "",
     summaryList("Missing on GitHub", report.missingOnGitHub),
     summaryList("Extra in GitHub", report.extraOnGitHub),
@@ -507,7 +512,7 @@ export function formatGithubSummary(report: GithubParitySummary): string {
   ].join("\n\n");
 }
 
-async function publishGithubSummary(
+export async function publishGithubSummary(
   summaryPath: string | undefined,
   summary: string,
 ): Promise<void> {
@@ -562,6 +567,14 @@ async function run(options: Options): Promise<number> {
       ),
     ),
   );
+  const summaryReport: GithubParitySummary = {
+    ...comparison,
+    unreadable: [...workspace.unreadable.keys()],
+    unsupported: remote.unsupported,
+    byteCheckFailures: byteChecks
+      .filter((check) => !check.ok)
+      .map((check) => check.path),
+  };
 
   console.log(
     `GitHub parity: ${options.repository.owner}/${options.repository.name} @ ${options.ref}`,
@@ -576,29 +589,16 @@ async function run(options: Options): Promise<number> {
   printList("Unsupported GitHub tree entries", remote.unsupported);
   printByteChecks(byteChecks);
 
-  const hasDifferences =
-    comparison.missingOnGitHub.length > 0 ||
-    comparison.extraOnGitHub.length > 0 ||
-    comparison.mismatched.length > 0 ||
-    workspace.unreadable.size > 0 ||
-    remote.unsupported.length > 0 ||
-    byteChecks.some((check) => !check.ok);
   await publishGithubSummary(
     options.summaryPath ?? process.env.GITHUB_STEP_SUMMARY,
-    formatGithubSummary({
-      ...comparison,
-      unreadable: [...workspace.unreadable.keys()],
-      unsupported: remote.unsupported,
-      byteCheckFailures: byteChecks
-        .filter((check) => !check.ok)
-        .map((check) => check.path),
-    }),
+    formatGithubSummary(summaryReport),
   );
-  if (hasDifferences) {
+  const exitCode = githubParityExitCode(summaryReport);
+  if (exitCode !== 0) {
     console.log(
       "\nParity check failed. Resolve every reported path, then run the command again.",
     );
-    return 1;
+    return exitCode;
   }
 
   console.log("\nParity check passed: workspace and GitHub match.");

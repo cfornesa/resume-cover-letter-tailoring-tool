@@ -1,7 +1,9 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
+import { mkdtemp, readFile, rm } from "node:fs/promises";
 import { test } from "node:test";
-import { dirname, resolve } from "node:path";
+import { dirname, join, resolve } from "node:path";
+import { tmpdir } from "node:os";
 import { fileURLToPath } from "node:url";
 import type { ReplitConnectors } from "@replit/connectors-sdk";
 import {
@@ -10,7 +12,9 @@ import {
   createGithubClient,
   decodeBase64Content,
   formatGithubSummary,
+  githubParityExitCode,
   gitBlobSha,
+  publishGithubSummary,
   snapshotRemote,
   type GithubClient,
   type RemoteSnapshot,
@@ -165,10 +169,54 @@ test("formats every drift category as a path-only Actions summary", () => {
   assert.match(summary, /### Extra in GitHub \(1\)/);
   assert.match(summary, /### Mismatched Git blob SHAs \(1\)/);
   assert.match(summary, /### Unreadable workspace paths \(1\)/);
+  assert.match(summary, /### Unsupported GitHub tree entries \(1\)/);
   assert.match(summary, /### Byte-check failures \(1\)/);
   assert.match(summary, /`local-only\.txt`/);
   assert.match(summary, /`artifacts\/index\.html`/);
   assert.doesNotMatch(summary, /Bearer|Authorization|ci-token|X-GitHub-Api-Version/);
+});
+
+test("publishes a failed summary without changing the parity failure status", async () => {
+  const report = {
+    missingOnGitHub: ["local-only.txt"],
+    extraOnGitHub: ["remote-only.txt"],
+    mismatched: ["changed.txt"],
+    unreadable: ["unreadable.txt"],
+    unsupported: ["submodule"],
+    byteCheckFailures: ["artifacts/index.html"],
+  };
+  const summaryDirectory = await mkdtemp(join(tmpdir(), "github-parity-"));
+  const summaryFile = join(summaryDirectory, "summary.md");
+
+  try {
+    const statusBeforePublishing = githubParityExitCode(report);
+    await assert.doesNotReject(() =>
+      publishGithubSummary(summaryFile, formatGithubSummary(report)),
+    );
+    const publishedSummary = await readFile(summaryFile, "utf8");
+
+    assert.equal(statusBeforePublishing, 1);
+    assert.equal(githubParityExitCode(report), 1);
+    assert.match(publishedSummary, /\*\*Result: failed\*\*/);
+    assert.match(publishedSummary, /### Missing on GitHub \(1\)/);
+    assert.match(publishedSummary, /### Extra in GitHub \(1\)/);
+    assert.match(publishedSummary, /### Mismatched Git blob SHAs \(1\)/);
+    assert.match(publishedSummary, /### Unreadable workspace paths \(1\)/);
+    assert.match(publishedSummary, /### Unsupported GitHub tree entries \(1\)/);
+    assert.match(publishedSummary, /### Byte-check failures \(1\)/);
+    assert.match(publishedSummary, /`local-only\.txt`/);
+    assert.match(publishedSummary, /`remote-only\.txt`/);
+    assert.match(publishedSummary, /`changed\.txt`/);
+    assert.match(publishedSummary, /`unreadable\.txt`/);
+    assert.match(publishedSummary, /`submodule`/);
+    assert.match(publishedSummary, /`artifacts\/index\.html`/);
+    assert.doesNotMatch(
+      publishedSummary,
+      /Bearer|Authorization|ci-token|X-GitHub-Api-Version/,
+    );
+  } finally {
+    await rm(summaryDirectory, { recursive: true, force: true });
+  }
 });
 
 test("calculates the Git blob SHA with the blob header", () => {
