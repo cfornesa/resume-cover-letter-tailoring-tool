@@ -76,6 +76,11 @@ export type RemoteSnapshot = {
 const PARITY_WORKFLOW_PATH = ".github/workflows/github-parity.yml";
 const MISPLACED_PARITY_WORKFLOW_PATH = ".github/github-parity.yml";
 
+export type WorkflowLocationResult = {
+  expectedPath: string;
+  actualPath: string | undefined;
+};
+
 export type ByteCheck = {
   path: string;
   ok: boolean;
@@ -220,22 +225,45 @@ async function pathStats(
 export async function validateParityWorkflowPath(
   repositoryRoot: string,
 ): Promise<void> {
+  const locationResult = await findWorkflowLocationResult(repositoryRoot);
+  if (!locationResult) {
+    return;
+  }
+
+  throw new Error(workflowLocationError(locationResult));
+}
+
+async function findWorkflowLocationResult(
+  repositoryRoot: string,
+): Promise<WorkflowLocationResult | undefined> {
   const [workflowStats, misplacedWorkflowStats] = await Promise.all([
     pathStats(repositoryRoot, PARITY_WORKFLOW_PATH),
     pathStats(repositoryRoot, MISPLACED_PARITY_WORKFLOW_PATH),
   ]);
 
   if (misplacedWorkflowStats) {
-    throw new Error(
-      `GitHub parity workflow is misplaced at ${MISPLACED_PARITY_WORKFLOW_PATH}; expected it at ${PARITY_WORKFLOW_PATH}.`,
-    );
+    return {
+      expectedPath: PARITY_WORKFLOW_PATH,
+      actualPath: MISPLACED_PARITY_WORKFLOW_PATH,
+    };
   }
 
   if (!workflowStats?.isFile()) {
-    throw new Error(
-      `GitHub parity workflow is required at ${PARITY_WORKFLOW_PATH}.`,
-    );
+    return {
+      expectedPath: PARITY_WORKFLOW_PATH,
+      actualPath: undefined,
+    };
   }
+
+  return undefined;
+}
+
+function workflowLocationError(result: WorkflowLocationResult): string {
+  if (result.actualPath) {
+    return `GitHub parity workflow is misplaced at ${result.actualPath}; expected it at ${result.expectedPath}.`;
+  }
+
+  return `GitHub parity workflow is required at ${result.expectedPath}.`;
 }
 
 function trackedAndUnignoredPaths(repositoryRoot: string): string[] {
@@ -505,6 +533,7 @@ export type GithubParitySummary = SnapshotComparison & {
   unreadable: string[];
   unsupported: string[];
   byteCheckFailures: string[];
+  workflowLocation?: WorkflowLocationResult;
 };
 
 export function githubParityExitCode(report: GithubParitySummary): number {
@@ -513,7 +542,8 @@ export function githubParityExitCode(report: GithubParitySummary): number {
     report.mismatched.length > 0 ||
     report.unreadable.length > 0 ||
     report.unsupported.length > 0 ||
-    report.byteCheckFailures.length > 0
+    report.byteCheckFailures.length > 0 ||
+    report.workflowLocation !== undefined
     ? 1
     : 0;
 }
@@ -539,6 +569,19 @@ function summaryList(title: string, paths: string[]): string {
 }
 
 export function formatGithubSummary(report: GithubParitySummary): string {
+  const workflowLocationSummary = report.workflowLocation
+    ? [
+        "### Workflow location",
+        "",
+        `- Expected path: \`${summaryPath(report.workflowLocation.expectedPath)}\``,
+        `- Actual path: ${
+          report.workflowLocation.actualPath
+            ? `\`${summaryPath(report.workflowLocation.actualPath)}\``
+            : "_Missing._"
+        }`,
+      ].join("\n")
+    : undefined;
+
   return [
     "## GitHub parity",
     githubParityExitCode(report) !== 0
@@ -551,6 +594,7 @@ export function formatGithubSummary(report: GithubParitySummary): string {
     summaryList("Unreadable workspace paths", report.unreadable),
     summaryList("Unsupported GitHub tree entries", report.unsupported),
     summaryList("Byte-check failures", report.byteCheckFailures),
+    ...(workflowLocationSummary ? [workflowLocationSummary] : []),
     "",
   ].join("\n\n");
 }
@@ -593,7 +637,25 @@ export function compareSnapshots(
 
 async function run(options: Options): Promise<number> {
   const repositoryRoot = findRepositoryRoot();
-  await validateParityWorkflowPath(repositoryRoot);
+  const workflowLocation = await findWorkflowLocationResult(repositoryRoot);
+  if (workflowLocation) {
+    const summaryReport: GithubParitySummary = {
+      missingOnGitHub: [],
+      extraOnGitHub: [],
+      mismatched: [],
+      unreadable: [],
+      unsupported: [],
+      byteCheckFailures: [],
+      workflowLocation,
+    };
+    console.error(workflowLocationError(workflowLocation));
+    await publishGithubSummary(
+      options.summaryPath ?? process.env.GITHUB_STEP_SUMMARY,
+      formatGithubSummary(summaryReport),
+    );
+    return 2;
+  }
+
   const client = createGithubClient();
   const [workspace, remote] = await Promise.all([
     snapshotWorkspace(repositoryRoot),

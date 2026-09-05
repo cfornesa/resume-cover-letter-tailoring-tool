@@ -115,19 +115,24 @@ test("the parity command rejects a misplaced workflow before remote access", asy
       join(repositoryRoot, ".github", "github-parity.yml"),
       "name: GitHub parity\n",
     );
+    const summaryFile = join(repositoryRoot, "summary.md");
 
     const scriptsRoot = resolve(dirname(fileURLToPath(import.meta.url)), "..");
     const parityScript = resolve(scriptsRoot, "src/check-github-parity.ts");
     const tsxBinary = resolve(scriptsRoot, "node_modules/.bin/tsx");
-    const result = spawnSync(tsxBinary, [parityScript], {
-      cwd: repositoryRoot,
-      encoding: "utf8",
-      env: {
-        ...process.env,
-        GITHUB_ACTIONS: "true",
-        GITHUB_TOKEN: "",
+    const result = spawnSync(
+      tsxBinary,
+      [parityScript, "--summary", summaryFile],
+      {
+        cwd: repositoryRoot,
+        encoding: "utf8",
+        env: {
+          ...process.env,
+          GITHUB_ACTIONS: "true",
+          GITHUB_TOKEN: "",
+        },
       },
-    });
+    );
     const output = `${result.stdout}${result.stderr}`;
 
     assert.equal(result.status, 2);
@@ -135,6 +140,102 @@ test("the parity command rejects a misplaced workflow before remote access", asy
       output,
       /GitHub parity workflow is misplaced at \.github\/github-parity\.yml; expected it at \.github\/workflows\/github-parity\.yml/,
     );
+    const summary = await readFile(summaryFile, "utf8");
+    assert.match(summary, /\*\*Result: failed\*\*/);
+    assert.match(summary, /### Workflow location/);
+    assert.match(
+      summary,
+      /Expected path: `\.github\/workflows\/github-parity\.yml`/,
+    );
+    assert.match(summary, /Actual path: `\.github\/github-parity\.yml`/);
+    assert.doesNotMatch(
+      output,
+      /GITHUB_TOKEN is required|GitHub API request failed|401 Unauthorized/,
+    );
+  } finally {
+    await rm(repositoryRoot, { recursive: true, force: true });
+  }
+});
+
+test("publishes a missing workflow location in the parity summary", () => {
+  const summary = formatGithubSummary({
+    missingOnGitHub: [],
+    extraOnGitHub: [],
+    mismatched: [],
+    unreadable: [],
+    unsupported: [],
+    byteCheckFailures: [],
+    workflowLocation: {
+      expectedPath: ".github/workflows/github-parity.yml",
+      actualPath: undefined,
+    },
+  });
+
+  assert.equal(
+    githubParityExitCode({
+      missingOnGitHub: [],
+      extraOnGitHub: [],
+      mismatched: [],
+      unreadable: [],
+      unsupported: [],
+      byteCheckFailures: [],
+      workflowLocation: {
+        expectedPath: ".github/workflows/github-parity.yml",
+        actualPath: undefined,
+      },
+    }),
+    1,
+  );
+  assert.match(summary, /### Workflow location/);
+  assert.match(
+    summary,
+    /Expected path: `\.github\/workflows\/github-parity\.yml`/,
+  );
+  assert.match(summary, /Actual path: _Missing\._/);
+});
+
+test("the parity command publishes a missing workflow location before remote access", async () => {
+  const repositoryRoot = await mkdtemp(
+    join(tmpdir(), "github-parity-missing-command-"),
+  );
+  const gitInit = spawnSync("git", ["init", "--quiet"], {
+    cwd: repositoryRoot,
+    encoding: "utf8",
+  });
+  assert.equal(gitInit.status, 0, gitInit.stderr);
+
+  try {
+    const summaryFile = join(repositoryRoot, "summary.md");
+    const scriptsRoot = resolve(dirname(fileURLToPath(import.meta.url)), "..");
+    const parityScript = resolve(scriptsRoot, "src/check-github-parity.ts");
+    const tsxBinary = resolve(scriptsRoot, "node_modules/.bin/tsx");
+    const result = spawnSync(
+      tsxBinary,
+      [parityScript, "--summary", summaryFile],
+      {
+        cwd: repositoryRoot,
+        encoding: "utf8",
+        env: {
+          ...process.env,
+          GITHUB_ACTIONS: "true",
+          GITHUB_TOKEN: "",
+        },
+      },
+    );
+    const output = `${result.stdout}${result.stderr}`;
+
+    assert.equal(result.status, 2);
+    assert.match(
+      output,
+      /GitHub parity workflow is required at \.github\/workflows\/github-parity\.yml/,
+    );
+    const summary = await readFile(summaryFile, "utf8");
+    assert.match(summary, /### Workflow location/);
+    assert.match(
+      summary,
+      /Expected path: `\.github\/workflows\/github-parity\.yml`/,
+    );
+    assert.match(summary, /Actual path: _Missing\._/);
     assert.doesNotMatch(
       output,
       /GITHUB_TOKEN is required|GitHub API request failed|401 Unauthorized/,
