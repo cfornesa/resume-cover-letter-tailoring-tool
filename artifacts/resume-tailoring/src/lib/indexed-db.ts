@@ -567,27 +567,79 @@ export function createLocalStore(options: LocalStoreOptions = {}): LocalStore {
       WorkspaceDraft | undefined
     >;
 
-  const saveWorkspaceDraft = async (
+  const writeWorkspaceDraft = async (
     input: WorkspaceDraftInput,
   ): Promise<WorkspaceDraft> => {
-    const existing = await getWorkspaceDraft();
-    const draft: WorkspaceDraft = {
-      id: "active",
-      resumeText: input.resumeText ?? existing?.resumeText ?? "",
-      jobDescriptionText:
-        input.jobDescriptionText ?? existing?.jobDescriptionText ?? "",
-      updatedAt: now(),
-    };
-    for (const key of ["profileId", "resumeId", "jdId"] as const) {
-      if (key in input) {
-        if (input[key]) draft[key] = input[key];
-        else delete draft[key];
-      } else if (existing?.[key]) {
-        draft[key] = existing[key];
-      }
-    }
-    await putRecord(LOCAL_STORE_NAMES.drafts, draft);
-    return draft;
+    const database = await getDatabase();
+    return new Promise((resolve, reject) => {
+      let draft: WorkspaceDraft | undefined;
+      let settled = false;
+      const transaction = database.transaction(
+        LOCAL_STORE_NAMES.drafts,
+        "readwrite",
+      );
+      const store = transaction.objectStore(LOCAL_STORE_NAMES.drafts);
+      const request = store.get("active");
+
+      const rejectOnce = (error: unknown) => {
+        if (!settled) {
+          settled = true;
+          reject(error);
+        }
+      };
+
+      request.onsuccess = () => {
+        const existing = request.result as WorkspaceDraft | undefined;
+        draft = {
+          id: "active",
+          resumeText: input.resumeText ?? existing?.resumeText ?? "",
+          jobDescriptionText:
+            input.jobDescriptionText ?? existing?.jobDescriptionText ?? "",
+          updatedAt: now(),
+        };
+        for (const key of ["profileId", "resumeId", "jdId"] as const) {
+          if (key in input) {
+            if (input[key]) draft[key] = input[key];
+            else delete draft[key];
+          } else if (existing?.[key]) {
+            draft[key] = existing[key];
+          }
+        }
+        store.put(draft);
+      };
+      request.onerror = () => {
+        rejectOnce(request.error ?? new Error("IndexedDB request failed."));
+        transaction.abort();
+      };
+      transaction.oncomplete = () => {
+        if (draft) {
+          settled = true;
+          resolve(draft);
+        } else {
+          rejectOnce(new Error("IndexedDB draft write did not complete."));
+        }
+      };
+      transaction.onerror = () =>
+        rejectOnce(
+          transaction.error ?? new Error("IndexedDB transaction failed."),
+        );
+      transaction.onabort = () =>
+        rejectOnce(
+          transaction.error ?? new Error("IndexedDB transaction was aborted."),
+        );
+    });
+  };
+
+  let draftSaveQueue: Promise<void> = Promise.resolve();
+  const saveWorkspaceDraft = (
+    input: WorkspaceDraftInput,
+  ): Promise<WorkspaceDraft> => {
+    const save = draftSaveQueue.then(() => writeWorkspaceDraft(input));
+    draftSaveQueue = save.then(
+      () => undefined,
+      () => undefined,
+    );
+    return save;
   };
 
   const deleteWorkspaceDraft = () =>

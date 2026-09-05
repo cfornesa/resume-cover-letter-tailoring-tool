@@ -1,4 +1,10 @@
-import { useEffect, useRef, useState, type ReactNode } from 'react';
+import {
+  useCallback,
+  useEffect,
+  useRef,
+  useState,
+  type ReactNode,
+} from 'react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { ErrorBoundary } from '@/components/error-boundary';
 import { Toaster } from '@/components/ui/toaster';
@@ -46,7 +52,20 @@ function Home() {
   const [storageError, setStorageError] = useState(false);
   const [mobileNavOpen, setMobileNavOpen] = useState(false);
   const resumeRef = useRef<HTMLTextAreaElement>(null);
+  const draftHydratedRef = useRef(false);
+  const latestDraftRef = useRef({
+    resumeText: '',
+    jobDescriptionText: '',
+  });
+  const draftSaveTimerRef = useRef<number | null>(null);
+  const draftSaveInFlightRef = useRef<Promise<void> | null>(null);
+  const requestedDraftVersionRef = useRef(0);
+  const persistedDraftVersionRef = useRef(0);
   const health = useHealthCheck();
+  latestDraftRef.current = {
+    resumeText: resume,
+    jobDescriptionText: jobDescription,
+  };
 
   useEffect(() => {
     let mounted = true;
@@ -60,7 +79,10 @@ function Home() {
         if (mounted) setStorageError(true);
       })
       .finally(() => {
-        if (mounted) setDraftHydrated(true);
+        if (mounted) {
+          draftHydratedRef.current = true;
+          setDraftHydrated(true);
+        }
       });
 
     return () => {
@@ -68,17 +90,124 @@ function Home() {
     };
   }, []);
 
+  const flushDraft = useCallback((): Promise<void> => {
+    if (!draftHydratedRef.current) return Promise.resolve();
+
+    if (draftSaveTimerRef.current !== null) {
+      window.clearTimeout(draftSaveTimerRef.current);
+      draftSaveTimerRef.current = null;
+    }
+
+    const requestedVersion = requestedDraftVersionRef.current;
+    if (persistedDraftVersionRef.current >= requestedVersion) {
+      return Promise.resolve();
+    }
+
+    const inFlightSave = draftSaveInFlightRef.current;
+    if (inFlightSave) {
+      return inFlightSave.then(() => {
+        if (
+          persistedDraftVersionRef.current <
+          requestedDraftVersionRef.current
+        ) {
+          return flushDraft();
+        }
+        return undefined;
+      });
+    }
+
+    const savePromise = saveWorkspaceDraft(latestDraftRef.current)
+      .then(() => {
+        persistedDraftVersionRef.current = Math.max(
+          persistedDraftVersionRef.current,
+          requestedVersion,
+        );
+        setStorageError(false);
+      })
+      .catch((error: unknown) => {
+        setStorageError(true);
+        throw error;
+      });
+
+    draftSaveInFlightRef.current = savePromise;
+    savePromise.then(
+      () => {
+        if (draftSaveInFlightRef.current === savePromise) {
+          draftSaveInFlightRef.current = null;
+        }
+      },
+      () => {
+        if (draftSaveInFlightRef.current === savePromise) {
+          draftSaveInFlightRef.current = null;
+        }
+      },
+    );
+    return savePromise;
+  }, []);
+
   useEffect(() => {
     if (!draftHydrated) return;
-    const timeout = window.setTimeout(() => {
-      void saveWorkspaceDraft({ resumeText: resume, jobDescriptionText: jobDescription })
-        .then(() => setStorageError(false))
-        .catch(() => setStorageError(true));
+
+    if (requestedDraftVersionRef.current === 0) {
+      requestedDraftVersionRef.current += 1;
+    }
+
+    if (draftSaveTimerRef.current !== null) {
+      window.clearTimeout(draftSaveTimerRef.current);
+    }
+    draftSaveTimerRef.current = window.setTimeout(() => {
+      draftSaveTimerRef.current = null;
+      void flushDraft().catch(() => undefined);
     }, 150);
 
-    return () => window.clearTimeout(timeout);
-  }, [draftHydrated, jobDescription, resume]);
+    return () => {
+      if (draftSaveTimerRef.current !== null) {
+        window.clearTimeout(draftSaveTimerRef.current);
+        draftSaveTimerRef.current = null;
+      }
+    };
+  }, [draftHydrated, flushDraft, jobDescription, resume]);
 
+  useEffect(() => {
+    const flushOnPageHide = () => {
+      void flushDraft().catch(() => undefined);
+    };
+    const flushOnVisibilityChange = () => {
+      if (document.visibilityState === 'hidden') {
+        flushOnPageHide();
+      }
+    };
+
+    window.addEventListener('pagehide', flushOnPageHide);
+    document.addEventListener('visibilitychange', flushOnVisibilityChange);
+    return () => {
+      window.removeEventListener('pagehide', flushOnPageHide);
+      document.removeEventListener('visibilitychange', flushOnVisibilityChange);
+    };
+  }, [flushDraft]);
+
+  useEffect(() => {
+    return () => {
+      void flushDraft().catch(() => undefined);
+    };
+  }, [flushDraft]);
+
+  const updateResume = (value: string) => {
+    setResume(value);
+    latestDraftRef.current = {
+      resumeText: value,
+      jobDescriptionText: latestDraftRef.current.jobDescriptionText,
+    };
+    requestedDraftVersionRef.current += 1;
+  };
+  const updateJobDescription = (value: string) => {
+    setJobDescription(value);
+    latestDraftRef.current = {
+      resumeText: latestDraftRef.current.resumeText,
+      jobDescriptionText: value,
+    };
+    requestedDraftVersionRef.current += 1;
+  };
   const focusResume = () => resumeRef.current?.focus();
   const draftStatus = storageError
     ? 'Local draft unavailable'
@@ -122,6 +251,24 @@ function Home() {
             </div>
           </header>
 
+          {storageError && (
+            <div
+              role="alert"
+              aria-live="polite"
+              className="mt-4 flex flex-wrap items-center justify-between gap-3 rounded-xl border border-destructive/25 bg-destructive/5 px-4 py-3 text-sm text-destructive"
+            >
+              <span>Your latest changes could not be saved in this browser.</span>
+              <button
+                type="button"
+                data-testid="button-retry-draft-save"
+                onClick={() => void flushDraft().catch(() => undefined)}
+                className="font-semibold underline underline-offset-4 transition hover:text-destructive/75"
+              >
+                Retry save
+              </button>
+            </div>
+          )}
+
           <section className="enter-up-delay mt-8 grid gap-5 xl:grid-cols-[minmax(0,1.32fr)_minmax(310px,.68fr)]" aria-label="Tailoring workspace">
             <div className="grid gap-5">
               <InputCard
@@ -135,7 +282,7 @@ function Home() {
                 <textarea
                   ref={resumeRef}
                   value={resume}
-                  onChange={(event) => setResume(event.target.value)}
+                  onChange={(event) => updateResume(event.target.value)}
                   data-testid="textarea-resume"
                   aria-label="Profile and resume input"
                   placeholder="Paste your resume or a short profile here…"
@@ -157,7 +304,7 @@ function Home() {
               >
                 <textarea
                   value={jobDescription}
-                  onChange={(event) => setJobDescription(event.target.value)}
+                  onChange={(event) => updateJobDescription(event.target.value)}
                   data-testid="textarea-job-description"
                   aria-label="Job description input"
                   placeholder="Paste the job description here…"
