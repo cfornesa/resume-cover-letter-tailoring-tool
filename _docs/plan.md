@@ -141,7 +141,7 @@ pnpm --filter @workspace/api-server run dev
 pnpm --filter @workspace/resume-tailoring run dev
 pnpm test
 pnpm run typecheck
-pnpm run build
+PORT=5000 BASE_PATH=/ pnpm run build
 pnpm run contracts:check
 ```
 
@@ -194,3 +194,8 @@ There are no accounts, authentication, server-side user records, background
 jobs, cross-device sync, backups, provider-side deletion guarantees, or
 curated ATS taxonomy. Provider retention and browser/device security remain
 outside this application.
+
+The release manual acceptance checklist is maintained in
+[`_docs/manual-verification.md`](manual-verification.md). It is the
+reproducible pass for the workflow, privacy boundary, export limitations,
+accessibility, responsive behavior, failure recovery, and non-goals.

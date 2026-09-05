@@ -11,9 +11,10 @@ An application skeleton for tailoring resumes and cover letters to job descripti
 - `pnpm --filter @workspace/api-server run dev` — run the API server
 - `pnpm --filter @workspace/resume-tailoring run dev` — run the React frontend
 - `pnpm run typecheck` — full typecheck across all packages
-- `pnpm run build` — typecheck + build all packages
+- `PORT=5000 BASE_PATH=/ pnpm run build` — typecheck + build all packages (or use the workflow-provided Vite variables)
 - `pnpm --filter @workspace/api-spec run codegen` — regenerate API hooks and Zod schemas from the OpenAPI spec
 - `pnpm run contracts:check` — regenerate the OpenAPI outputs and fail if committed generated clients drift from the spec
+- `_docs/manual-verification.md` — release-ready manual acceptance checklist with evidence fields
 - The product has no server database and does not require `DATABASE_URL`.
 - The API only requires the workflow-provided `PORT`; provider credentials are
   entered in the browser and kept transiently in the current tab.

@@ -116,5 +116,5 @@ This file mirrors the GitHub product issues. The order below is the dependency o
   - Dependencies: implemented UI issues #6, #11, #13, #15, #17, #20, #22–#24, #26, and #29.
 - [#44 — Audit responsive behavior across common screen sizes](https://github.com/cfornesa/resume-cover-letter-tailoring-tool/issues/44) — **Open.** Audit phone/tablet layouts, overflow, navigation, and control reachability.
   - Dependencies: implemented UI issues #6, #11, #13, #15, #17, #20, #22–#24, #26, and #29.
-- [#45 — Add the manual verification checklist](https://github.com/cfornesa/resume-cover-letter-tailoring-tool/issues/45) — **Open.** Provide observable manual acceptance steps for setup, workflow, privacy, accessibility, responsiveness, and explicit non-goals.
+- [#45 — Add the manual verification checklist](https://github.com/cfornesa/resume-cover-letter-tailoring-tool/issues/45) — **Closed / complete.** [`_docs/manual-verification.md`](manual-verification.md) provides observable, evidence-oriented acceptance steps for setup, workflow, privacy, accessibility, responsiveness, failure recovery, and explicit non-goals.
   - Dependencies: #25 and #40–#44.

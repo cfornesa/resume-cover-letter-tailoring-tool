@@ -24,7 +24,7 @@ Useful checks:
 ```sh
 pnpm test
 pnpm run typecheck
-pnpm run build
+PORT=5000 BASE_PATH=/ pnpm run build
 pnpm run contracts:check
 ```
 
@@ -32,6 +32,12 @@ pnpm run contracts:check
 `lib/api-spec/openapi.yaml` and fails if they drift. When changing the API
 contract, edit the OpenAPI document and runtime Zod/domain contracts together,
 run codegen, then run the check before committing generated files.
+
+The release-oriented manual acceptance pass is documented in
+[`_docs/manual-verification.md`](_docs/manual-verification.md). It covers clean
+setup, contract/codegen checks, intake, parsing, generation, ATS analysis,
+exports, privacy, accessibility, responsive behavior, failure recovery, and
+explicit non-goals.
 
 ## Architecture and privacy boundary
 
