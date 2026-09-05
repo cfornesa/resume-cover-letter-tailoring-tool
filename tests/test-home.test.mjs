@@ -440,6 +440,7 @@ async function installProviderMock(client, sessionId) {
         parseMode: "success",
         generateMode: "success",
         atsMode: "success",
+        atsMissingCritical: ["Kubernetes"],
         requests: [],
         releaseGenerate: null,
       };
@@ -504,7 +505,7 @@ async function installProviderMock(client, sessionId) {
         }
         return response({
           matchScore: 87,
-          missingCritical: ["Kubernetes"],
+          missingCritical: window.__providerMock.atsMissingCritical,
           missingPreferred: ["GraphQL"],
           inferredIndustryGaps: ["Fintech"],
         });
@@ -547,6 +548,78 @@ async function readProviderRequests(client, sessionId) {
     client,
     sessionId,
     `window.__providerMock?.requests ?? []`,
+  );
+}
+
+async function installDownloadMock(client, sessionId) {
+  await evaluate(
+    client,
+    sessionId,
+    `(() => {
+      window.__downloadMock = {
+        mode: "success",
+        files: [],
+      };
+      window.showSaveFilePicker = async ({ suggestedName }) => {
+        if (window.__downloadMock.mode === "cancel") {
+          throw new DOMException("The user canceled the save dialog.", "AbortError");
+        }
+        if (window.__downloadMock.mode === "failure") {
+          throw new Error("Mock save dialog unavailable");
+        }
+        return {
+          createWritable: async () => ({
+            write: async (blob) => {
+              const bytes = new Uint8Array(await blob.arrayBuffer());
+              window.__downloadMock.files.push({
+                filename: suggestedName,
+                mimeType: blob.type,
+                bytes: Array.from(bytes),
+              });
+            },
+            close: async () => {},
+          }),
+        };
+      };
+      return true;
+    })()`,
+  );
+}
+
+async function setDownloadMockMode(client, sessionId, mode) {
+  const encodedMode = JSON.stringify(mode);
+  await evaluate(
+    client,
+    sessionId,
+    `(() => {
+      if (!window.__downloadMock) throw new Error("Download mock is not installed.");
+      window.__downloadMock.mode = ${encodedMode};
+      return true;
+    })()`,
+  );
+}
+
+async function clearDownloadedFiles(client, sessionId) {
+  await evaluate(
+    client,
+    sessionId,
+    `(() => {
+      if (!window.__downloadMock) throw new Error("Download mock is not installed.");
+      window.__downloadMock.files = [];
+      return true;
+    })()`,
+  );
+}
+
+async function readDownloadedFiles(client, sessionId) {
+  return evaluate(
+    client,
+    sessionId,
+    `window.__downloadMock?.files.map((file) => ({
+      filename: file.filename,
+      mimeType: file.mimeType,
+      bytes: file.bytes,
+    })) ?? []`,
   );
 }
 
@@ -853,6 +926,268 @@ test("covers generation, ATS recovery, local association, and reload restoration
     const restoredMarkup = await readPageMarkup(client, sessionId);
     assert.equal(restoredMarkup.includes(TEST_API_KEY), false);
     assert.equal(restoredMarkup.includes(RAW_UPSTREAM_PAYLOAD), false);
+
+    // The provider key and page mock are intentionally tab-memory state, so a
+    // real reload clears both. Restore them before exercising fresh ATS
+    // reports below.
+    await installProviderMock(client, sessionId);
+    await clickTestId(client, sessionId, "link-settings");
+    await waitForTestId(client, sessionId, "input-api-key");
+    await setControlValue(client, sessionId, "input-api-key", TEST_API_KEY);
+    await clickTestId(client, sessionId, "button-save-settings");
+    await waitForPageText(client, sessionId, "Provider settings saved");
+    await clickTestId(client, sessionId, "link-back-workspace");
+    await waitForTestId(client, sessionId, "button-export-resume-markdown");
+
+    // Intercept the browser save picker rather than the network. This keeps
+    // export assertions deterministic and proves that all three formats are
+    // produced locally.
+    await installDownloadMock(client, sessionId);
+    const exportFormats = ["markdown", "pdf", "docx"];
+    const exportTypes = ["resume", "coverLetter"];
+    const expectedExportNames = {
+      resume: {
+        markdown: "tailored-resume.md",
+        pdf: "tailored-resume.pdf",
+        docx: "tailored-resume.docx",
+      },
+      coverLetter: {
+        markdown: "cover-letter.md",
+        pdf: "cover-letter.pdf",
+        docx: "cover-letter.docx",
+      },
+    };
+
+    // A critical gap gates every format and every export action. Dismissing
+    // the dialog does not write a file; acknowledging it does.
+    for (const type of exportTypes) {
+      for (const format of exportFormats) {
+        await clearDownloadedFiles(client, sessionId);
+        await clickTestId(client, sessionId, `button-export-${type}-${format}`);
+        await waitForTestId(client, sessionId, `export-gate-${type}`);
+        assert.equal(
+          await evaluate(
+            client,
+            sessionId,
+            `document.querySelector('[data-testid="button-confirm-export-override"]')?.disabled`,
+          ),
+          true,
+        );
+        assert.equal((await readDownloadedFiles(client, sessionId)).length, 0);
+
+        await clickTestId(client, sessionId, "button-cancel-export");
+        await waitForMissingTestId(client, sessionId, `export-gate-${type}`);
+
+        await clickTestId(client, sessionId, `button-export-${type}-${format}`);
+        await waitForTestId(client, sessionId, `export-gate-${type}`);
+        await clickTestId(client, sessionId, "checkbox-export-override");
+        assert.equal(
+          await evaluate(
+            client,
+            sessionId,
+            `document.querySelector('[data-testid="button-confirm-export-override"]')?.disabled`,
+          ),
+          false,
+        );
+        await clickTestId(client, sessionId, "button-confirm-export-override");
+        await waitForTestIdText(
+          client,
+          sessionId,
+          `export-feedback-${type}`,
+          `${format.toUpperCase()} downloaded`,
+        );
+
+        const files = await readDownloadedFiles(client, sessionId);
+        assert.equal(files.length, 1);
+        const file = files[0];
+        assert.equal(file.filename, expectedExportNames[type][format]);
+        assert.match(file.filename, /^[a-z0-9-]+\.(markdown|md|pdf|docx)$/);
+        const bytes = Buffer.from(file.bytes);
+        const body = bytes.toString("utf8");
+        if (format === "markdown") {
+          assert.equal(file.mimeType, "text/markdown;charset=utf-8");
+          assert.match(body, /^# (Tailored Resume|Cover Letter)\n\n/);
+          assert.match(body, /Edited generated/);
+          assert.equal(body.endsWith("\n"), true);
+        } else if (format === "pdf") {
+          assert.equal(file.mimeType, "application/pdf");
+          assert.equal(body.startsWith("%PDF-1.4"), true);
+          assert.match(body, /Edited generated/);
+          assert.match(body, /%%EOF/);
+        } else {
+          assert.equal(
+            file.mimeType,
+            "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+          );
+          assert.equal(bytes[0], 0x50);
+          assert.equal(bytes[1], 0x4b);
+          assert.match(body, /word\/document\.xml/);
+          assert.match(body, /Edited generated/);
+        }
+      }
+    }
+
+    // With no critical gaps, all formats bypass the gate for both output
+    // cards. The provider mock still only handles parse/generate/ATS calls.
+    await setProviderMockModes(client, sessionId, {
+      atsMissingCritical: [],
+    });
+    for (const type of exportTypes) {
+      await clickTestId(client, sessionId, `button-analyze-ats-${type}`);
+      await waitForTestIdText(
+        client,
+        sessionId,
+        `ats-feedback-${type}`,
+        "analysis saved",
+      );
+      for (const format of exportFormats) {
+        await clearDownloadedFiles(client, sessionId);
+        await clickTestId(client, sessionId, `button-export-${type}-${format}`);
+        await waitForTestIdText(
+          client,
+          sessionId,
+          `export-feedback-${type}`,
+          `${format.toUpperCase()} downloaded`,
+        );
+        assert.equal((await readDownloadedFiles(client, sessionId)).length, 1);
+        assert.equal(
+          (await readDownloadedFiles(client, sessionId))[0].filename,
+          expectedExportNames[type][format],
+        );
+        assert.equal(
+          await evaluate(
+            client,
+            sessionId,
+            `document.querySelector('[data-testid="export-gate-${type}"]') === null`,
+          ),
+          true,
+        );
+      }
+    }
+
+    // A save-picker failure is surfaced without mutating the draft, while an
+    // AbortError is intentionally treated as a user-canceled export.
+    await clearDownloadedFiles(client, sessionId);
+    await setDownloadMockMode(client, sessionId, "failure");
+    await clickTestId(client, sessionId, "button-export-resume-markdown");
+    await waitForTestIdText(
+      client,
+      sessionId,
+      "export-feedback-resume",
+      "MARKDOWN export failed",
+    );
+    assert.equal((await readDownloadedFiles(client, sessionId)).length, 0);
+
+    await setDownloadMockMode(client, sessionId, "cancel");
+    await clickTestId(client, sessionId, "button-export-resume-markdown");
+    await waitForTestIdText(
+      client,
+      sessionId,
+      "export-feedback-resume",
+      "Export canceled",
+    );
+    assert.equal((await readDownloadedFiles(client, sessionId)).length, 0);
+    await setDownloadMockMode(client, sessionId, "success");
+
+    // Whitespace-only generated content is rejected before a Blob is made.
+    await setControlValue(
+      client,
+      sessionId,
+      "textarea-generated-resume",
+      "   \r\n\t ",
+    );
+    await clickTestId(client, sessionId, "button-export-resume-markdown");
+    await waitForTestIdText(
+      client,
+      sessionId,
+      "export-feedback-resume",
+      "no generated content to export",
+    );
+    assert.equal((await readDownloadedFiles(client, sessionId)).length, 0);
+
+    // Markup-like and control-character content remains exportable without
+    // leaking unsafe XML/PDF syntax.
+    const malformedContent = "A <strong>fit</strong> & a team\r\n\u0000";
+    await setControlValue(
+      client,
+      sessionId,
+      "textarea-generated-resume",
+      malformedContent,
+    );
+    await clickTestId(client, sessionId, "button-save-generated-resume");
+    await waitForTestIdText(
+      client,
+      sessionId,
+      "generation-feedback-resume",
+      "edits were saved",
+    );
+    await clearDownloadedFiles(client, sessionId);
+    await clickTestId(client, sessionId, "button-export-resume-docx");
+    await waitForTestIdText(
+      client,
+      sessionId,
+      "export-feedback-resume",
+      "DOCX downloaded",
+    );
+    const malformedDocx = (await readDownloadedFiles(client, sessionId))[0];
+    assert.match(
+      Buffer.from(malformedDocx.bytes).toString("utf8"),
+      /A &lt;strong&gt;fit&lt;\/strong&gt; &amp; a team/,
+    );
+
+    // A long document is inspected in every format, including PDF pagination
+    // and the final DOCX/Markdown content marker.
+    const longContent = Array.from(
+      { length: 180 },
+      (_, index) =>
+        `Long experience entry ${index + 1}: delivered durable systems for customers`,
+    ).join("\n");
+    await setControlValue(
+      client,
+      sessionId,
+      "textarea-generated-resume",
+      longContent,
+    );
+    await clickTestId(client, sessionId, "button-save-generated-resume");
+    await waitForTestIdText(
+      client,
+      sessionId,
+      "generation-feedback-resume",
+      "edits were saved",
+    );
+
+    for (const format of exportFormats) {
+      await clearDownloadedFiles(client, sessionId);
+      await clickTestId(client, sessionId, `button-export-resume-${format}`);
+      await waitForTestIdText(
+        client,
+        sessionId,
+        "export-feedback-resume",
+        `${format.toUpperCase()} downloaded`,
+      );
+      const file = (await readDownloadedFiles(client, sessionId))[0];
+      const body = Buffer.from(file.bytes).toString("utf8");
+      assert.equal(file.filename, expectedExportNames.resume[format]);
+      assert.match(body, /Long experience entry 180/);
+      if (format === "pdf") {
+        assert.ok((body.match(/\/Type \/Page\b/g) ?? []).length >= 4);
+      }
+      if (format === "docx") {
+        assert.equal(file.bytes[0], 0x50);
+        assert.equal(file.bytes[1], 0x4b);
+        assert.match(body, /word\/document\.xml/);
+      }
+      if (format === "markdown") {
+        assert.equal(body.endsWith("\n"), true);
+      }
+    }
+
+    const exportRequests = await readProviderRequests(client, sessionId);
+    assert.equal(
+      exportRequests.some((request) => request.operation === "export"),
+      false,
+      "exports must not call a server export endpoint",
+    );
   } finally {
     await client?.close();
     await stopProcess(browser);

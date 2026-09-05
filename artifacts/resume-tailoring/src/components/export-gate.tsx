@@ -78,7 +78,11 @@ export function ExportGateDialog({
           </span>
         </label>
         <AlertDialogFooter>
-          <AlertDialogCancel disabled={busy} onClick={onCancel}>
+          <AlertDialogCancel
+            disabled={busy}
+            onClick={onCancel}
+            data-testid="button-cancel-export"
+          >
             Keep editing
           </AlertDialogCancel>
           <button
