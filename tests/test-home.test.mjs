@@ -159,23 +159,28 @@ async function launchBrowser(url, userDataDir) {
     await waitForHttp(browserEndpoint);
     const version = await (await fetch(browserEndpoint)).json();
     const client = new DevToolsClient(version.webSocketDebuggerUrl);
-    const { targetId } = await client.send("Target.createTarget", {
-      url: "about:blank",
-    });
-    const { sessionId } = await client.send("Target.attachToTarget", {
-      targetId,
-      flatten: true,
-    });
-    await client.send("Page.enable", {}, sessionId);
-    await client.send("Runtime.enable", {}, sessionId);
-    const loaded = client.waitForEvent("Page.loadEventFired", sessionId);
-    await client.send("Page.navigate", { url }, sessionId);
-    await loaded;
+    const { sessionId } = await openBrowserTab(client, url);
     return { browser, client, sessionId };
   } catch (error) {
     await stopProcess(browser);
     throw error;
   }
+}
+
+async function openBrowserTab(client, url) {
+  const { targetId } = await client.send("Target.createTarget", {
+    url: "about:blank",
+  });
+  const { sessionId } = await client.send("Target.attachToTarget", {
+    targetId,
+    flatten: true,
+  });
+  await client.send("Page.enable", {}, sessionId);
+  await client.send("Runtime.enable", {}, sessionId);
+  const loaded = client.waitForEvent("Page.loadEventFired", sessionId);
+  await client.send("Page.navigate", { url }, sessionId);
+  await loaded;
+  return { sessionId, targetId };
 }
 
 // Keep the helper local to this file so the project-level browser suite has no
@@ -385,6 +390,78 @@ async function readTextareas(client, sessionId) {
       resume: document.querySelector('[data-testid="textarea-resume"]')?.value,
       jobDescription: document.querySelector('[data-testid="textarea-job-description"]')?.value,
     })`,
+  );
+}
+
+async function waitForTextareas(client, sessionId, expected, timeout = 5_000) {
+  const deadline = Date.now() + timeout;
+  let lastValues;
+  while (Date.now() < deadline) {
+    const values = await readTextareas(client, sessionId);
+    lastValues = values;
+    if (
+      values?.resume === expected.resume &&
+      values?.jobDescription === expected.jobDescription
+    ) {
+      return values;
+    }
+    await new Promise((resolve) => setTimeout(resolve, 50));
+  }
+  throw new Error(
+    `Timed out waiting for textareas ${JSON.stringify(expected)}; last observed ${JSON.stringify(lastValues)}.`,
+  );
+}
+
+async function readWorkspaceDraft(client, sessionId) {
+  return evaluate(
+    client,
+    sessionId,
+    `import("/src/lib/indexed-db.ts").then(async ({ createLocalStore }) => {
+      const draft = await createLocalStore().getWorkspaceDraft();
+      return draft
+        ? { ...draft, revision: draft.revision }
+        : null;
+    })`,
+  );
+}
+
+async function saveWorkspaceDraftFromTab(client, sessionId, input) {
+  const encodedInput = JSON.stringify(input);
+  return evaluate(
+    client,
+    sessionId,
+    `import("/src/lib/indexed-db.ts").then(async ({ createLocalStore }) => {
+      const store = createLocalStore();
+      const current = await store.getWorkspaceDraft();
+      return store.saveWorkspaceDraft(${encodedInput}, {
+        expectedUpdatedAt: current?.updatedAt,
+        expectedRevision: current?.revision,
+      });
+    })`,
+  );
+}
+
+async function waitForWorkspaceDraft(
+  client,
+  sessionId,
+  expected,
+  timeout = 5_000,
+) {
+  const deadline = Date.now() + timeout;
+  let lastDraft;
+  while (Date.now() < deadline) {
+    const draft = await readWorkspaceDraft(client, sessionId);
+    lastDraft = draft;
+    if (
+      draft?.resumeText === expected.resumeText &&
+      draft?.jobDescriptionText === expected.jobDescriptionText
+    ) {
+      return draft;
+    }
+    await new Promise((resolve) => setTimeout(resolve, 50));
+  }
+  throw new Error(
+    `Timed out waiting for workspace draft ${JSON.stringify(expected)}; last observed ${JSON.stringify(lastDraft)}.`,
   );
 }
 
@@ -680,6 +757,217 @@ async function readDownloadedFiles(client, sessionId) {
 async function readPageMarkup(client, sessionId) {
   return evaluate(client, sessionId, "document.documentElement.outerHTML");
 }
+
+test("preserves unsaved edits while resolving a newer draft from another live tab", async () => {
+  const appPort = await getFreePort();
+  const appProcess = spawn(
+    "pnpm",
+    ["--filter", "@workspace/resume-tailoring", "run", "dev"],
+    {
+      env: {
+        ...process.env,
+        BASE_PATH: "/",
+        PORT: String(appPort),
+        NODE_ENV: "test",
+      },
+      detached: true,
+      stdio: "ignore",
+    },
+  );
+  const browserProfile = await mkdtemp(join(tmpdir(), "draft-conflict-browser-"));
+  let browser;
+  let client;
+  let firstSessionId;
+  let secondSessionId;
+
+  try {
+    const appUrl = `http://127.0.0.1:${appPort}/`;
+    await waitForHttp(appUrl);
+    ({
+      browser,
+      client,
+      sessionId: firstSessionId,
+    } = await launchBrowser(appUrl, browserProfile));
+
+    // Seed both the source record and the initial committed draft before the
+    // second tab opens, so both tabs hydrate from the same browser-local base.
+    await seedSourceRecords(client, firstSessionId);
+    await reloadPage(client, firstSessionId);
+    await waitForTestId(client, firstSessionId, "select-active-profile");
+    const initialDraft = {
+      resume: "Alex Candidate\nFrontend Engineer\nTypeScript and React",
+      jobDescription: "",
+    };
+    await waitForTextareas(client, firstSessionId, initialDraft);
+
+    ({ sessionId: secondSessionId } = await openBrowserTab(client, appUrl));
+    await waitForTestId(client, secondSessionId, "select-active-profile");
+    await waitForTextareas(client, secondSessionId, initialDraft);
+    // Hydration schedules the first local save, so let that baseline settle
+    // before the test treats a later edit as unsaved user work.
+    await new Promise((resolve) => setTimeout(resolve, 400));
+    await evaluate(
+      client,
+      secondSessionId,
+      `(() => {
+        window.__draftBroadcastMessages = [];
+        window.__draftBroadcastSpy = new BroadcastChannel("draftline-local:workspace-draft");
+        window.__draftBroadcastSpy.onmessage = (event) => {
+          window.__draftBroadcastMessages.push(event.data);
+        };
+        return typeof BroadcastChannel;
+      })()`,
+    );
+
+    // An edit in the first tab is committed through the same local-store API
+    // used by the app and reaches the idle second tab through the real
+    // BroadcastChannel path.
+    const committedFromFirstTab = {
+      resume: "Committed from the first workspace tab",
+      jobDescription: "",
+    };
+    await setTextarea(
+      client,
+      firstSessionId,
+      "textarea-resume",
+      committedFromFirstTab.resume,
+    );
+    await saveWorkspaceDraftFromTab(client, firstSessionId, {
+      resumeText: committedFromFirstTab.resume,
+      jobDescriptionText: committedFromFirstTab.jobDescription,
+    });
+    await waitForWorkspaceDraft(client, firstSessionId, {
+      resumeText: committedFromFirstTab.resume,
+      jobDescriptionText: committedFromFirstTab.jobDescription,
+    });
+    assert.ok(
+      await evaluate(
+        client,
+        secondSessionId,
+        "window.__draftBroadcastMessages.length",
+      ),
+      "the second tab must receive the committed draft snapshot",
+    );
+    await evaluate(
+      client,
+      secondSessionId,
+      "window.__draftBroadcastSpy.close(); true",
+    );
+    await waitForTextareas(client, secondSessionId, committedFromFirstTab);
+
+    // Keep the second tab's edit inside its debounce window. The direct save
+    // from the first tab represents its already-edited, committed snapshot and
+    // makes the race deterministic without waiting for the second tab to save.
+    const localEditsForNewerChoice = {
+      resume: "Unsaved edits in the second workspace tab",
+      jobDescription: "",
+    };
+    await setTextarea(
+      client,
+      secondSessionId,
+      "textarea-resume",
+      localEditsForNewerChoice.resume,
+    );
+
+    const newerSnapshot = {
+      resume: "Newer committed version from the first tab",
+      jobDescription: "",
+    };
+    await setTextarea(
+      client,
+      firstSessionId,
+      "textarea-resume",
+      newerSnapshot.resume,
+    );
+    await saveWorkspaceDraftFromTab(client, firstSessionId, {
+      resumeText: newerSnapshot.resume,
+      jobDescriptionText: newerSnapshot.jobDescription,
+    });
+    await waitForTestId(client, secondSessionId, "button-use-newer-draft");
+    assert.deepEqual(
+      await readTextareas(client, secondSessionId),
+      localEditsForNewerChoice,
+      "an incoming committed snapshot must not replace unsaved local text",
+    );
+
+    await clickTestId(
+      client,
+      secondSessionId,
+      "button-use-newer-draft",
+    );
+    await waitForMissingTestId(
+      client,
+      secondSessionId,
+      "button-use-newer-draft",
+    );
+    await waitForTextareas(client, secondSessionId, newerSnapshot);
+    const adoptedDraft = await readWorkspaceDraft(client, secondSessionId);
+    assert.equal(adoptedDraft?.resumeText, newerSnapshot.resume);
+    assert.equal(adoptedDraft?.jobDescriptionText, newerSnapshot.jobDescription);
+
+    // Repeat the conflict with the other explicit choice. This time the local
+    // text must win the compare-and-swap write after the user keeps it.
+    const localEditsToKeep = {
+      resume: "Keep these edits from the second workspace tab",
+      jobDescription: "",
+    };
+    await setTextarea(
+      client,
+      secondSessionId,
+      "textarea-resume",
+      localEditsToKeep.resume,
+    );
+    const newerSnapshotToReject = {
+      resume: "Another newer version from the first tab",
+      jobDescription: "",
+    };
+    await setTextarea(
+      client,
+      firstSessionId,
+      "textarea-resume",
+      newerSnapshotToReject.resume,
+    );
+    await saveWorkspaceDraftFromTab(client, firstSessionId, {
+      resumeText: newerSnapshotToReject.resume,
+      jobDescriptionText: newerSnapshotToReject.jobDescription,
+    });
+    await waitForTestId(client, secondSessionId, "button-keep-local-draft");
+    assert.deepEqual(
+      await readTextareas(client, secondSessionId),
+      localEditsToKeep,
+      "the conflict must preserve the second tab's unsaved text",
+    );
+
+    await clickTestId(
+      client,
+      secondSessionId,
+      "button-keep-local-draft",
+    );
+    await waitForMissingTestId(
+      client,
+      secondSessionId,
+      "button-keep-local-draft",
+    );
+    await waitForWorkspaceDraft(client, secondSessionId, {
+      resumeText: localEditsToKeep.resume,
+      jobDescriptionText: localEditsToKeep.jobDescription,
+    });
+    await waitForTextareas(client, secondSessionId, localEditsToKeep);
+    const finalDraft = await readWorkspaceDraft(client, firstSessionId);
+    assert.equal(finalDraft?.resumeText, localEditsToKeep.resume);
+    assert.equal(finalDraft?.jobDescriptionText, localEditsToKeep.jobDescription);
+  } finally {
+    await client?.close();
+    await stopProcess(browser);
+    await stopProcess(appProcess);
+    await rm(browserProfile, {
+      recursive: true,
+      force: true,
+      maxRetries: 10,
+      retryDelay: 100,
+    });
+  }
+});
 
 test("covers generation, ATS recovery, local association, and reload restoration", async () => {
   const appPort = await getFreePort();
