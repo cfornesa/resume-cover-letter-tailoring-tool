@@ -303,6 +303,74 @@ test("excludes transient Replit chat uploads while retaining real untracked file
   }
 });
 
+test("retains tracked project assets under the ignored attachment directory", async () => {
+  const projectRoot = resolve(dirname(fileURLToPath(import.meta.url)), "../..");
+  const repositoryRoot = await mkdtemp(
+    join(tmpdir(), "github-parity-tracked-attachments-"),
+  );
+  const gitInit = spawnSync("git", ["init", "--quiet"], {
+    cwd: repositoryRoot,
+    encoding: "utf8",
+  });
+
+  try {
+    assert.equal(gitInit.status, 0, gitInit.stderr);
+    await writeFile(
+      join(repositoryRoot, ".gitignore"),
+      await readFile(join(projectRoot, ".gitignore"), "utf8"),
+    );
+    await mkdir(join(repositoryRoot, "attached_assets"), { recursive: true });
+
+    const originalBytes = Buffer.from("committed project asset");
+    const changedBytes = Buffer.from("edited project asset");
+    const assetPath = join(
+      repositoryRoot,
+      "attached_assets",
+      "project-asset.txt",
+    );
+    await writeFile(assetPath, originalBytes);
+    const gitAdd = spawnSync(
+      "git",
+      ["add", "--force", "--", "attached_assets/project-asset.txt"],
+      {
+        cwd: repositoryRoot,
+        encoding: "utf8",
+      },
+    );
+    assert.equal(gitAdd.status, 0, gitAdd.stderr);
+    await writeFile(assetPath, changedBytes);
+
+    const workspace = await snapshotWorkspace(repositoryRoot);
+    const assetRepositoryPath = "attached_assets/project-asset.txt";
+
+    assert.equal(
+      workspace.files.get(assetRepositoryPath)?.bytes.equals(changedBytes),
+      true,
+    );
+
+    const comparison = compareSnapshots(workspace, {
+      files: new Map([
+        [".gitignore", workspace.files.get(".gitignore")?.sha ?? ""],
+        [assetRepositoryPath, gitBlobSha(originalBytes)],
+      ]),
+      unsupported: [],
+    });
+    assert.deepEqual(comparison.missingOnGitHub, []);
+    assert.deepEqual(comparison.mismatched, [assetRepositoryPath]);
+    assert.equal(
+      githubParityExitCode({
+        ...comparison,
+        unreadable: [...workspace.unreadable.keys()],
+        unsupported: [],
+        byteCheckFailures: [],
+      }),
+      1,
+    );
+  } finally {
+    await rm(repositoryRoot, { recursive: true, force: true });
+  }
+});
+
 test("selects the local connector outside Actions and the fetch client in Actions", async () => {
   const localCalls: unknown[][] = [];
   const localClient: GithubClient = {
