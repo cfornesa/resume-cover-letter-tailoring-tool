@@ -53,6 +53,8 @@ import {
   updateGeneration,
   updateResume as updateStoredResume,
   WorkspaceDraftConflictError,
+  getLocalStorageErrorKind,
+  type LocalStorageErrorKind,
   type WorkspaceDraft,
 } from '@/lib/indexed-db';
 import { ExportGateDialog } from '@/components/export-gate';
@@ -156,7 +158,8 @@ function Home() {
     message: string;
   }>();
   const [draftHydrated, setDraftHydrated] = useState(false);
-  const [storageError, setStorageError] = useState(false);
+  const [storageError, setStorageError] =
+    useState<LocalStorageErrorKind | false>(false);
   const [draftConflict, setDraftConflict] = useState<WorkspaceDraft>();
   const [resumeFeedback, setResumeFeedback] = useState<{
     kind: 'success' | 'error';
@@ -266,8 +269,8 @@ function Home() {
             : {}),
         });
       })
-      .catch(() => {
-        if (mounted) setStorageError(true);
+      .catch((error: unknown) => {
+        if (mounted) setStorageError(getLocalStorageErrorKind(error));
       })
       .finally(() => {
         if (mounted) {
@@ -318,7 +321,7 @@ function Home() {
           if (error instanceof WorkspaceDraftConflictError) {
             setDraftConflict(error.currentDraft);
           } else {
-            setStorageError(true);
+            setStorageError(getLocalStorageErrorKind(error));
           }
           throw error;
         });
@@ -382,8 +385,8 @@ function Home() {
         return;
       }
 
-      void applyDraftSnapshot(incomingDraft).catch(() => {
-        setStorageError(true);
+      void applyDraftSnapshot(incomingDraft).catch((error: unknown) => {
+        setStorageError(getLocalStorageErrorKind(error));
       });
     });
   }, [applyDraftSnapshot, draftHydrated]);
@@ -423,7 +426,7 @@ function Home() {
       })
       .catch((error: unknown) => {
         if (!(error instanceof WorkspaceDraftConflictError)) {
-          setStorageError(true);
+          setStorageError(getLocalStorageErrorKind(error));
         }
         throw error;
       });
@@ -564,7 +567,9 @@ function Home() {
     void persistWorkspaceDraft({
       profileId: profileId || null,
       resumeId: null,
-    }).catch(() => setStorageError(true));
+    }).catch((error: unknown) => {
+      setStorageError(getLocalStorageErrorKind(error));
+    });
   };
 
   const submitJobDescription = async () => {
@@ -883,8 +888,8 @@ function Home() {
         [type]: { kind: 'success', message: 'Your edits were saved locally.' },
       }));
       setStorageError(false);
-    } catch {
-      setStorageError(true);
+    } catch (caught) {
+      setStorageError(getLocalStorageErrorKind(caught));
       setGenerationFeedback((current) => ({
         ...current,
         [type]: {
@@ -952,8 +957,8 @@ function Home() {
         jobDescriptionText: '',
       });
       setStorageError(false);
-    } catch {
-      setStorageError(true);
+    } catch (caught) {
+      setStorageError(getLocalStorageErrorKind(caught));
     }
   };
 
@@ -1004,7 +1009,7 @@ function Home() {
       });
       setStorageError(false);
     } catch (caught) {
-      setStorageError(true);
+      setStorageError(getLocalStorageErrorKind(caught));
       setJobDescriptionFeedback({
         kind: 'error',
         message:
@@ -1055,8 +1060,8 @@ function Home() {
         jobDescriptionText: savedJobDescription.jdText,
       });
       setStorageError(false);
-    } catch {
-      setStorageError(true);
+    } catch (caught) {
+      setStorageError(getLocalStorageErrorKind(caught));
     }
   };
 
@@ -1070,8 +1075,8 @@ function Home() {
         await resetJobDescription();
       }
       setStorageError(false);
-    } catch {
-      setStorageError(true);
+    } catch (caught) {
+      setStorageError(getLocalStorageErrorKind(caught));
       setJobDescriptionFeedback({
         kind: 'error',
         message: 'The saved job description could not be deleted.',
@@ -1220,8 +1225,8 @@ function Home() {
   };
   const useNewerTabDraft = () => {
     if (!draftConflict) return;
-    void applyDraftSnapshot(draftConflict).catch(() => {
-      setStorageError(true);
+    void applyDraftSnapshot(draftConflict).catch((error: unknown) => {
+      setStorageError(getLocalStorageErrorKind(error));
     });
   };
   const keepThisTabDraft = () => {
@@ -1233,6 +1238,14 @@ function Home() {
   };
   const focusResume = () => resumeRef.current?.focus();
   const resumeDirty = resume !== savedResumeText;
+  const storageRecoveryMessage =
+    storageError === 'quota'
+      ? 'Your latest changes could not be saved because this browser’s storage is full. Free space without clearing this site’s data, then retry.'
+      : storageError === 'blocked'
+        ? 'Your latest changes could not be saved because this browser is blocking site storage. Close other workspace tabs or allow storage for this site, then retry.'
+        : storageError === 'unavailable'
+          ? 'Your latest changes could not be saved because this browser does not allow site storage. Enable site storage or use another browser, then retry.'
+          : 'Your latest changes could not be saved because of a temporary browser storage issue. Close other workspace tabs, then retry.';
   const draftStatus = storageError
     ? 'Local draft unavailable'
     : draftConflict
@@ -1285,7 +1298,7 @@ function Home() {
               aria-live="assertive"
               className="mt-4 flex flex-wrap items-center justify-between gap-3 rounded-xl border border-destructive/25 bg-destructive/5 px-4 py-3 text-sm text-destructive"
             >
-              <span>Your latest changes could not be saved in this browser.</span>
+              <span>{storageRecoveryMessage}</span>
               <button
                 type="button"
                 data-testid="button-retry-draft-save"

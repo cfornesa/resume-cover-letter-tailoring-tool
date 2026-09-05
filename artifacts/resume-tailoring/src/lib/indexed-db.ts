@@ -91,6 +91,97 @@ export class WorkspaceDraftConflictError extends Error {
   }
 }
 
+export type LocalStorageErrorKind =
+  | "quota"
+  | "blocked"
+  | "unavailable"
+  | "temporary";
+
+const localStorageErrorMessages: Record<LocalStorageErrorKind, string> = {
+  quota: "Browser storage is full.",
+  blocked: "Browser storage is blocked.",
+  unavailable: "Browser storage is unavailable.",
+  temporary: "Browser storage could not be updated.",
+};
+
+/**
+ * Storage failures are intentionally reduced to a small, user-safe set of
+ * categories. Browser exception messages can contain implementation details
+ * and vary between browsers, so callers should use `kind` instead.
+ */
+export class LocalStorageError extends Error {
+  readonly kind: LocalStorageErrorKind;
+
+  constructor(kind: LocalStorageErrorKind) {
+    super(localStorageErrorMessages[kind]);
+    this.name = "LocalStorageError";
+    this.kind = kind;
+  }
+}
+
+function errorName(error: unknown): string | undefined {
+  return typeof error === "object" &&
+    error !== null &&
+    "name" in error &&
+    typeof (error as { name?: unknown }).name === "string"
+    ? (error as { name: string }).name
+    : undefined;
+}
+
+function errorMessage(error: unknown): string {
+  return error instanceof Error ? error.message.toLowerCase() : "";
+}
+
+function errorCode(error: unknown): number | undefined {
+  return typeof error === "object" &&
+    error !== null &&
+    "code" in error &&
+    typeof (error as { code?: unknown }).code === "number"
+    ? (error as { code: number }).code
+    : undefined;
+}
+
+export function getLocalStorageErrorKind(
+  error: unknown,
+): LocalStorageErrorKind {
+  if (error instanceof LocalStorageError) return error.kind;
+
+  const name = errorName(error);
+  const message = errorMessage(error);
+  const code = errorCode(error);
+  if (
+    name === "QuotaExceededError" ||
+    name === "QuotaError" ||
+    code === 22 ||
+    code === 1014 ||
+    message.includes("quota") ||
+    message.includes("storage is full")
+  ) {
+    return "quota";
+  }
+  if (
+    name === "SecurityError" ||
+    name === "NotAllowedError" ||
+    message.includes("blocked") ||
+    message.includes("storage access")
+  ) {
+    return "blocked";
+  }
+  if (
+    name === "NotSupportedError" ||
+    message.includes("indexeddb is unavailable") ||
+    message.includes("storage is unavailable")
+  ) {
+    return "unavailable";
+  }
+  return "temporary";
+}
+
+function asLocalStorageError(error: unknown): LocalStorageError {
+  if (error instanceof LocalStorageError) return error;
+  return new LocalStorageError(getLocalStorageErrorKind(error));
+}
+
 export interface LocalStoreOptions {
   indexedDB?: IDBFactory;
   databaseName?: string;
@@ -154,7 +245,7 @@ function getIndexedDbFactory(factory?: IDBFactory): IDBFactory {
     (typeof indexedDB === "undefined" ? undefined : indexedDB);
 
   if (!browserIndexedDb) {
-    throw new Error("IndexedDB is unavailable in this browser.");
+    throw new LocalStorageError("unavailable");
   }
 
   return browserIndexedDb;
@@ -164,7 +255,7 @@ function requestResult<T>(request: IDBRequest<T>): Promise<T> {
   return new Promise((resolve, reject) => {
     request.onsuccess = () => resolve(request.result);
     request.onerror = () =>
-      reject(request.error ?? new Error("IndexedDB request failed."));
+      reject(asLocalStorageError(request.error));
   });
 }
 
@@ -210,9 +301,9 @@ function openDatabase(
     };
     request.onsuccess = () => resolve(request.result);
     request.onerror = () =>
-      reject(request.error ?? new Error("Could not open local storage."));
+      reject(asLocalStorageError(request.error));
     request.onblocked = () =>
-      reject(new Error("Local storage is blocked by another browser tab."));
+      reject(new LocalStorageError("blocked"));
   });
 }
 
@@ -230,19 +321,15 @@ function runTransaction<T>(
       transaction = database.transaction(storeNames, mode);
       result = operation(transaction);
     } catch (error) {
-      reject(error);
+      reject(asLocalStorageError(error));
       return;
     }
 
     transaction.oncomplete = () => resolve(result);
     transaction.onerror = () =>
-      reject(
-        transaction.error ?? new Error("IndexedDB transaction failed."),
-      );
+      reject(asLocalStorageError(transaction.error));
     transaction.onabort = () =>
-      reject(
-        transaction.error ?? new Error("IndexedDB transaction was aborted."),
-      );
+      reject(asLocalStorageError(transaction.error));
   });
 }
 
@@ -766,7 +853,7 @@ export function createLocalStore(options: LocalStoreOptions = {}): LocalStore {
         store.put(draft);
       };
       request.onerror = () => {
-        rejectOnce(request.error ?? new Error("IndexedDB request failed."));
+        rejectOnce(asLocalStorageError(request.error));
         transaction.abort();
       };
       transaction.oncomplete = () => {
@@ -789,17 +876,13 @@ export function createLocalStore(options: LocalStoreOptions = {}): LocalStore {
           }
           resolve(draft);
         } else {
-          rejectOnce(new Error("IndexedDB draft write did not complete."));
+          rejectOnce(new LocalStorageError("temporary"));
         }
       };
       transaction.onerror = () =>
-        rejectOnce(
-          transaction.error ?? new Error("IndexedDB transaction failed."),
-        );
+        rejectOnce(asLocalStorageError(transaction.error));
       transaction.onabort = () =>
-        rejectOnce(
-          transaction.error ?? new Error("IndexedDB transaction was aborted."),
-        );
+        rejectOnce(asLocalStorageError(transaction.error));
     });
   };
 
