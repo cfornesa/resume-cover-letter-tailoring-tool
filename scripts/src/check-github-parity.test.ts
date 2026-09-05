@@ -1,6 +1,13 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import {
+  chmod,
+  mkdir,
+  mkdtemp,
+  readFile,
+  rm,
+  writeFile,
+} from "node:fs/promises";
 import { test } from "node:test";
 import { dirname, join, resolve } from "node:path";
 import { tmpdir } from "node:os";
@@ -25,6 +32,84 @@ import {
 
 const repository = { owner: "owner", name: "repository" };
 
+type CiWrapperResult = {
+  status: number | null;
+  output: string;
+  forwardedArguments: string[];
+};
+
+async function runCiWrapper(
+  argumentsToForward: string[],
+  githubSha?: string,
+): Promise<CiWrapperResult> {
+  const projectRoot = resolve(dirname(fileURLToPath(import.meta.url)), "../..");
+  const packageJson = JSON.parse(
+    await readFile(join(projectRoot, "package.json"), "utf8"),
+  ) as { scripts: { "github:parity:ci": string } };
+  const fakePnpmRoot = await mkdtemp(join(tmpdir(), "github-parity-ci-"));
+  const fakePnpm = join(fakePnpmRoot, "pnpm");
+  const forwardedArgumentsPath = join(fakePnpmRoot, "arguments");
+
+  await writeFile(
+    fakePnpm,
+    [
+      "#!/bin/sh",
+      'printf "%s\\n" "$@" > "$FAKE_PNPM_ARGUMENTS"',
+      "",
+    ].join("\n"),
+  );
+  await chmod(fakePnpm, 0o755);
+
+  try {
+    const shellQuote = (value: string): string =>
+      `'${value.replaceAll("'", "'\\''")}'`;
+    const result = spawnSync(
+      "sh",
+      [
+        "-c",
+        [
+          packageJson.scripts["github:parity:ci"],
+          ...argumentsToForward.map(shellQuote),
+        ].join(" "),
+      ],
+      {
+        cwd: projectRoot,
+        encoding: "utf8",
+        env: {
+          ...process.env,
+          GITHUB_SHA: githubSha ?? "",
+          FAKE_PNPM_ARGUMENTS: forwardedArgumentsPath,
+          PATH: `${fakePnpmRoot}:${process.env.PATH ?? ""}`,
+        },
+      },
+    );
+
+    let forwardedArguments: string[] = [];
+    try {
+      forwardedArguments = (await readFile(forwardedArgumentsPath, "utf8"))
+        .trimEnd()
+        .split("\n");
+    } catch (error) {
+      if (
+        !error ||
+        typeof error !== "object" ||
+        !("code" in error) ||
+        error.code !== "ENOENT"
+      ) {
+        throw error;
+      }
+    }
+
+    return {
+      status: result.status,
+      output: `${result.stdout}${result.stderr}`,
+      forwardedArguments,
+    };
+  } finally {
+    await rm(fakePnpmRoot, { recursive: true, force: true });
+  }
+}
+
 async function temporaryRepository(): Promise<string> {
   const repositoryRoot = await mkdtemp(
     join(tmpdir(), "github-parity-workflow-"),
@@ -34,6 +119,48 @@ async function temporaryRepository(): Promise<string> {
   });
   return repositoryRoot;
 }
+
+test("the CI parity wrapper requires GITHUB_SHA before invoking parity", async () => {
+  const result = await runCiWrapper([]);
+
+  assert.equal(result.status, 2);
+  assert.match(result.output, /GITHUB_SHA is required in CI/);
+  assert.deepEqual(result.forwardedArguments, []);
+});
+
+test("the CI parity wrapper forwards supported options and keeps GITHUB_SHA authoritative", async () => {
+  const result = await runCiWrapper(
+    [
+      "--",
+      "--repo",
+      "owner/repository",
+      "--summary",
+      "summary.md",
+      "--entrypoint",
+      "artifacts/resume-tailoring/index.html",
+      "--ref",
+      "caller-selected-ref",
+    ],
+    "ci-commit-sha",
+  );
+
+  assert.equal(result.status, 0);
+  assert.deepEqual(result.forwardedArguments, [
+    "run",
+    "github:parity",
+    "--",
+    "--repo",
+    "owner/repository",
+    "--summary",
+    "summary.md",
+    "--entrypoint",
+    "artifacts/resume-tailoring/index.html",
+    "--ref",
+    "caller-selected-ref",
+    "--ref",
+    "ci-commit-sha",
+  ]);
+});
 
 function connectorFor(response: {
   ok: boolean;
