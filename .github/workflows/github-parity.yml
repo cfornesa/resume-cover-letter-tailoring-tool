@@ -39,4 +39,6 @@ jobs:
       - name: Verify workspace parity
         env:
           GITHUB_TOKEN: ${{ github.token }}
-        run: pnpm run github:parity:ci
+        run: |
+          test -n "$GITHUB_STEP_SUMMARY"
+          pnpm run github:parity:ci

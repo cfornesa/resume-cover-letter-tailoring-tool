@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import { lstat, readFile, readlink } from "node:fs/promises";
+import { appendFile, lstat, readFile, readlink } from "node:fs/promises";
 import { dirname, isAbsolute, relative, resolve, sep } from "node:path";
 import { spawnSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
@@ -43,6 +43,7 @@ type Options = {
   repository: Repository;
   ref: string;
   entrypoints: string[];
+  summaryPath?: string;
 };
 
 export type GithubClient = Pick<ReplitConnectors, "proxy">;
@@ -92,6 +93,7 @@ function usage(): string {
     `  --repo <owner/name>       Repository (default: ${DEFAULT_REPOSITORY})`,
     `  --ref <branch-or-sha>     GitHub ref (default: ${DEFAULT_REF})`,
     "  --entrypoint <path>       Exact byte-check path; may be repeated",
+    "  --summary <path>          GitHub Actions step summary file",
     "  --help                    Show this help",
   ].join("\n");
 }
@@ -130,6 +132,7 @@ function parseOptions(argv: string[]): Options | null {
   let repository = parseRepository(DEFAULT_REPOSITORY);
   let ref = DEFAULT_REF;
   const entrypoints: string[] = [];
+  let summaryPath: string | undefined;
 
   for (let index = 0; index < argv.length; index += 1) {
     const argument = argv[index];
@@ -151,6 +154,10 @@ function parseOptions(argv: string[]): Options | null {
         );
         index += 1;
         break;
+      case "--summary":
+        summaryPath = requireValue(argv, index, "--summary");
+        index += 1;
+        break;
       default:
         throw new UsageError(`Unknown option "${argument}".\n\n${usage()}`);
     }
@@ -164,6 +171,7 @@ function parseOptions(argv: string[]): Options | null {
     repository,
     ref,
     entrypoints: entrypoints.length > 0 ? entrypoints : DEFAULT_ENTRYPOINTS,
+    summaryPath,
   };
 }
 
@@ -444,14 +452,80 @@ function printByteChecks(checks: ByteCheck[]): void {
   }
 }
 
-export function compareSnapshots(
-  workspace: WorkspaceSnapshot,
-  remote: RemoteSnapshot,
-): {
+export type SnapshotComparison = {
   missingOnGitHub: string[];
   extraOnGitHub: string[];
   mismatched: string[];
-} {
+};
+
+export type GithubParitySummary = SnapshotComparison & {
+  unreadable: string[];
+  unsupported: string[];
+  byteCheckFailures: string[];
+};
+
+function summaryPath(path: string): string {
+  return path
+    .replaceAll(/[\u0000-\u001f\u007f]/g, " ")
+    .replaceAll("\\", "\\\\")
+    .replaceAll("`", "\\`");
+}
+
+function summaryList(title: string, paths: string[]): string {
+  const uniquePaths = [...new Set(paths)].sort();
+  if (uniquePaths.length === 0) {
+    return `### ${title}\n\n_None._`;
+  }
+
+  return [
+    `### ${title} (${uniquePaths.length})`,
+    "",
+    ...uniquePaths.map((path) => `- \`${summaryPath(path)}\``),
+  ].join("\n");
+}
+
+export function formatGithubSummary(report: GithubParitySummary): string {
+  const hasDifferences =
+    report.missingOnGitHub.length > 0 ||
+    report.extraOnGitHub.length > 0 ||
+    report.mismatched.length > 0 ||
+    report.unreadable.length > 0 ||
+    report.unsupported.length > 0 ||
+    report.byteCheckFailures.length > 0;
+
+  return [
+    "## GitHub parity",
+    hasDifferences ? "**Result: failed**" : "**Result: passed**",
+    "",
+    summaryList("Missing on GitHub", report.missingOnGitHub),
+    summaryList("Extra in GitHub", report.extraOnGitHub),
+    summaryList("Mismatched Git blob SHAs", report.mismatched),
+    summaryList("Unreadable workspace paths", report.unreadable),
+    summaryList("Unsupported GitHub tree entries", report.unsupported),
+    summaryList("Byte-check failures", report.byteCheckFailures),
+    "",
+  ].join("\n\n");
+}
+
+async function publishGithubSummary(
+  summaryPath: string | undefined,
+  summary: string,
+): Promise<void> {
+  if (!summaryPath) {
+    return;
+  }
+
+  try {
+    await appendFile(summaryPath, summary, "utf8");
+  } catch {
+    console.error("Unable to write the GitHub Actions job summary.");
+  }
+}
+
+export function compareSnapshots(
+  workspace: WorkspaceSnapshot,
+  remote: RemoteSnapshot,
+): SnapshotComparison {
   const missingOnGitHub: string[] = [];
   const mismatched: string[] = [];
   for (const [path, localFile] of workspace.files) {
@@ -509,6 +583,17 @@ async function run(options: Options): Promise<number> {
     workspace.unreadable.size > 0 ||
     remote.unsupported.length > 0 ||
     byteChecks.some((check) => !check.ok);
+  await publishGithubSummary(
+    options.summaryPath ?? process.env.GITHUB_STEP_SUMMARY,
+    formatGithubSummary({
+      ...comparison,
+      unreadable: [...workspace.unreadable.keys()],
+      unsupported: remote.unsupported,
+      byteCheckFailures: byteChecks
+        .filter((check) => !check.ok)
+        .map((check) => check.path),
+    }),
+  );
   if (hasDifferences) {
     console.log(
       "\nParity check failed. Resolve every reported path, then run the command again.",

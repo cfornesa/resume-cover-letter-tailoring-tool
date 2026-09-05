@@ -9,6 +9,7 @@ import {
   compareSnapshots,
   createGithubClient,
   decodeBase64Content,
+  formatGithubSummary,
   gitBlobSha,
   snapshotRemote,
   type GithubClient,
@@ -147,6 +148,27 @@ test("compares missing, extra, and mismatched paths", () => {
     extraOnGitHub: ["remote-only.txt"],
     mismatched: ["changed.txt"],
   });
+});
+
+test("formats every drift category as a path-only Actions summary", () => {
+  const summary = formatGithubSummary({
+    missingOnGitHub: ["local-only.txt"],
+    extraOnGitHub: ["remote-only.txt"],
+    mismatched: ["changed.txt"],
+    unreadable: ["unreadable.txt"],
+    unsupported: ["submodule"],
+    byteCheckFailures: ["artifacts/index.html"],
+  });
+
+  assert.match(summary, /\*\*Result: failed\*\*/);
+  assert.match(summary, /### Missing on GitHub \(1\)/);
+  assert.match(summary, /### Extra in GitHub \(1\)/);
+  assert.match(summary, /### Mismatched Git blob SHAs \(1\)/);
+  assert.match(summary, /### Unreadable workspace paths \(1\)/);
+  assert.match(summary, /### Byte-check failures \(1\)/);
+  assert.match(summary, /`local-only\.txt`/);
+  assert.match(summary, /`artifacts\/index\.html`/);
+  assert.doesNotMatch(summary, /Bearer|Authorization|ci-token|X-GitHub-Api-Version/);
 });
 
 test("calculates the Git blob SHA with the blob header", () => {
