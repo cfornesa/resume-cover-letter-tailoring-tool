@@ -330,6 +330,40 @@ test("persists and updates related profiles, resumes, JDs, and generations", asy
   assert.equal(await store.getGeneration(generation.id), undefined);
 });
 
+test("deleting a generation does not change the active workspace draft", async () => {
+  const store = makeStore();
+  const profile = await store.createProfile({
+    name: "Generation Delete Profile",
+    skills: [],
+    workHistory: [],
+    achievements: [],
+    education: [],
+  });
+  const job = await store.createJobDescription({
+    jdText: "A saved role",
+    parsedResult,
+  });
+  const generation = await store.createGeneration({
+    profileId: profile.id,
+    jdId: job.id,
+    type: "resume",
+    content: "A generated resume",
+  });
+  const draft = await store.saveWorkspaceDraft({
+    profileId: profile.id,
+    resumeId: null,
+    jdId: job.id,
+    resumeText: generation.content,
+    jobDescriptionText: job.jdText,
+  });
+
+  await store.deleteGeneration(generation.id);
+
+  assert.equal(await store.getGeneration(generation.id), undefined);
+  const { revision: _revision, ...draftValues } = draft;
+  assert.deepEqual(await store.getWorkspaceDraft(), draftValues);
+});
+
 test("restores data through a new store instance and cascades parent deletes", async () => {
   const indexedDB = new FakeIndexedDB();
   const options = {

@@ -1455,6 +1455,63 @@ test("covers generation, ATS recovery, local association, and reload restoration
       `document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true })); true`,
     );
     await waitForMissingTestId(client, sessionId, "library-dialog");
+
+    // Copy a saved generated result into the active workspace, then delete only
+    // its library record. The draft must survive both the confirmation flow and
+    // a subsequent page reload.
+    await clickTestId(client, sessionId, "library-tab-generations");
+    const generatedResumeId = await evaluate(
+      client,
+      sessionId,
+      `import("/src/lib/indexed-db.ts").then(async ({ createLocalStore }) =>
+        (await createLocalStore().listGenerations()).find(({ type }) => type === "resume")?.id
+      )`,
+    );
+    assert.ok(generatedResumeId);
+    const generatedResumeUseTestId = `button-use-generation-${generatedResumeId}`;
+    const generatedResumeDeleteTestId = `button-delete-generation-${generatedResumeId}`;
+    await waitForTestId(client, sessionId, generatedResumeUseTestId);
+    await clickTestId(client, sessionId, generatedResumeUseTestId);
+    await waitForTestId(client, sessionId, "link-back-workspace");
+    await clickTestId(client, sessionId, "link-back-workspace");
+    await waitForTestId(client, sessionId, "textarea-resume");
+
+    const workspaceBeforeGenerationDelete = await readTextareas(client, sessionId);
+    assert.equal(workspaceBeforeGenerationDelete.resume, longContent);
+    assert.equal(workspaceBeforeGenerationDelete.jobDescription, jobDescription);
+
+    await clickTestId(client, sessionId, "link-library");
+    await waitForTestId(client, sessionId, "button-new-profile");
+    await clickTestId(client, sessionId, "library-tab-generations");
+    await waitForTestId(client, sessionId, generatedResumeDeleteTestId);
+    await clickTestId(client, sessionId, generatedResumeDeleteTestId);
+    await waitForTestIdText(
+      client,
+      sessionId,
+      "library-dialog",
+      "This removes only this generated result",
+    );
+    await clickTestId(client, sessionId, "button-confirm-delete");
+    await waitForMissingTestId(client, sessionId, "library-dialog");
+    await waitForMissingTestId(client, sessionId, generatedResumeDeleteTestId);
+    assert.equal(
+      await evaluate(
+        client,
+        sessionId,
+        `Boolean(document.querySelector('[aria-label="Delete cover letter for Alex Candidate"]'))`,
+      ),
+      true,
+      "deleting one generated result must keep the other saved result",
+    );
+
+    await clickTestId(client, sessionId, "link-back-workspace");
+    await waitForTestId(client, sessionId, "textarea-resume");
+    assert.deepEqual(await readTextareas(client, sessionId), workspaceBeforeGenerationDelete);
+    await reloadPage(client, sessionId, {
+      resumeText: workspaceBeforeGenerationDelete.resume,
+      jobDescriptionText: workspaceBeforeGenerationDelete.jobDescription,
+    });
+    assert.deepEqual(await readTextareas(client, sessionId), workspaceBeforeGenerationDelete);
   } finally {
     await client?.close();
     await stopProcess(browser);
