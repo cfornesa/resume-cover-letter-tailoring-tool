@@ -134,6 +134,18 @@ function safeProviderErrorMessage(
   return fallback;
 }
 
+type StorageRecoveryCategory =
+  | 'draft'
+  | 'resume'
+  | 'jobDescription'
+  | 'generation';
+
+type StorageRecoveryAction = {
+  category: StorageRecoveryCategory;
+  label: string;
+  retry: () => Promise<void>;
+};
+
 function Home() {
   const [resume, setResume] = useState('');
   const [resumeId, setResumeId] = useState<string>();
@@ -174,6 +186,7 @@ function Home() {
   const [draftHydrated, setDraftHydrated] = useState(false);
   const [storageError, setStorageError] =
     useState<LocalStorageErrorKind | false>(false);
+  const [storageRetryLabel, setStorageRetryLabel] = useState<string>();
   const [draftConflict, setDraftConflict] = useState<WorkspaceDraft>();
   const [resumeFeedback, setResumeFeedback] = useState<{
     kind: 'success' | 'error';
@@ -213,6 +226,12 @@ function Home() {
   const draftSaveTimerRef = useRef<number | null>(null);
   const draftSaveInFlightRef = useRef<Promise<void> | null>(null);
   const draftPersistenceQueueRef = useRef<Promise<void>>(Promise.resolve());
+  const storageRecoveryRef = useRef<StorageRecoveryAction | undefined>(
+    undefined,
+  );
+  const retryDraftSaveRef = useRef<() => Promise<void>>(() =>
+    Promise.resolve(),
+  );
   const requestedDraftVersionRef = useRef(0);
   const persistedDraftVersionRef = useRef(0);
   const persistedDraftRef = useRef<WorkspaceDraft | undefined>(undefined);
@@ -230,6 +249,32 @@ function Home() {
   const coverLetterGenerationMutation = useGenerateContent();
   const resumeAtsMutation = useCheckAts();
   const coverLetterAtsMutation = useCheckAts();
+
+  const retainStorageRecovery = (
+    error: unknown,
+    action: StorageRecoveryAction,
+  ) => {
+    storageRecoveryRef.current = action;
+    setStorageRetryLabel(action.label);
+    setStorageError(getLocalStorageErrorKind(error));
+  };
+
+  const clearStorageRecovery = (category: StorageRecoveryCategory) => {
+    const action = storageRecoveryRef.current;
+    if (action && action.category !== category) return;
+    storageRecoveryRef.current = undefined;
+    setStorageRetryLabel(undefined);
+    setStorageError(false);
+  };
+
+  const retryStorageOperation = async () => {
+    const action = storageRecoveryRef.current;
+    try {
+      await (action?.retry ?? (() => retryDraftSaveRef.current()))();
+    } catch {
+      // The failed operation updates the recovery state with its latest error.
+    }
+  };
 
   useEffect(() => {
     let mounted = true;
@@ -292,7 +337,13 @@ function Home() {
         });
       })
       .catch((error: unknown) => {
-        if (mounted) setStorageError(getLocalStorageErrorKind(error));
+        if (mounted) {
+          retainStorageRecovery(error, {
+            category: 'draft',
+            label: 'Retry draft save',
+            retry: () => retryDraftSaveRef.current(),
+          });
+        }
       })
       .finally(() => {
         if (mounted) {
@@ -336,14 +387,18 @@ function Home() {
             persistedDraftVersionRef.current = requestedVersion;
           }
           setDraftConflict(undefined);
-          setStorageError(false);
+          clearStorageRecovery('draft');
           return saved;
         })
         .catch((error: unknown) => {
           if (error instanceof WorkspaceDraftConflictError) {
             setDraftConflict(error.currentDraft);
           } else {
-            setStorageError(getLocalStorageErrorKind(error));
+            retainStorageRecovery(error, {
+              category: 'draft',
+              label: 'Retry draft save',
+              retry: () => retryDraftSaveRef.current(),
+            });
           }
           throw error;
         });
@@ -384,7 +439,7 @@ function Home() {
     setJobDescription(savedJobDescription?.jdText ?? draft.jobDescriptionText);
     setParsedJobDescription(savedJobDescription?.parsedResult);
     setDraftConflict(undefined);
-    setStorageError(false);
+    clearStorageRecovery('draft');
   }, []);
 
   useEffect(() => {
@@ -408,7 +463,11 @@ function Home() {
       }
 
       void applyDraftSnapshot(incomingDraft).catch((error: unknown) => {
-        setStorageError(getLocalStorageErrorKind(error));
+        retainStorageRecovery(error, {
+          category: 'draft',
+          label: 'Retry draft save',
+          retry: () => retryDraftSaveRef.current(),
+        });
       });
     });
   }, [applyDraftSnapshot, draftHydrated]);
@@ -444,11 +503,15 @@ function Home() {
       requestedVersion,
     )
       .then(() => {
-        setStorageError(false);
+        clearStorageRecovery('draft');
       })
       .catch((error: unknown) => {
         if (!(error instanceof WorkspaceDraftConflictError)) {
-          setStorageError(getLocalStorageErrorKind(error));
+          retainStorageRecovery(error, {
+            category: 'draft',
+            label: 'Retry draft save',
+            retry: () => retryDraftSaveRef.current(),
+          });
         }
         throw error;
       });
@@ -468,6 +531,8 @@ function Home() {
     );
     return savePromise;
   }, [persistWorkspaceDraft]);
+
+  retryDraftSaveRef.current = flushDraft;
 
   useEffect(() => {
     if (!draftHydrated) return;
@@ -590,7 +655,11 @@ function Home() {
       profileId: profileId || null,
       resumeId: null,
     }).catch((error: unknown) => {
-      setStorageError(getLocalStorageErrorKind(error));
+      retainStorageRecovery(error, {
+        category: 'draft',
+        label: 'Retry profile save',
+        retry: () => retryDraftSaveRef.current(),
+      });
     });
   };
 
@@ -636,6 +705,7 @@ function Home() {
     fixtureParseAbortRef.current = fixtureAbortController;
     setFixtureParsePending(Boolean(fixtureSettings));
 
+    let localSaveRetry: StorageRecoveryAction | undefined;
     try {
       const response: unknown = fixtureSettings
         ? await requestProviderFixture(
@@ -649,36 +719,60 @@ function Home() {
       if (parseAttemptRef.current !== attempt) return;
 
       const normalizedResult = ParsedJobDescriptionSchema.parse(response);
-      const saved = jobDescriptionId
-        ? await updateStoredJobDescription(jobDescriptionId, {
-            jdText: parsedRequest.data.jdText,
-            parsedResult: normalizedResult,
-          })
-        : await createJobDescription({
-            jdText: parsedRequest.data.jdText,
-            parsedResult: normalizedResult,
-          });
-      if (parseAttemptRef.current !== attempt) return;
+      let savedJobDescription:
+        | Awaited<ReturnType<typeof createJobDescription>>
+        | undefined;
+      const saveParsedJobDescription = async () => {
+        const saved = savedJobDescription
+          ? await updateStoredJobDescription(savedJobDescription.id, {
+              jdText: parsedRequest.data.jdText,
+              parsedResult: normalizedResult,
+            })
+          : jobDescriptionId
+            ? await updateStoredJobDescription(jobDescriptionId, {
+                jdText: parsedRequest.data.jdText,
+                parsedResult: normalizedResult,
+              })
+            : await createJobDescription({
+                jdText: parsedRequest.data.jdText,
+                parsedResult: normalizedResult,
+              });
+        savedJobDescription = saved;
 
-      setJobDescription(saved.jdText);
-      setJobDescriptionId(saved.id);
-      setParsedJobDescription(saved.parsedResult);
-      setJobDescriptionHistory((current) => [
-        saved,
-        ...current.filter((item) => item.id !== saved.id),
-      ]);
-      requestedDraftVersionRef.current += 1;
-      await persistWorkspaceDraft({
-        jdId: saved.id,
-        jobDescriptionText: saved.jdText,
-      });
-      setStorageError(false);
-      setJobDescriptionFeedback({
-        kind: 'success',
-        message: 'Job description parsed and saved in this browser.',
-      });
+        setJobDescription(saved.jdText);
+        setJobDescriptionId(saved.id);
+        setParsedJobDescription(saved.parsedResult);
+        setJobDescriptionHistory((current) => [
+          saved,
+          ...current.filter((item) => item.id !== saved.id),
+        ]);
+        requestedDraftVersionRef.current += 1;
+        await persistWorkspaceDraft({
+          jdId: saved.id,
+          jobDescriptionText: saved.jdText,
+        });
+        clearStorageRecovery('jobDescription');
+        setJobDescriptionFeedback({
+          kind: 'success',
+          message: 'Job description parsed and saved in this browser.',
+        });
+      };
+      localSaveRetry = {
+        category: 'jobDescription',
+        label: 'Retry job description save',
+        retry: saveParsedJobDescription,
+      };
+      await saveParsedJobDescription();
     } catch (caught) {
       if (parseAttemptRef.current !== attempt) return;
+      if (localSaveRetry) {
+        retainStorageRecovery(caught, localSaveRetry);
+        setJobDescriptionFeedback({
+          kind: 'error',
+          message: 'The job description could not be saved in this browser.',
+        });
+        return;
+      }
       setJobDescriptionFeedback({
         kind: 'error',
         message: safeProviderErrorMessage(
@@ -784,6 +878,7 @@ function Home() {
         ? resumeGenerationMutation
         : coverLetterGenerationMutation;
 
+    let localSaveRetry: StorageRecoveryAction | undefined;
     try {
       const response: unknown = fixtureSettings
         ? await requestProviderFixture('generate', parsedRequest.data)
@@ -795,30 +890,61 @@ function Home() {
       if (normalized.type !== type) {
         throw new Error('The provider returned a different draft type.');
       }
-      const record = await createGeneration({
-        profileId: profile.id,
-        jdId: jobDescriptionId,
-        type,
-        content: normalized.content,
-      });
-      if (generationAttemptRef.current[type] !== attempt) return;
-      setGenerations((current) => [record, ...current]);
-      setGeneratedDrafts((current) => ({ ...current, [type]: record.content }));
-      setAtsFeedback((current) => {
-        const next = { ...current };
-        delete next[type];
-        return next;
-      });
-      setGenerationFeedback((current) => ({
-        ...current,
-        [type]: {
-          kind: 'success',
-          message: `${type === 'resume' ? 'Tailored resume' : 'Cover letter'} saved in this browser.`,
-        },
-      }));
-      setStorageError(false);
+      let savedGeneration:
+        | Awaited<ReturnType<typeof createGeneration>>
+        | undefined;
+      const saveGeneratedRecord = async () => {
+        const record =
+          savedGeneration ??
+          (await createGeneration({
+            profileId: profile.id,
+            jdId: jobDescriptionId,
+            type,
+            content: normalized.content,
+          }));
+        savedGeneration = record;
+        if (generationAttemptRef.current[type] !== attempt) return;
+        setGenerations((current) => [
+          record,
+          ...current.filter((item) => item.id !== record.id),
+        ]);
+        setGeneratedDrafts((current) => ({
+          ...current,
+          [type]: record.content,
+        }));
+        setAtsFeedback((current) => {
+          const next = { ...current };
+          delete next[type];
+          return next;
+        });
+        setGenerationFeedback((current) => ({
+          ...current,
+          [type]: {
+            kind: 'success',
+            message: `${type === 'resume' ? 'Tailored resume' : 'Cover letter'} saved in this browser.`,
+          },
+        }));
+        clearStorageRecovery('generation');
+      };
+      localSaveRetry = {
+        category: 'generation',
+        label: `Retry save ${type === 'resume' ? 'tailored resume' : 'cover letter'}`,
+        retry: saveGeneratedRecord,
+      };
+      await saveGeneratedRecord();
     } catch (caught) {
       if (generationAttemptRef.current[type] !== attempt) return;
+      if (localSaveRetry) {
+        retainStorageRecovery(caught, localSaveRetry);
+        setGenerationFeedback((current) => ({
+          ...current,
+          [type]: {
+            kind: 'error',
+            message: 'This draft could not be saved in this browser.',
+          },
+        }));
+        return;
+      }
       setGenerationFeedback((current) => ({
         ...current,
         [type]: {
@@ -915,6 +1041,7 @@ function Home() {
     const mutation =
       type === 'resume' ? resumeAtsMutation : coverLetterAtsMutation;
 
+    let localSaveRetry: StorageRecoveryAction | undefined;
     try {
       const response: unknown = fixtureSettings
         ? await requestProviderFixture('ats-check', parsedRequest.data)
@@ -923,21 +1050,40 @@ function Home() {
           });
       if (atsAttemptRef.current[type] !== attempt) return;
       const report = AtsReportSchema.parse(response);
-      const saved = await updateGeneration(record.id, { atsReport: report });
-      if (atsAttemptRef.current[type] !== attempt) return;
-      setGenerations((current) =>
-        current.map((item) => (item.id === saved.id ? saved : item)),
-      );
-      setAtsFeedback((current) => ({
-        ...current,
-        [type]: {
-          kind: 'success',
-          message: 'ATS analysis saved with this draft in your browser.',
-        },
-      }));
-      setStorageError(false);
+      const saveAtsReport = async () => {
+        const saved = await updateGeneration(record.id, { atsReport: report });
+        if (atsAttemptRef.current[type] !== attempt) return;
+        setGenerations((current) =>
+          current.map((item) => (item.id === saved.id ? saved : item)),
+        );
+        setAtsFeedback((current) => ({
+          ...current,
+          [type]: {
+            kind: 'success',
+            message: 'ATS analysis saved with this draft in your browser.',
+          },
+        }));
+        clearStorageRecovery('generation');
+      };
+      localSaveRetry = {
+        category: 'generation',
+        label: `Retry save ${type === 'resume' ? 'resume' : 'cover letter'} analysis`,
+        retry: saveAtsReport,
+      };
+      await saveAtsReport();
     } catch (caught) {
       if (atsAttemptRef.current[type] !== attempt) return;
+      if (localSaveRetry) {
+        retainStorageRecovery(caught, localSaveRetry);
+        setAtsFeedback((current) => ({
+          ...current,
+          [type]: {
+            kind: 'error',
+            message: 'The ATS analysis could not be saved in this browser.',
+          },
+        }));
+        return;
+      }
       setAtsFeedback((current) => ({
         ...current,
         [type]: {
@@ -960,22 +1106,32 @@ function Home() {
     const record = generationRecord(type);
     const content = generatedDrafts[type]?.trim();
     if (!record || !content) return;
+    const retry: StorageRecoveryAction = {
+      category: 'generation',
+      label: `Retry save ${type === 'resume' ? 'resume' : 'cover letter'} edits`,
+      retry: async () => {
+        const saved = await updateGeneration(record.id, {
+          content,
+          atsReport: record.content === content ? record.atsReport : undefined,
+        });
+        setGenerations((current) =>
+          current.map((item) => (item.id === saved.id ? saved : item)),
+        );
+        setGeneratedDrafts((current) => ({
+          ...current,
+          [type]: saved.content,
+        }));
+        setGenerationFeedback((current) => ({
+          ...current,
+          [type]: { kind: 'success', message: 'Your edits were saved locally.' },
+        }));
+        clearStorageRecovery('generation');
+      },
+    };
     try {
-      const saved = await updateGeneration(record.id, {
-        content,
-        atsReport: record.content === content ? record.atsReport : undefined,
-      });
-      setGenerations((current) =>
-        current.map((item) => (item.id === saved.id ? saved : item)),
-      );
-      setGeneratedDrafts((current) => ({ ...current, [type]: saved.content }));
-      setGenerationFeedback((current) => ({
-        ...current,
-        [type]: { kind: 'success', message: 'Your edits were saved locally.' },
-      }));
-      setStorageError(false);
+      await retry.retry();
     } catch (caught) {
-      setStorageError(getLocalStorageErrorKind(caught));
+      retainStorageRecovery(caught, retry);
       setGenerationFeedback((current) => ({
         ...current,
         [type]: {
@@ -1038,15 +1194,22 @@ function Home() {
     setGenerationFeedback({});
     setAtsFeedback({});
     jobDescriptionInteractionRef.current = true;
+    const retry: StorageRecoveryAction = {
+      category: 'jobDescription',
+      label: 'Retry clear job description',
+      retry: async () => {
+        requestedDraftVersionRef.current += 1;
+        await persistWorkspaceDraft({
+          jdId: null,
+          jobDescriptionText: '',
+        });
+        clearStorageRecovery('jobDescription');
+      },
+    };
     try {
-      requestedDraftVersionRef.current += 1;
-      await persistWorkspaceDraft({
-        jdId: null,
-        jobDescriptionText: '',
-      });
-      setStorageError(false);
+      await retry.retry();
     } catch (caught) {
-      setStorageError(getLocalStorageErrorKind(caught));
+      retainStorageRecovery(caught, retry);
     }
   };
 
@@ -1083,21 +1246,28 @@ function Home() {
       return;
     }
 
+    const retry: StorageRecoveryAction = {
+      category: 'jobDescription',
+      label: 'Retry save job description corrections',
+      retry: async () => {
+        const saved = await updateStoredJobDescription(jobDescriptionId, {
+          parsedResult: parsed.data,
+        });
+        setParsedJobDescription(saved.parsedResult);
+        setJobDescriptionHistory((current) =>
+          current.map((item) => (item.id === saved.id ? saved : item)),
+        );
+        setJobDescriptionFeedback({
+          kind: 'success',
+          message: 'Your corrections were saved locally.',
+        });
+        clearStorageRecovery('jobDescription');
+      },
+    };
     try {
-      const saved = await updateStoredJobDescription(jobDescriptionId, {
-        parsedResult: parsed.data,
-      });
-      setParsedJobDescription(saved.parsedResult);
-      setJobDescriptionHistory((current) =>
-        current.map((item) => (item.id === saved.id ? saved : item)),
-      );
-      setJobDescriptionFeedback({
-        kind: 'success',
-        message: 'Your corrections were saved locally.',
-      });
-      setStorageError(false);
+      await retry.retry();
     } catch (caught) {
-      setStorageError(getLocalStorageErrorKind(caught));
+      retainStorageRecovery(caught, retry);
       setJobDescriptionFeedback({
         kind: 'error',
         message:
@@ -1141,30 +1311,44 @@ function Home() {
       kind: 'success',
       message: 'Saved job description restored.',
     });
+    const retry: StorageRecoveryAction = {
+      category: 'jobDescription',
+      label: 'Retry restore job description',
+      retry: async () => {
+        requestedDraftVersionRef.current += 1;
+        await persistWorkspaceDraft({
+          jdId: savedJobDescription.id,
+          jobDescriptionText: savedJobDescription.jdText,
+        });
+        clearStorageRecovery('jobDescription');
+      },
+    };
     try {
-      requestedDraftVersionRef.current += 1;
-      await persistWorkspaceDraft({
-        jdId: savedJobDescription.id,
-        jobDescriptionText: savedJobDescription.jdText,
-      });
-      setStorageError(false);
+      await retry.retry();
     } catch (caught) {
-      setStorageError(getLocalStorageErrorKind(caught));
+      retainStorageRecovery(caught, retry);
     }
   };
 
   const removeJobDescription = async (id: string) => {
+    const retry: StorageRecoveryAction = {
+      category: 'jobDescription',
+      label: 'Retry remove job description',
+      retry: async () => {
+        await deleteJobDescription(id);
+        setJobDescriptionHistory((current) =>
+          current.filter((item) => item.id !== id),
+        );
+        if (jobDescriptionId === id) {
+          await resetJobDescription();
+        }
+        clearStorageRecovery('jobDescription');
+      },
+    };
     try {
-      await deleteJobDescription(id);
-      setJobDescriptionHistory((current) =>
-        current.filter((item) => item.id !== id),
-      );
-      if (jobDescriptionId === id) {
-        await resetJobDescription();
-      }
-      setStorageError(false);
+      await retry.retry();
     } catch (caught) {
-      setStorageError(getLocalStorageErrorKind(caught));
+      retainStorageRecovery(caught, retry);
       setJobDescriptionFeedback({
         kind: 'error',
         message: 'The saved job description could not be deleted.',
@@ -1192,33 +1376,44 @@ function Home() {
 
     setResumeSaving(true);
     setResumeFeedback(undefined);
+    const resumeInput = {
+      profileId: parsed.data.profileId,
+      rawText: parsed.data.rawText,
+      source: 'paste' as const,
+    };
+    let savedResume:
+      | Awaited<ReturnType<typeof createResume>>
+      | undefined;
+    const retry: StorageRecoveryAction = {
+      category: 'resume',
+      label: 'Retry resume save',
+      retry: async () => {
+        const record = savedResume
+          ? await updateStoredResume(savedResume.id, resumeInput)
+          : resumeId
+            ? await updateStoredResume(resumeId, resumeInput)
+            : await createResume(resumeInput);
+        savedResume = record;
+        requestedDraftVersionRef.current += 1;
+        await persistWorkspaceDraft({
+          profileId: record.profileId,
+          resumeId: record.id,
+          resumeText: record.rawText,
+        });
+        setResume(record.rawText);
+        setResumeId(record.id);
+        setSavedResumeText(record.rawText);
+        setResumeFeedback({
+          kind: 'success',
+          message: 'Resume saved locally and linked to the active profile.',
+        });
+        clearStorageRecovery('resume');
+      },
+    };
     try {
-      const record = resumeId
-        ? await updateStoredResume(resumeId, {
-            profileId: parsed.data.profileId,
-            rawText: parsed.data.rawText,
-            source: 'paste',
-          })
-        : await createResume({
-            profileId: parsed.data.profileId,
-            rawText: parsed.data.rawText,
-            source: 'paste',
-          });
-      requestedDraftVersionRef.current += 1;
-      await persistWorkspaceDraft({
-        profileId: record.profileId,
-        resumeId: record.id,
-        resumeText: record.rawText,
-      });
-      setResume(record.rawText);
-      setResumeId(record.id);
-      setSavedResumeText(record.rawText);
-      setResumeFeedback({
-        kind: 'success',
-        message: 'Resume saved locally and linked to the active profile.',
-      });
-      setStorageError(false);
+      await retry.retry();
     } catch (caught) {
+      retainStorageRecovery(caught, retry);
       setResumeFeedback({
         kind: 'error',
         message:
@@ -1233,6 +1428,7 @@ function Home() {
   const importResume = async (file: File | undefined) => {
     setResumeImporting(true);
     setResumeFeedback(undefined);
+    let retry: StorageRecoveryAction | undefined;
     try {
       const imported = await importResumeFile(file);
       if (!activeProfileId) {
@@ -1241,34 +1437,45 @@ function Home() {
           'Choose an active profile before importing a resume.',
         );
       }
-      const record = resumeId
-        ? await updateStoredResume(resumeId, {
+      let savedResume:
+        | Awaited<ReturnType<typeof createResume>>
+        | undefined;
+      retry = {
+        category: 'resume',
+        label: 'Retry imported resume save',
+        retry: async () => {
+          const input = {
             profileId: activeProfileId,
             rawText: imported.rawText,
             source: imported.source,
-          })
-        : await createResume({
-            profileId: activeProfileId,
-            rawText: imported.rawText,
-            source: imported.source,
+          };
+          const record = savedResume
+            ? await updateStoredResume(savedResume.id, input)
+            : resumeId
+              ? await updateStoredResume(resumeId, input)
+              : await createResume(input);
+          savedResume = record;
+          requestedDraftVersionRef.current += 1;
+          await persistWorkspaceDraft({
+            profileId: record.profileId,
+            resumeId: record.id,
+            resumeText: record.rawText,
           });
-      requestedDraftVersionRef.current += 1;
-      await persistWorkspaceDraft({
-        profileId: record.profileId,
-        resumeId: record.id,
-        resumeText: record.rawText,
-      });
-      setResume(record.rawText);
-      setResumeId(record.id);
-      setSavedResumeText(record.rawText);
-      setResumeFeedback({
-        kind: 'success',
-        message: `${
-          imported.format === 'pdf' ? 'PDF text' : 'Text file'
-        } imported and saved locally.`,
-      });
-      setStorageError(false);
+          setResume(record.rawText);
+          setResumeId(record.id);
+          setSavedResumeText(record.rawText);
+          setResumeFeedback({
+            kind: 'success',
+            message: `${
+              imported.format === 'pdf' ? 'PDF text' : 'Text file'
+            } imported and saved locally.`,
+          });
+          clearStorageRecovery('resume');
+        },
+      };
+      await retry.retry();
     } catch (caught) {
+      if (retry) retainStorageRecovery(caught, retry);
       setResumeFeedback({
         kind: 'error',
         message:
@@ -1283,23 +1490,31 @@ function Home() {
   const clearPastedResume = async () => {
     setResumeSaving(true);
     setResumeFeedback(undefined);
+    const retry: StorageRecoveryAction = {
+      category: 'resume',
+      label: 'Retry clear saved resume',
+      retry: async () => {
+        if (resumeId) await deleteResume(resumeId);
+        requestedDraftVersionRef.current += 1;
+        await persistWorkspaceDraft({
+          profileId: activeProfileId ?? null,
+          resumeId: null,
+          resumeText: '',
+        });
+        setResume('');
+        setResumeId(undefined);
+        setSavedResumeText('');
+        setResumeFeedback({
+          kind: 'success',
+          message: 'Saved resume cleared from this browser.',
+        });
+        clearStorageRecovery('resume');
+      },
+    };
     try {
-      if (resumeId) await deleteResume(resumeId);
-      requestedDraftVersionRef.current += 1;
-      await persistWorkspaceDraft({
-        profileId: activeProfileId ?? null,
-        resumeId: null,
-        resumeText: '',
-      });
-      setResume('');
-      setResumeId(undefined);
-      setSavedResumeText('');
-      setResumeFeedback({
-        kind: 'success',
-        message: 'Saved resume cleared from this browser.',
-      });
-      setStorageError(false);
+      await retry.retry();
     } catch (caught) {
+      retainStorageRecovery(caught, retry);
       setResumeFeedback({
         kind: 'error',
         message:
@@ -1314,7 +1529,11 @@ function Home() {
   const useNewerTabDraft = () => {
     if (!draftConflict) return;
     void applyDraftSnapshot(draftConflict).catch((error: unknown) => {
-      setStorageError(getLocalStorageErrorKind(error));
+      retainStorageRecovery(error, {
+        category: 'draft',
+        label: 'Retry draft save',
+        retry: () => retryDraftSaveRef.current(),
+      });
     });
   };
   const keepThisTabDraft = () => {
@@ -1390,10 +1609,10 @@ function Home() {
               <button
                 type="button"
                 data-testid="button-retry-draft-save"
-                onClick={() => void flushDraft().catch(() => undefined)}
+                onClick={() => void retryStorageOperation()}
                 className="font-semibold underline underline-offset-4 transition hover:text-destructive/75"
               >
-                Retry save
+                {storageRetryLabel ?? 'Retry save'}
               </button>
             </div>
           )}
