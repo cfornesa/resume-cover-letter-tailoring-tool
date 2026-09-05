@@ -15,7 +15,10 @@ import {
   ParsedJobDescriptionSchema,
   ProfileSchema,
   ProviderErrorSchema,
+  ResumePasteInputSchema,
+  ResumeSchema,
   SafeErrorResponseSchema,
+  normalizeResumeText,
 } from "./domain";
 import type {
   AtsCheckRequest,
@@ -90,6 +93,15 @@ const profile = {
 test("accepts the shared product records", () => {
   assert.doesNotThrow(() => ProfileSchema.parse(profile));
   assert.doesNotThrow(() =>
+    ResumeSchema.parse({
+      id: "resume-1",
+      profileId: profile.id,
+      rawText: "A pasted resume",
+      source: "paste",
+      createdAt: timestamp,
+    }),
+  );
+  assert.doesNotThrow(() =>
     ParsedJobDescriptionSchema.parse(parsedJobDescription),
   );
   assert.doesNotThrow(() =>
@@ -99,6 +111,37 @@ test("accepts the shared product records", () => {
       missingPreferred: ["React"],
       inferredIndustryGaps: [],
     }),
+  );
+});
+
+test("normalizes pasted resume whitespace without flattening its structure", () => {
+  assert.equal(
+    normalizeResumeText(
+      "  Alex Candidate\r\n\r\n\r\n\tEngineer  \r\n\r\nBuilt products  ",
+    ),
+    "Alex Candidate\n\nEngineer\n\nBuilt products",
+  );
+  assert.deepEqual(
+    ResumePasteInputSchema.parse({
+      profileId: "profile-1",
+      rawText: "  Resume\r\ntext  ",
+    }),
+    { profileId: "profile-1", rawText: "Resume\ntext" },
+  );
+});
+
+test("rejects empty, oversized, and unlinked pasted resumes", () => {
+  assert.throws(() =>
+    ResumePasteInputSchema.parse({ profileId: "profile-1", rawText: " \n\t " }),
+  );
+  assert.throws(() =>
+    ResumePasteInputSchema.parse({
+      profileId: "profile-1",
+      rawText: "x".repeat(100_001),
+    }),
+  );
+  assert.throws(() =>
+    ResumePasteInputSchema.parse({ profileId: " ", rawText: "Resume" }),
   );
 });
 

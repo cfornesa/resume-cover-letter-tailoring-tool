@@ -12,9 +12,16 @@ import { TooltipProvider } from '@/components/ui/tooltip';
 import NotFound from '@/pages/not-found';
 import { LibraryPage } from '@/components/library-page';
 import { useHealthCheck } from '@workspace/api-client-react';
+import type { Profile } from '@workspace/api-zod';
+import { ResumePasteInputSchema } from '@workspace/api-zod';
 import {
+  createResume,
+  deleteResume,
+  getResume,
   getWorkspaceDraft,
+  listProfiles,
   saveWorkspaceDraft,
+  updateResume as updateStoredResume,
 } from '@/lib/indexed-db';
 import {
   ArrowUpRight,
@@ -47,13 +54,26 @@ const queryClient = new QueryClient();
 
 function Home() {
   const [resume, setResume] = useState('');
+  const [resumeId, setResumeId] = useState<string>();
+  const [savedResumeText, setSavedResumeText] = useState('');
+  const [profiles, setProfiles] = useState<Profile[]>([]);
+  const [activeProfileId, setActiveProfileId] = useState<string>();
   const [jobDescription, setJobDescription] = useState('');
   const [draftHydrated, setDraftHydrated] = useState(false);
   const [storageError, setStorageError] = useState(false);
+  const [resumeFeedback, setResumeFeedback] = useState<{
+    kind: 'success' | 'error';
+    message: string;
+  }>();
+  const [resumeSaving, setResumeSaving] = useState(false);
   const [mobileNavOpen, setMobileNavOpen] = useState(false);
   const resumeRef = useRef<HTMLTextAreaElement>(null);
   const draftHydratedRef = useRef(false);
+  const resumeInteractionRef = useRef(false);
+  const jobDescriptionInteractionRef = useRef(false);
   const latestDraftRef = useRef({
+    profileId: undefined as string | undefined,
+    resumeId: undefined as string | undefined,
     resumeText: '',
     jobDescriptionText: '',
   });
@@ -63,17 +83,36 @@ function Home() {
   const persistedDraftVersionRef = useRef(0);
   const health = useHealthCheck();
   latestDraftRef.current = {
+    profileId: activeProfileId,
+    resumeId,
     resumeText: resume,
     jobDescriptionText: jobDescription,
   };
 
   useEffect(() => {
     let mounted = true;
-    void getWorkspaceDraft()
-      .then((draft) => {
-        if (!mounted || !draft) return;
-        setResume(draft.resumeText);
-        setJobDescription(draft.jobDescriptionText);
+    void Promise.all([getWorkspaceDraft(), listProfiles()])
+      .then(async ([draft, nextProfiles]) => {
+        if (!mounted) return;
+        setProfiles(nextProfiles);
+        const profileId =
+          draft?.profileId &&
+          nextProfiles.some((profile) => profile.id === draft.profileId)
+            ? draft.profileId
+            : nextProfiles[0]?.id;
+        setActiveProfileId(profileId);
+        const savedResume = draft?.resumeId
+          ? await getResume(draft.resumeId)
+          : undefined;
+        if (!mounted) return;
+        setResumeId(savedResume?.id);
+        setSavedResumeText(savedResume?.rawText ?? '');
+        if (!resumeInteractionRef.current) {
+          setResume(draft?.resumeText ?? '');
+        }
+        if (!jobDescriptionInteractionRef.current) {
+          setJobDescription(draft?.jobDescriptionText ?? '');
+        }
       })
       .catch(() => {
         if (mounted) setStorageError(true);
@@ -193,22 +232,135 @@ function Home() {
   }, [flushDraft]);
 
   const updateResume = (value: string) => {
+    resumeInteractionRef.current = true;
     setResume(value);
+    setResumeFeedback(undefined);
     latestDraftRef.current = {
+      profileId: latestDraftRef.current.profileId,
+      resumeId: latestDraftRef.current.resumeId,
       resumeText: value,
       jobDescriptionText: latestDraftRef.current.jobDescriptionText,
     };
     requestedDraftVersionRef.current += 1;
   };
   const updateJobDescription = (value: string) => {
+    jobDescriptionInteractionRef.current = true;
     setJobDescription(value);
     latestDraftRef.current = {
+      profileId: latestDraftRef.current.profileId,
+      resumeId: latestDraftRef.current.resumeId,
       resumeText: latestDraftRef.current.resumeText,
       jobDescriptionText: value,
     };
     requestedDraftVersionRef.current += 1;
   };
+  const updateActiveProfile = (profileId: string) => {
+    setActiveProfileId(profileId || undefined);
+    setResumeId(undefined);
+    setSavedResumeText('');
+    setResumeFeedback(undefined);
+    latestDraftRef.current = {
+      profileId: profileId || undefined,
+      resumeId: undefined,
+      resumeText: latestDraftRef.current.resumeText,
+      jobDescriptionText: latestDraftRef.current.jobDescriptionText,
+    };
+    requestedDraftVersionRef.current += 1;
+    void saveWorkspaceDraft({
+      profileId: profileId || null,
+      resumeId: null,
+    }).catch(() => setStorageError(true));
+  };
+  const savePastedResume = async () => {
+    const parsed = ResumePasteInputSchema.safeParse({
+      profileId: activeProfileId ?? '',
+      rawText: resume,
+    });
+    if (!parsed.success) {
+      const message = !resume.trim()
+        ? 'Paste resume text before saving.'
+        : !activeProfileId
+          ? 'Choose an active profile before saving this resume.'
+          : parsed.error.issues[0]?.message ??
+            'Add valid resume text before saving.';
+      setResumeFeedback({
+        kind: 'error',
+        message,
+      });
+      return;
+    }
+
+    setResumeSaving(true);
+    setResumeFeedback(undefined);
+    try {
+      const record = resumeId
+        ? await updateStoredResume(resumeId, {
+            profileId: parsed.data.profileId,
+            rawText: parsed.data.rawText,
+            source: 'paste',
+          })
+        : await createResume({
+            profileId: parsed.data.profileId,
+            rawText: parsed.data.rawText,
+            source: 'paste',
+          });
+      await saveWorkspaceDraft({
+        profileId: record.profileId,
+        resumeId: record.id,
+        resumeText: record.rawText,
+      });
+      setResume(record.rawText);
+      setResumeId(record.id);
+      setSavedResumeText(record.rawText);
+      setResumeFeedback({
+        kind: 'success',
+        message: 'Resume saved locally and linked to the active profile.',
+      });
+      setStorageError(false);
+    } catch (caught) {
+      setResumeFeedback({
+        kind: 'error',
+        message:
+          caught instanceof Error
+            ? caught.message
+            : 'The pasted resume could not be saved.',
+      });
+    } finally {
+      setResumeSaving(false);
+    }
+  };
+  const clearPastedResume = async () => {
+    setResumeSaving(true);
+    setResumeFeedback(undefined);
+    try {
+      if (resumeId) await deleteResume(resumeId);
+      await saveWorkspaceDraft({
+        profileId: activeProfileId ?? null,
+        resumeId: null,
+        resumeText: '',
+      });
+      setResume('');
+      setResumeId(undefined);
+      setSavedResumeText('');
+      setResumeFeedback({
+        kind: 'success',
+        message: 'Saved resume cleared from this browser.',
+      });
+      setStorageError(false);
+    } catch (caught) {
+      setResumeFeedback({
+        kind: 'error',
+        message:
+          caught instanceof Error
+            ? caught.message
+            : 'The saved resume could not be cleared.',
+      });
+    } finally {
+      setResumeSaving(false);
+    }
+  };
   const focusResume = () => resumeRef.current?.focus();
+  const resumeDirty = resume !== savedResumeText;
   const draftStatus = storageError
     ? 'Local draft unavailable'
     : draftHydrated
@@ -279,6 +431,43 @@ function Home() {
                 tone="teal"
                 active={resume.length > 0}
               >
+                <div className="mb-4 rounded-xl border border-primary/15 bg-primary/[0.035] p-3">
+                  <label
+                    htmlFor="active-profile"
+                    className="block text-[11px] font-semibold uppercase tracking-[0.14em] text-muted-foreground"
+                  >
+                    Active profile
+                  </label>
+                  {profiles.length > 0 ? (
+                    <select
+                      id="active-profile"
+                      value={activeProfileId ?? ''}
+                      onChange={(event) => updateActiveProfile(event.target.value)}
+                      data-testid="select-active-profile"
+                      className="mt-2 w-full rounded-lg border border-border bg-background px-3 py-2 text-sm font-medium text-foreground outline-none focus:border-primary/60 focus:ring-4 focus:ring-primary/10"
+                    >
+                      <option value="" disabled>
+                        Choose a profile
+                      </option>
+                      {profiles.map((profile) => (
+                        <option key={profile.id} value={profile.id}>
+                          {profile.name}
+                        </option>
+                      ))}
+                    </select>
+                  ) : (
+                    <p className="mt-2 text-xs leading-5 text-muted-foreground">
+                      Create a profile in the{' '}
+                      <Link
+                        href="/library"
+                        className="font-semibold text-primary underline underline-offset-4"
+                      >
+                        saved library
+                      </Link>{' '}
+                      before saving resume text.
+                    </p>
+                  )}
+                </div>
                 <textarea
                   ref={resumeRef}
                   value={resume}
@@ -291,6 +480,44 @@ function Home() {
                 <div className="mt-3 flex items-center justify-between gap-3 text-[11px] text-muted-foreground">
                   <span>{resume.length > 0 ? draftStatus : 'No material added'}</span>
                   <span className="font-mono">{resume.length > 0 ? `${resume.length} characters` : 'Awaiting input'}</span>
+                </div>
+                {resumeFeedback && (
+                  <p
+                    role={resumeFeedback.kind === 'error' ? 'alert' : 'status'}
+                    aria-live="polite"
+                    data-testid="resume-feedback"
+                    className={`mt-3 rounded-lg px-3 py-2 text-xs leading-5 ${
+                      resumeFeedback.kind === 'error'
+                        ? 'bg-destructive/10 text-destructive'
+                        : 'bg-primary/10 text-primary'
+                    }`}
+                  >
+                    {resumeFeedback.message}
+                  </p>
+                )}
+                <div className="mt-4 flex flex-col-reverse gap-2 sm:flex-row sm:justify-end">
+                  <button
+                    type="button"
+                    onClick={() => void clearPastedResume()}
+                    disabled={resumeSaving || (!resume && !resumeId)}
+                    data-testid="button-clear-resume"
+                    className="rounded-lg border border-border px-3 py-2 text-xs font-semibold text-muted-foreground transition hover:border-destructive/30 hover:text-destructive disabled:cursor-not-allowed disabled:opacity-40"
+                  >
+                    Clear
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => void savePastedResume()}
+                    disabled={resumeSaving}
+                    data-testid="button-save-resume"
+                    className="rounded-lg bg-primary px-3 py-2 text-xs font-bold text-primary-foreground transition hover:bg-primary/90 disabled:cursor-not-allowed disabled:opacity-50"
+                  >
+                    {resumeSaving
+                      ? 'Saving…'
+                      : resumeId && !resumeDirty
+                        ? 'Saved locally'
+                        : 'Save pasted resume'}
+                  </button>
                 </div>
               </InputCard>
 

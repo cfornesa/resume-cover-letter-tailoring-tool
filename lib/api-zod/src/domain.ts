@@ -25,6 +25,30 @@ export const TimestampSchema = z.string().datetime({ offset: true });
 export const RecordIdSchema = z.string().trim().min(1).max(200);
 export const NonEmptyTextSchema = z.string().trim().min(1);
 export const KeywordSchema = z.string().trim().min(1).max(200);
+export const ResumeTextSchema = NonEmptyTextSchema.max(100_000);
+
+/**
+ * Resume text is kept readable rather than flattened into one paragraph:
+ * line breaks carry structure for headings and bullets, while tabs, trailing
+ * spaces, and excessive blank lines are safe to normalize.
+ */
+export function normalizeResumeText(value: string): string {
+  return value
+    .replace(/\r\n?/g, "\n")
+    .split("\n")
+    .map((line) => line.replace(/[^\S\n]+/g, " ").trim())
+    .join("\n")
+    .replace(/\n{3,}/g, "\n\n")
+    .trim();
+}
+
+export const ResumePasteInputSchema = z
+  .object({
+    profileId: RecordIdSchema,
+    rawText: z.string().transform(normalizeResumeText).pipe(ResumeTextSchema),
+  })
+  .strict();
+export type ResumePasteInput = z.infer<typeof ResumePasteInputSchema>;
 
 const WorkHistoryEntrySchema = z
   .object({
@@ -69,7 +93,7 @@ export const ResumeSchema = z
   .object({
     id: RecordIdSchema,
     profileId: RecordIdSchema,
-    rawText: NonEmptyTextSchema.max(100_000),
+    rawText: ResumeTextSchema,
     source: ResumeSourceSchema,
     createdAt: TimestampSchema,
   })

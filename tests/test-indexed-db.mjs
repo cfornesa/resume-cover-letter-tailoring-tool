@@ -7,6 +7,7 @@ import { join } from "node:path";
 import test from "node:test";
 
 import { createLocalStore } from "../artifacts/resume-tailoring/src/lib/indexed-db.ts";
+import { ResumePasteInputSchema } from "../lib/api-zod/src/domain.ts";
 
 function clone(value) {
   return value === undefined ? value : structuredClone(value);
@@ -200,6 +201,66 @@ function makeStore() {
   });
 }
 makeStore.databaseNumber = 0;
+
+test("normalizes pasted resumes, replaces the linked record, and clears it", async () => {
+  const store = makeStore();
+  const profile = await store.createProfile({
+    name: "Paste Test Profile",
+    skills: [],
+    workHistory: [],
+    achievements: [],
+    education: [],
+  });
+  const firstPaste = ResumePasteInputSchema.parse({
+    profileId: profile.id,
+    rawText: "  Alex Candidate\r\n\r\nEngineer  ",
+  });
+  const resume = await store.createResume({
+    ...firstPaste,
+    source: "paste",
+  });
+  await store.saveWorkspaceDraft({
+    profileId: profile.id,
+    resumeId: resume.id,
+    resumeText: resume.rawText,
+  });
+
+  assert.equal(resume.rawText, "Alex Candidate\n\nEngineer");
+  assert.deepEqual(await store.listResumes(profile.id), [resume]);
+
+  const replacement = ResumePasteInputSchema.parse({
+    profileId: profile.id,
+    rawText: "  Alex Candidate\r\nPrincipal Engineer  ",
+  });
+  const replaced = await store.updateResume(resume.id, {
+    ...replacement,
+    source: "paste",
+  });
+  await store.saveWorkspaceDraft({
+    profileId: profile.id,
+    resumeId: replaced.id,
+    resumeText: replaced.rawText,
+  });
+
+  assert.equal(replaced.id, resume.id);
+  assert.equal(replaced.rawText, "Alex Candidate\nPrincipal Engineer");
+  assert.deepEqual(await store.listResumes(profile.id), [replaced]);
+
+  await store.deleteResume(replaced.id);
+  await store.saveWorkspaceDraft({
+    profileId: profile.id,
+    resumeId: null,
+    resumeText: "",
+  });
+  assert.equal(await store.getResume(replaced.id), undefined);
+  assert.deepEqual(await store.getWorkspaceDraft(), {
+    id: "active",
+    profileId: profile.id,
+    resumeText: "",
+    jobDescriptionText: "",
+    updatedAt: "2026-09-05T12:00:05.000Z",
+  });
+});
 
 test("persists and updates related profiles, resumes, JDs, and generations", async () => {
   const store = makeStore();
