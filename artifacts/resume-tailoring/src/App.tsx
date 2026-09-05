@@ -1133,6 +1133,8 @@ function Home() {
                 type="button"
                 data-testid="button-open-mobile-nav"
                 onClick={() => setMobileNavOpen(true)}
+                aria-expanded={mobileNavOpen}
+                aria-controls="mobile-navigation"
                 className="inline-flex h-10 items-center gap-2 rounded-lg border border-border bg-card px-3 text-sm font-semibold text-foreground shadow-sm transition hover:-translate-y-0.5 hover:border-primary/40 lg:hidden"
               >
                 <Menu className="h-4 w-4" /> Menu
@@ -1143,7 +1145,7 @@ function Home() {
           {storageError && (
             <div
               role="alert"
-              aria-live="polite"
+              aria-live="assertive"
               className="mt-4 flex flex-wrap items-center justify-between gap-3 rounded-xl border border-destructive/25 bg-destructive/5 px-4 py-3 text-sm text-destructive"
             >
               <span>Your latest changes could not be saved in this browser.</span>
@@ -1225,9 +1227,9 @@ function Home() {
                         Scanned PDFs are not supported.
                       </p>
                     </div>
-                    <label
+                  <label
                       htmlFor="resume-file"
-                      className={`inline-flex cursor-pointer items-center justify-center rounded-lg border border-primary/25 px-3 py-2 text-xs font-semibold text-primary transition hover:-translate-y-0.5 hover:border-primary/50 ${
+                    className={`file-input-label inline-flex cursor-pointer items-center justify-center rounded-lg border border-primary/25 px-3 py-2 text-xs font-semibold text-primary transition hover:-translate-y-0.5 hover:border-primary/50 ${
                         resumeImporting || resumeSaving
                           ? 'pointer-events-none opacity-50'
                           : ''
@@ -1257,7 +1259,7 @@ function Home() {
                 {resumeFeedback && (
                   <p
                     role={resumeFeedback.kind === 'error' ? 'alert' : 'status'}
-                    aria-live="polite"
+                    aria-atomic="true"
                     data-testid="resume-feedback"
                     className={`mt-3 rounded-lg px-3 py-2 text-xs leading-5 ${
                       resumeFeedback.kind === 'error'
@@ -1321,7 +1323,7 @@ function Home() {
                 {jobDescriptionFeedback && (
                   <p
                     role={jobDescriptionFeedback.kind === 'error' ? 'alert' : 'status'}
-                    aria-live="polite"
+                    aria-atomic="true"
                     className={`mt-4 rounded-xl px-4 py-3 text-sm ${
                       jobDescriptionFeedback.kind === 'error'
                         ? 'bg-destructive/10 text-destructive'
@@ -1450,14 +1452,86 @@ function Home() {
 
 type HealthResult = ReturnType<typeof useHealthCheck>;
 
-function AppFrame({ children, mobileNavOpen, onCloseNav, health }: { children: ReactNode; mobileNavOpen: boolean; onCloseNav: () => void; health: HealthResult }) {
+function AppFrame({
+  children,
+  mobileNavOpen,
+  onCloseNav,
+  health,
+}: {
+  children: ReactNode;
+  mobileNavOpen: boolean;
+  onCloseNav: () => void;
+  health: HealthResult;
+}) {
+  const navPanelRef = useRef<HTMLDivElement>(null);
+  const navCloseRef = useRef<HTMLButtonElement>(null);
+  const navReturnFocusRef = useRef<HTMLElement | null>(null);
+
+  useEffect(() => {
+    if (!mobileNavOpen) {
+      navReturnFocusRef.current?.focus();
+      navReturnFocusRef.current = null;
+      return;
+    }
+
+    navReturnFocusRef.current =
+      document.activeElement instanceof HTMLElement
+        ? document.activeElement
+        : null;
+    navCloseRef.current?.focus();
+
+    const handleNavigationKeyDown = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') {
+        event.preventDefault();
+        onCloseNav();
+        return;
+      }
+      if (event.key !== 'Tab') return;
+
+      const focusable = navPanelRef.current?.querySelectorAll<HTMLElement>(
+        'a[href], button:not([disabled]), input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])',
+      );
+      if (!focusable?.length) return;
+      const first = focusable[0];
+      const last = focusable[focusable.length - 1];
+      if (event.shiftKey && document.activeElement === first) {
+        event.preventDefault();
+        last.focus();
+      } else if (!event.shiftKey && document.activeElement === last) {
+        event.preventDefault();
+        first.focus();
+      }
+    };
+
+    document.addEventListener('keydown', handleNavigationKeyDown);
+    return () =>
+      document.removeEventListener('keydown', handleNavigationKeyDown);
+  }, [mobileNavOpen, onCloseNav]);
+
   return (
     <div className="app-shell flex min-h-[100dvh]">
       <Sidebar />
       {mobileNavOpen && (
-        <div className="fixed inset-0 z-40 bg-foreground/30 backdrop-blur-sm lg:hidden" onClick={onCloseNav}>
-          <div className="h-full w-[285px] shadow-2xl" onClick={(event) => event.stopPropagation()}>
-            <Sidebar mobile onClose={onCloseNav} />
+        <div
+          id="mobile-navigation"
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="mobile-navigation-title"
+          data-testid="mobile-nav-dialog"
+          className="fixed inset-0 z-40 bg-foreground/30 backdrop-blur-sm lg:hidden"
+          onClick={onCloseNav}
+        >
+          <div
+            ref={navPanelRef}
+            className="h-full w-[285px] shadow-2xl"
+            onClick={(event) => event.stopPropagation()}
+          >
+            <Sidebar
+              mobile
+              onClose={onCloseNav}
+              closeRef={navCloseRef}
+              titleId="mobile-navigation-title"
+            />
           </div>
         </div>
       )}
@@ -1475,11 +1549,25 @@ function AppFrame({ children, mobileNavOpen, onCloseNav, health }: { children: R
   );
 }
 
-function Sidebar({ mobile = false, onClose }: { mobile?: boolean; onClose?: () => void }) {
+function Sidebar({
+  mobile = false,
+  onClose,
+  closeRef,
+  titleId,
+}: {
+  mobile?: boolean;
+  onClose?: () => void;
+  closeRef?: React.RefObject<HTMLButtonElement | null>;
+  titleId?: string;
+}) {
   const [location] = useLocation();
   return (
-    <aside className={`${mobile ? 'flex' : 'hidden lg:flex'} h-full w-[250px] shrink-0 flex-col border-r border-sidebar-border bg-sidebar text-sidebar-foreground`}>
+    <aside
+      aria-label={mobile ? 'Mobile navigation' : 'Primary navigation'}
+      className={`${mobile ? 'flex' : 'hidden lg:flex'} h-full w-[250px] shrink-0 flex-col border-r border-sidebar-border bg-sidebar text-sidebar-foreground`}
+    >
       <div className="flex h-14 items-center justify-between border-b border-sidebar-border px-6">
+        {mobile && <h2 id={titleId} className="sr-only">Mobile navigation</h2>}
         <Link href="/" data-testid="link-brand" className="flex items-center gap-3">
           <span className="relative flex h-8 w-8 items-center justify-center rounded-lg bg-sidebar-primary text-sidebar-primary-foreground">
             <PenLine className="h-4 w-4" />
@@ -1487,11 +1575,11 @@ function Sidebar({ mobile = false, onClose }: { mobile?: boolean; onClose?: () =
           </span>
           <span className="font-serif text-lg font-semibold tracking-[-0.02em]">Draftline</span>
         </Link>
-        {mobile && <button type="button" data-testid="button-close-mobile-nav" onClick={onClose} className="rounded-md p-2 text-sidebar-foreground/70 hover:bg-sidebar-accent hover:text-sidebar-foreground"><X className="h-4 w-4" /></button>}
+        {mobile && <button ref={closeRef} type="button" aria-label="Close navigation menu" data-testid="button-close-mobile-nav" onClick={onClose} className="rounded-md p-2 text-sidebar-foreground/70 hover:bg-sidebar-accent hover:text-sidebar-foreground"><X className="h-4 w-4" /></button>}
       </div>
       <div className="flex flex-1 flex-col px-3 py-6">
         <p className="px-3 text-[10px] font-semibold uppercase tracking-[0.2em] text-sidebar-foreground/45">Workspace</p>
-        <nav className="mt-3 space-y-1">
+        <nav aria-label="Workspace navigation" className="mt-3 space-y-1">
           <NavItem href="/" label="Workspace" icon={<LayoutDashboard className="h-4 w-4" />} active={location === '/'} onClick={onClose} testId="link-workspace" />
           <NavItem href="/library" label="Saved library" icon={<History className="h-4 w-4" />} active={location === '/library'} onClick={onClose} testId="link-library" />
           <NavItem href="/settings" label="Settings" icon={<Settings2 className="h-4 w-4" />} active={location === '/settings'} onClick={onClose} testId="link-settings" />
@@ -1518,12 +1606,12 @@ function Sidebar({ mobile = false, onClose }: { mobile?: boolean; onClose?: () =
 }
 
 function NavItem({ href, label, icon, active, onClick, testId }: { href: string; label: string; icon: ReactNode; active: boolean; onClick?: () => void; testId: string }) {
-  return <Link href={href} data-testid={testId} onClick={onClick} className={`group flex items-center gap-3 rounded-lg px-3 py-2.5 text-sm transition ${active ? 'bg-sidebar-accent text-sidebar-foreground shadow-sm' : 'text-sidebar-foreground/60 hover:bg-sidebar-accent/70 hover:text-sidebar-foreground'}`}>{icon}<span>{label}</span>{active && <ChevronRight className="ml-auto h-3.5 w-3.5 text-sidebar-primary" />}</Link>;
+  return <Link href={href} data-testid={testId} onClick={onClick} aria-current={active ? 'page' : undefined} className={`group flex items-center gap-3 rounded-lg px-3 py-2.5 text-sm transition ${active ? 'bg-sidebar-accent text-sidebar-foreground' : 'text-sidebar-foreground/60 hover:bg-sidebar-accent/70 hover:text-sidebar-foreground'}`}>{icon}<span>{label}</span>{active && <ChevronRight aria-hidden="true" className="ml-auto h-3.5 w-3.5 text-sidebar-primary" />}</Link>;
 }
 
 function HealthIndicator({ health }: { health: HealthResult }) {
   const status = health.isLoading ? 'Checking' : health.isError ? 'Offline' : 'Ready';
-  return <div data-testid="status-backend" className="flex items-center gap-2 text-[11px] font-semibold text-muted-foreground"><span className={`h-1.5 w-1.5 rounded-full ${health.isLoading ? 'pulse-dot bg-accent' : health.isError ? 'bg-muted-foreground/40' : 'bg-primary'}`} /> Backend {status}</div>;
+  return <div role="status" aria-live="polite" aria-atomic="true" data-testid="status-backend" className="flex items-center gap-2 text-[11px] font-semibold text-muted-foreground"><span aria-hidden="true" className={`h-1.5 w-1.5 rounded-full ${health.isLoading ? 'pulse-dot bg-accent' : health.isError ? 'bg-muted-foreground/40' : 'bg-primary'}`} /> Backend {status}</div>;
 }
 
 function InputCard({ eyebrow, title, description, icon, tone, active, children }: { eyebrow: string; title: string; description: string; icon: ReactNode; tone: 'teal' | 'coral'; active: boolean; children: ReactNode }) {
@@ -1700,10 +1788,11 @@ function OutputCard({
       </div>
       {result ? (
         <>
-          <textarea
+            <textarea
             value={result}
             onChange={(event) => onEdit(type, event.target.value)}
             aria-label={`${label} result`}
+              aria-describedby={`generation-feedback-${type}`}
             data-testid={`textarea-generated-${type}`}
             className="mt-4 min-h-48 w-full resize-y rounded-lg border border-primary-foreground/20 bg-background/95 p-3 text-sm leading-6 text-foreground outline-none focus:border-primary-foreground/60 focus:ring-4 focus:ring-primary-foreground/20"
           />
@@ -1736,6 +1825,7 @@ function OutputCard({
                   type="button"
                   onClick={() => requestExport(type, format, result, generation)}
                   disabled={Boolean(exportingFormat)}
+                  aria-busy={exportingFormat?.type === type}
                   data-testid={`button-export-${type}-${format}`}
                   className="inline-flex items-center gap-1.5 rounded-lg border border-primary-foreground/25 px-3 py-2 text-xs font-bold text-primary-foreground transition hover:bg-primary-foreground/10 disabled:cursor-not-allowed disabled:opacity-50"
                 >
@@ -1779,6 +1869,7 @@ function OutputCard({
             type="button"
             onClick={() => void onGenerate(type)}
             disabled={!foundationReady || loading}
+            aria-busy={loading}
             data-testid={`button-generate-${type}`}
             className="mt-4 inline-flex items-center gap-2 rounded-lg bg-primary-foreground px-3 py-2.5 text-xs font-bold text-primary transition hover:bg-primary-foreground/90 disabled:cursor-not-allowed disabled:opacity-45"
           >
@@ -1794,7 +1885,7 @@ function OutputCard({
       {feedback && (
         <p
           role={feedback.kind === 'error' ? 'alert' : 'status'}
-          aria-live="polite"
+          aria-atomic="true"
           data-testid={`generation-feedback-${type}`}
           className={`mt-3 rounded-lg px-3 py-2 text-xs leading-5 ${
             feedback.kind === 'error'
@@ -1907,6 +1998,7 @@ function AtsReportPanel({
     <section
       className="mt-4 border-t border-primary-foreground/15 pt-4"
       aria-labelledby={`ats-title-${type}`}
+      aria-busy={loading}
       data-testid={`ats-panel-${type}`}
     >
       <div className="flex flex-wrap items-start justify-between gap-3">
@@ -1947,6 +2039,7 @@ function AtsReportPanel({
             type="button"
             onClick={onAnalyze}
             disabled={loading}
+            aria-busy={loading}
             data-testid={`button-analyze-ats-${type}`}
             className="mt-3 inline-flex items-center gap-2 rounded-lg border border-primary-foreground/25 px-3 py-2 text-xs font-bold text-primary-foreground transition hover:bg-primary-foreground/10 disabled:cursor-not-allowed disabled:opacity-50"
           >
@@ -1963,7 +2056,7 @@ function AtsReportPanel({
       {feedback && (
         <p
           role={feedback.kind === 'error' ? 'alert' : 'status'}
-          aria-live="polite"
+          aria-atomic="true"
           data-testid={`ats-feedback-${type}`}
           className={`mt-3 rounded-lg px-3 py-2 text-xs leading-5 ${
             feedback.kind === 'error'
@@ -2309,7 +2402,7 @@ function SettingsPage() {
 function LibraryRoute() {
   const [mobileNavOpen, setMobileNavOpen] = useState(false);
   const health = useHealthCheck();
-  return <AppFrame mobileNavOpen={mobileNavOpen} onCloseNav={() => setMobileNavOpen(false)} health={health}><div className="relative"><button type="button" data-testid="button-open-mobile-nav-library" onClick={() => setMobileNavOpen(true)} className="fixed right-5 top-[4.5rem] z-10 inline-flex h-10 items-center gap-2 rounded-lg border border-border bg-card px-3 text-sm font-semibold shadow-sm lg:hidden"><Menu className="h-4 w-4" /> Menu</button><LibraryPage /></div></AppFrame>;
+  return <AppFrame mobileNavOpen={mobileNavOpen} onCloseNav={() => setMobileNavOpen(false)} health={health}><div className="relative"><button type="button" aria-expanded={mobileNavOpen} aria-controls="mobile-navigation" data-testid="button-open-mobile-nav-library" onClick={() => setMobileNavOpen(true)} className="fixed right-5 top-[4.5rem] z-10 inline-flex h-10 items-center gap-2 rounded-lg border border-border bg-card px-3 text-sm font-semibold shadow-sm lg:hidden"><Menu className="h-4 w-4" /> Menu</button><LibraryPage /></div></AppFrame>;
 }
 
 function PlannedSetting({ title, text, icon }: { title: string; text: string; icon: ReactNode }) {

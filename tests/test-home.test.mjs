@@ -674,6 +674,54 @@ test("covers generation, ATS recovery, local association, and reload restoration
     await waitForTestId(client, sessionId, "select-active-profile");
     await installProviderMock(client, sessionId);
 
+    const initialAccessibility = await evaluate(
+      client,
+      sessionId,
+      `({
+        resumeLabel: document.querySelector('[data-testid="textarea-resume"]')?.getAttribute("aria-label"),
+        jobLabel: document.querySelector('[data-testid="textarea-job-description"]')?.getAttribute("aria-label"),
+        menuExpanded: document.querySelector('[data-testid="button-open-mobile-nav"]')?.getAttribute("aria-expanded"),
+        menuControls: document.querySelector('[data-testid="button-open-mobile-nav"]')?.getAttribute("aria-controls"),
+        backendRole: document.querySelector('[data-testid="status-backend"]')?.getAttribute("role"),
+      })`,
+    );
+    assert.deepEqual(initialAccessibility, {
+      resumeLabel: "Profile and resume input",
+      jobLabel: "Job description input",
+      menuExpanded: "false",
+      menuControls: "mobile-navigation",
+      backendRole: "status",
+    });
+
+    await clickTestId(client, sessionId, "button-open-mobile-nav");
+    await waitForTestId(client, sessionId, "mobile-nav-dialog");
+    assert.deepEqual(
+      await evaluate(
+        client,
+        sessionId,
+        `({
+          role: document.querySelector('[data-testid="mobile-nav-dialog"]')?.getAttribute("role"),
+          modal: document.querySelector('[data-testid="mobile-nav-dialog"]')?.getAttribute("aria-modal"),
+          labelledBy: document.querySelector('[data-testid="mobile-nav-dialog"]')?.getAttribute("aria-labelledby"),
+          closeLabel: document.querySelector('[data-testid="button-close-mobile-nav"]')?.getAttribute("aria-label"),
+          focusedClose: document.activeElement?.getAttribute("data-testid"),
+        })`,
+      ),
+      {
+        role: "dialog",
+        modal: "true",
+        labelledBy: "mobile-navigation-title",
+        closeLabel: "Close navigation menu",
+        focusedClose: "button-close-mobile-nav",
+      },
+    );
+    await evaluate(
+      client,
+      sessionId,
+      `document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true })); true`,
+    );
+    await waitForMissingTestId(client, sessionId, "mobile-nav-dialog");
+
     // Configure the provider through the same transient settings path used by
     // the product. The key is intentionally never persisted or rendered.
     await clickTestId(client, sessionId, "link-settings");
@@ -1188,6 +1236,68 @@ test("covers generation, ATS recovery, local association, and reload restoration
       false,
       "exports must not call a server export endpoint",
     );
+
+    // The saved library uses real tab relationships and a keyboard-dismissable
+    // modal rather than relying on visual styling alone.
+    await clickTestId(client, sessionId, "link-library");
+    await waitForTestId(client, sessionId, "button-new-profile");
+    assert.deepEqual(
+      await evaluate(
+        client,
+        sessionId,
+        `(() => {
+          const tab = document.querySelector('[data-testid="button-new-profile"]')
+            ?.closest("main")
+            ?.querySelector('[role="tab"][aria-selected="true"]');
+          const panel = document.querySelector('[role="tabpanel"]');
+          return {
+            tabId: tab?.id,
+            controls: tab?.getAttribute("aria-controls"),
+            panelId: panel?.id,
+            labelledBy: panel?.getAttribute("aria-labelledby"),
+          };
+        })()`,
+      ),
+      {
+        tabId: "library-tab-profiles",
+        controls: "library-panel-profiles",
+        panelId: "library-panel-profiles",
+        labelledBy: "library-tab-profiles",
+      },
+    );
+    await clickTestId(client, sessionId, "button-new-profile");
+    await waitForTestId(client, sessionId, "library-dialog");
+    assert.deepEqual(
+      await evaluate(
+        client,
+        sessionId,
+        `(() => {
+          const dialog = document.querySelector('[data-testid="library-dialog"]');
+          return {
+            role: dialog?.getAttribute("role"),
+            modal: dialog?.getAttribute("aria-modal"),
+            labelledBy: dialog?.getAttribute("aria-labelledby"),
+            titlePresent: Boolean(dialog?.querySelector("h2")),
+          };
+        })()`,
+      ),
+      {
+        role: "dialog",
+        modal: "true",
+        labelledBy: await evaluate(
+          client,
+          sessionId,
+          `document.querySelector('[data-testid="library-dialog"]')?.getAttribute("aria-labelledby")`,
+        ),
+        titlePresent: true,
+      },
+    );
+    await evaluate(
+      client,
+      sessionId,
+      `document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true })); true`,
+    );
+    await waitForMissingTestId(client, sessionId, "library-dialog");
   } finally {
     await client?.close();
     await stopProcess(browser);

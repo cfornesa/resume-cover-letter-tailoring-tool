@@ -127,7 +127,16 @@
     @apply font-sans antialiased bg-background text-foreground;
     min-width: 320px;
   }
-  button, a, textarea { -webkit-tap-highlight-color: transparent; }
+  button, a, input, select, textarea { -webkit-tap-highlight-color: transparent; }
+  button:focus-visible,
+  a:focus-visible,
+  input:focus-visible,
+  select:focus-visible,
+  textarea:focus-visible,
+  [tabindex]:not([tabindex="-1"]):focus-visible {
+    outline: 2px solid hsl(var(--ring));
+    outline-offset: 2px;
+  }
   ::selection { background: hsl(var(--primary) / 0.18); color: hsl(var(--foreground)); }
 }
 
@@ -177,6 +186,7 @@
 .library-textarea { min-height: 5rem; resize: vertical; padding: 0.7rem 0.75rem; line-height: 1.5; }
 .library-input:focus,
 .library-textarea:focus { border-color: hsl(var(--primary) / 0.7); box-shadow: 0 0 0 4px hsl(var(--primary) / 0.1); }
+.file-input-label:focus-within { outline: 2px solid hsl(var(--ring)); outline-offset: 2px; }
 .library-button {
   display: inline-flex;
   min-height: 2.35rem;

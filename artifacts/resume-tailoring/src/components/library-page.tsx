@@ -1,4 +1,11 @@
-import { useEffect, useMemo, useState, type ReactNode } from 'react';
+import {
+  useEffect,
+  useId,
+  useMemo,
+  useRef,
+  useState,
+  type ReactNode,
+} from 'react';
 import type {
   Generation,
   JobDescription,
@@ -175,17 +182,61 @@ function Modal({
   onClose: () => void;
   children: ReactNode;
 }) {
+  const titleId = useId();
+  const dialogRef = useRef<HTMLDivElement>(null);
+  const returnFocusRef = useRef<HTMLElement | null>(null);
+
+  useEffect(() => {
+    returnFocusRef.current =
+      document.activeElement instanceof HTMLElement
+        ? document.activeElement
+        : null;
+    dialogRef.current?.focus();
+
+    const handleKeyDown = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') {
+        event.preventDefault();
+        onClose();
+        return;
+      }
+      if (event.key !== 'Tab') return;
+
+      const focusable = dialogRef.current?.querySelectorAll<HTMLElement>(
+        'a[href], button:not([disabled]), input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])',
+      );
+      if (!focusable?.length) return;
+      const first = focusable[0];
+      const last = focusable[focusable.length - 1];
+      if (event.shiftKey && document.activeElement === first) {
+        event.preventDefault();
+        last.focus();
+      } else if (!event.shiftKey && document.activeElement === last) {
+        event.preventDefault();
+        first.focus();
+      }
+    };
+
+    document.addEventListener('keydown', handleKeyDown);
+    return () => {
+      document.removeEventListener('keydown', handleKeyDown);
+      returnFocusRef.current?.focus();
+    };
+  }, [onClose]);
+
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center bg-foreground/35 p-4 backdrop-blur-sm">
       <div
+        ref={dialogRef}
         role="dialog"
         aria-modal="true"
-        aria-labelledby="library-dialog-title"
-        className="max-h-[90dvh] w-full max-w-2xl overflow-y-auto rounded-2xl border border-border bg-card p-5 shadow-2xl sm:p-7"
+        aria-labelledby={titleId}
+        data-testid="library-dialog"
+        tabIndex={-1}
+        className="max-h-[90dvh] w-full max-w-2xl overflow-y-auto rounded-2xl border border-border bg-card p-5 shadow-2xl outline-none focus-visible:ring-2 focus-visible:ring-primary sm:p-7"
       >
         <div className="flex items-start justify-between gap-4">
           <div>
-            <h2 id="library-dialog-title" className="font-serif text-2xl font-semibold tracking-[-0.02em]">
+            <h2 id={titleId} className="font-serif text-2xl font-semibold tracking-[-0.02em]">
               {title}
             </h2>
             {description && <p className="mt-2 text-sm leading-6 text-muted-foreground">{description}</p>}
@@ -271,7 +322,7 @@ function ProfileForm({
       <Field label="Education" hint="One per line: Institution | Degree | Field | Start | End">
         <textarea value={form.education} onChange={(event) => update('education', event.target.value)} placeholder="State University | B.A. | Design | 2015 | 2019" className="library-textarea min-h-24" />
       </Field>
-      {error && <p role="alert" className="rounded-lg bg-destructive/10 px-3 py-2 text-sm text-destructive">{error}</p>}
+      {error && <p id="profile-form-error" role="alert" aria-atomic="true" className="rounded-lg bg-destructive/10 px-3 py-2 text-sm text-destructive">{error}</p>}
       <div className="flex flex-col-reverse gap-2 pt-2 sm:flex-row sm:justify-end">
         <button type="button" onClick={onClose} className="library-button library-button-secondary">Cancel</button>
         <button type="submit" disabled={saving} className="library-button">{saving ? 'Saving…' : profile ? 'Save changes' : 'Create profile'}</button>
@@ -331,7 +382,7 @@ function ResumeForm({
           <option value="upload">Imported file</option>
         </select>
       </Field>
-      {error && <p role="alert" className="rounded-lg bg-destructive/10 px-3 py-2 text-sm text-destructive">{error}</p>}
+      {error && <p id="resume-form-error" role="alert" aria-atomic="true" className="rounded-lg bg-destructive/10 px-3 py-2 text-sm text-destructive">{error}</p>}
       <div className="flex flex-col-reverse gap-2 pt-2 sm:flex-row sm:justify-end">
         <button type="button" onClick={onClose} className="library-button library-button-secondary">Cancel</button>
         <button type="submit" disabled={saving || profiles.length === 0} className="library-button">{saving ? 'Saving…' : resume ? 'Save changes' : 'Save resume'}</button>
@@ -341,19 +392,21 @@ function ResumeForm({
 }
 
 function RecordActions({
+  itemLabel,
   onUse,
   onEdit,
   onDelete,
 }: {
+  itemLabel: string;
   onUse: () => void;
   onEdit?: () => void;
   onDelete?: () => void;
 }) {
   return (
     <div className="flex shrink-0 flex-wrap items-center justify-end gap-2">
-      <button type="button" onClick={onUse} className="library-button library-button-small library-button-secondary"><RotateCcw className="h-3.5 w-3.5" /> Use</button>
-      {onEdit && <button type="button" onClick={onEdit} aria-label="Edit saved item" className="library-icon-button"><Pencil className="h-3.5 w-3.5" /></button>}
-      {onDelete && <button type="button" onClick={onDelete} aria-label="Delete saved item" className="library-icon-button library-icon-button-danger"><Trash2 className="h-3.5 w-3.5" /></button>}
+      <button type="button" onClick={onUse} aria-label={`Use ${itemLabel}`} className="library-button library-button-small library-button-secondary"><RotateCcw className="h-3.5 w-3.5" aria-hidden="true" /> Use</button>
+      {onEdit && <button type="button" onClick={onEdit} aria-label={`Edit ${itemLabel}`} className="library-icon-button"><Pencil className="h-3.5 w-3.5" aria-hidden="true" /></button>}
+      {onDelete && <button type="button" onClick={onDelete} aria-label={`Delete ${itemLabel}`} className="library-icon-button library-icon-button-danger"><Trash2 className="h-3.5 w-3.5" aria-hidden="true" /></button>}
     </div>
   );
 }
@@ -570,7 +623,7 @@ export function LibraryPage() {
           </div>
           <div role="tablist" aria-label="Saved library sections" className="mt-4 grid grid-cols-2 gap-2 sm:flex sm:flex-wrap">
             {tabItems.map((item) => (
-              <button key={item.id} type="button" role="tab" aria-selected={tab === item.id} onClick={() => setTab(item.id)} className={`rounded-lg px-3 py-2 text-left text-xs font-bold transition sm:text-sm ${tab === item.id ? 'bg-primary text-primary-foreground' : 'bg-secondary/65 text-muted-foreground hover:bg-secondary hover:text-foreground'}`}>
+              <button key={item.id} id={`library-tab-${item.id}`} type="button" role="tab" aria-selected={tab === item.id} aria-controls={`library-panel-${item.id}`} onClick={() => setTab(item.id)} className={`rounded-lg px-3 py-2 text-left text-xs font-bold transition sm:text-sm ${tab === item.id ? 'bg-primary text-primary-foreground' : 'bg-secondary/65 text-muted-foreground hover:bg-secondary hover:text-foreground'}`}>
                 {item.label} <span className={tab === item.id ? 'text-primary-foreground/70' : 'text-muted-foreground/70'}>({item.count})</span>
               </button>
             ))}
@@ -579,29 +632,29 @@ export function LibraryPage() {
 
         {error && <div role="alert" className="mt-5 rounded-xl border border-destructive/20 bg-destructive/5 px-4 py-3 text-sm text-destructive">{error}</div>}
 
-        <section className="enter-up-delay-2 mt-5 rounded-2xl border border-border bg-card/75 p-4 shadow-[var(--shadow-soft)] sm:p-6">
+        <section id={`library-panel-${tab}`} role="tabpanel" aria-labelledby={`library-tab-${tab}`} tabIndex={0} className="enter-up-delay-2 mt-5 rounded-2xl border border-border bg-card/75 p-4 shadow-[var(--shadow-soft)] outline-none focus-visible:ring-2 focus-visible:ring-primary sm:p-6">
           <div className="mb-5 flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
             <div>
               <p className="label-caps">Your archive</p>
               <h2 className="mt-1 font-serif text-2xl font-semibold tracking-[-0.02em]">{tabItems.find((item) => item.id === tab)?.label}</h2>
             </div>
             {(tab === 'profiles' || tab === 'resumes') && (
-              <button type="button" onClick={() => tab === 'profiles' ? setProfileForm(null) : setResumeForm(null)} className="library-button self-start"><Plus className="h-4 w-4" /> New {tab === 'profiles' ? 'profile' : 'resume'}</button>
+              <button type="button" data-testid={tab === 'profiles' ? 'button-new-profile' : 'button-new-resume'} onClick={() => tab === 'profiles' ? setProfileForm(null) : setResumeForm(null)} className="library-button self-start"><Plus className="h-4 w-4" aria-hidden="true" /> New {tab === 'profiles' ? 'profile' : 'resume'}</button>
             )}
           </div>
-          {loading ? <p className="py-10 text-center text-sm text-muted-foreground">Loading your saved items…</p> : (
+          {loading ? <p role="status" aria-live="polite" className="py-10 text-center text-sm text-muted-foreground">Loading your saved items…</p> : (
             <div className="grid gap-3">
               {tab === 'profiles' && profiles.map((profile) => {
                 const resumeCount = resumes.filter((resume) => resume.profileId === profile.id).length;
                 const generationCount = generations.filter((generation) => generation.profileId === profile.id).length;
-                return <LibraryRow key={profile.id} icon={<UserRound className="h-4 w-4" />} title={profile.name} meta={`Updated ${dateLabel(profile.updatedAt)} · ${profile.skills.length} skills · ${resumeCount} resume${resumeCount === 1 ? '' : 's'} · ${generationCount} result${generationCount === 1 ? '' : 's'}`} description={profile.achievements[0] ? excerpt(profile.achievements[0]) : 'Structured profile ready to reuse across applications.'} actions={<RecordActions onUse={() => void useProfile(profile)} onEdit={() => setProfileForm(profile)} onDelete={() => setDeleteTarget({ kind: 'profile', record: profile })} />} />;
+                 return <LibraryRow key={profile.id} icon={<UserRound className="h-4 w-4" />} title={profile.name} meta={`Updated ${dateLabel(profile.updatedAt)} · ${profile.skills.length} skills · ${resumeCount} resume${resumeCount === 1 ? '' : 's'} · ${generationCount} result${generationCount === 1 ? '' : 's'}`} description={profile.achievements[0] ? excerpt(profile.achievements[0]) : 'Structured profile ready to reuse across applications.'} actions={<RecordActions itemLabel={`profile ${profile.name}`} onUse={() => void useProfile(profile)} onEdit={() => setProfileForm(profile)} onDelete={() => setDeleteTarget({ kind: 'profile', record: profile })} />} />;
               })}
-              {tab === 'resumes' && resumes.map((resume) => <LibraryRow key={resume.id} icon={<FileText className="h-4 w-4" />} title={`${profileById.get(resume.profileId)?.name ?? 'Unlinked profile'} resume`} meta={`Saved ${dateLabel(resume.createdAt)} · ${resume.source === 'paste' ? 'Pasted text' : 'Imported file'} · ${resume.rawText.length.toLocaleString()} characters`} description={excerpt(resume.rawText)} actions={<RecordActions onUse={() => void useResume(resume)} onEdit={() => setResumeForm(resume)} onDelete={() => setDeleteTarget({ kind: 'resume', record: resume })} />} />)}
+               {tab === 'resumes' && resumes.map((resume) => <LibraryRow key={resume.id} icon={<FileText className="h-4 w-4" />} title={`${profileById.get(resume.profileId)?.name ?? 'Unlinked profile'} resume`} meta={`Saved ${dateLabel(resume.createdAt)} · ${resume.source === 'paste' ? 'Pasted text' : 'Imported file'} · ${resume.rawText.length.toLocaleString()} characters`} description={excerpt(resume.rawText)} actions={<RecordActions itemLabel={`${profileById.get(resume.profileId)?.name ?? 'unlinked profile'} resume`} onUse={() => void useResume(resume)} onEdit={() => setResumeForm(resume)} onDelete={() => setDeleteTarget({ kind: 'resume', record: resume })} />} />)}
               {tab === 'jobs' && jobs.map((job) => {
                 const resultCount = generations.filter((generation) => generation.jdId === job.id).length;
-                return <LibraryRow key={job.id} icon={<History className="h-4 w-4" />} title={`${job.parsedResult.industry} · ${job.parsedResult.seniorityLevel}`} meta={`Saved ${dateLabel(job.createdAt)} · ${job.parsedResult.requiredKeywords.length} required keywords · ${resultCount} result${resultCount === 1 ? '' : 's'}`} description={excerpt(job.jdText)} actions={<RecordActions onUse={() => void useJob(job)} onDelete={() => setDeleteTarget({ kind: 'job', record: job })} />} />;
+                 return <LibraryRow key={job.id} icon={<History className="h-4 w-4" />} title={`${job.parsedResult.industry} · ${job.parsedResult.seniorityLevel}`} meta={`Saved ${dateLabel(job.createdAt)} · ${job.parsedResult.requiredKeywords.length} required keywords · ${resultCount} result${resultCount === 1 ? '' : 's'}`} description={excerpt(job.jdText)} actions={<RecordActions itemLabel={`job description for ${job.parsedResult.industry}`} onUse={() => void useJob(job)} onDelete={() => setDeleteTarget({ kind: 'job', record: job })} />} />;
               })}
-              {tab === 'generations' && generations.map((generation) => <LibraryRow key={generation.id} icon={<Check className="h-4 w-4" />} title={`${generation.type === 'coverLetter' ? 'Cover letter' : 'Tailored resume'} · ${profileById.get(generation.profileId)?.name ?? 'Unlinked profile'}`} meta={`Generated ${dateLabel(generation.createdAt)} · ${jobById.get(generation.jdId)?.parsedResult.industry ?? 'Saved role'}`} description={excerpt(generation.content)} actions={<RecordActions onUse={() => void useGeneration(generation)} />} />)}
+               {tab === 'generations' && generations.map((generation) => <LibraryRow key={generation.id} icon={<Check className="h-4 w-4" />} title={`${generation.type === 'coverLetter' ? 'Cover letter' : 'Tailored resume'} · ${profileById.get(generation.profileId)?.name ?? 'Unlinked profile'}`} meta={`Generated ${dateLabel(generation.createdAt)} · ${jobById.get(generation.jdId)?.parsedResult.industry ?? 'Saved role'}`} description={excerpt(generation.content)} actions={<RecordActions itemLabel={`${generation.type === 'coverLetter' ? 'cover letter' : 'tailored resume'} for ${profileById.get(generation.profileId)?.name ?? 'unlinked profile'}`} onUse={() => void useGeneration(generation)} />} />)}
               {((tab === 'profiles' && profiles.length === 0) || (tab === 'resumes' && resumes.length === 0) || (tab === 'jobs' && jobs.length === 0) || (tab === 'generations' && generations.length === 0)) && (
                 <div className="rounded-xl border border-dashed border-border p-8 text-center">
                   <p className="font-serif text-xl font-semibold">Nothing saved here yet.</p>
