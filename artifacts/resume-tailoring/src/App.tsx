@@ -41,15 +41,19 @@ import {
   createGeneration,
   deleteJobDescription,
   deleteResume,
+  getJobDescription,
   getResume,
   getWorkspaceDraft,
   listJobDescriptions,
   listGenerations,
   listProfiles,
   saveWorkspaceDraft,
+  subscribeToWorkspaceDraft,
   updateJobDescription as updateStoredJobDescription,
   updateGeneration,
   updateResume as updateStoredResume,
+  WorkspaceDraftConflictError,
+  type WorkspaceDraft,
 } from '@/lib/indexed-db';
 import { ExportGateDialog } from '@/components/export-gate';
 import {
@@ -153,6 +157,7 @@ function Home() {
   }>();
   const [draftHydrated, setDraftHydrated] = useState(false);
   const [storageError, setStorageError] = useState(false);
+  const [draftConflict, setDraftConflict] = useState<WorkspaceDraft>();
   const [resumeFeedback, setResumeFeedback] = useState<{
     kind: 'success' | 'error';
     message: string;
@@ -182,8 +187,10 @@ function Home() {
   });
   const draftSaveTimerRef = useRef<number | null>(null);
   const draftSaveInFlightRef = useRef<Promise<void> | null>(null);
+  const draftPersistenceQueueRef = useRef<Promise<void>>(Promise.resolve());
   const requestedDraftVersionRef = useRef(0);
   const persistedDraftVersionRef = useRef(0);
+  const persistedDraftRef = useRef<WorkspaceDraft | undefined>(undefined);
   const health = useHealthCheck();
   latestDraftRef.current = {
     profileId: activeProfileId,
@@ -209,6 +216,7 @@ function Home() {
     ])
       .then(async ([draft, nextProfiles, nextJobDescriptions, nextGenerations]) => {
         if (!mounted) return;
+        persistedDraftRef.current = draft;
         setProfiles(nextProfiles);
         setJobDescriptionHistory(nextJobDescriptions);
         setGenerations(nextGenerations);
@@ -273,6 +281,113 @@ function Home() {
     };
   }, []);
 
+  const persistWorkspaceDraft = useCallback(
+    (
+      input: Parameters<typeof saveWorkspaceDraft>[0],
+      requestedVersion = requestedDraftVersionRef.current,
+    ) => {
+      const save = draftPersistenceQueueRef.current
+        .then(async () => {
+          const currentDraft = persistedDraftRef.current;
+          const currentWorkspace = latestDraftRef.current;
+          const inputWithCurrentText = {
+            resumeText: currentWorkspace.resumeText,
+            jobDescriptionText: currentWorkspace.jobDescriptionText,
+            ...(currentWorkspace.profileId
+              ? { profileId: currentWorkspace.profileId }
+              : {}),
+            ...(currentWorkspace.resumeId
+              ? { resumeId: currentWorkspace.resumeId }
+              : {}),
+            ...(currentWorkspace.jdId ? { jdId: currentWorkspace.jdId } : {}),
+            ...input,
+          };
+          const saved = await saveWorkspaceDraft(inputWithCurrentText, {
+            expectedUpdatedAt: currentDraft?.updatedAt,
+            expectedRevision: currentDraft?.revision,
+          });
+          persistedDraftRef.current = saved;
+          if (requestedDraftVersionRef.current <= requestedVersion) {
+            persistedDraftVersionRef.current = requestedVersion;
+          }
+          setDraftConflict(undefined);
+          setStorageError(false);
+          return saved;
+        })
+        .catch((error: unknown) => {
+          if (error instanceof WorkspaceDraftConflictError) {
+            setDraftConflict(error.currentDraft);
+          } else {
+            setStorageError(true);
+          }
+          throw error;
+        });
+      draftPersistenceQueueRef.current = save.then(
+        () => undefined,
+        () => undefined,
+      );
+      return save;
+    },
+    [],
+  );
+
+  const applyDraftSnapshot = useCallback(async (draft: WorkspaceDraft) => {
+    const savedResume = draft.resumeId
+      ? await getResume(draft.resumeId)
+      : undefined;
+    const savedJobDescription = draft.jdId
+      ? await getJobDescription(draft.jdId)
+      : undefined;
+
+    persistedDraftRef.current = draft;
+    persistedDraftVersionRef.current = 1;
+    requestedDraftVersionRef.current = 1;
+    resumeInteractionRef.current = false;
+    jobDescriptionInteractionRef.current = false;
+    latestDraftRef.current = {
+      profileId: draft.profileId,
+      resumeId: savedResume?.id,
+      jdId: savedJobDescription?.id,
+      resumeText: draft.resumeText,
+      jobDescriptionText: draft.jobDescriptionText,
+    };
+    setActiveProfileId(draft.profileId);
+    setResumeId(savedResume?.id);
+    setSavedResumeText(savedResume?.rawText ?? '');
+    setResume(draft.resumeText);
+    setJobDescriptionId(savedJobDescription?.id);
+    setJobDescription(savedJobDescription?.jdText ?? draft.jobDescriptionText);
+    setParsedJobDescription(savedJobDescription?.parsedResult);
+    setDraftConflict(undefined);
+    setStorageError(false);
+  }, []);
+
+  useEffect(() => {
+    if (!draftHydrated) return;
+
+    return subscribeToWorkspaceDraft((incomingDraft) => {
+      const currentDraft = persistedDraftRef.current;
+      const isNewer =
+        !currentDraft ||
+        incomingDraft.revision > currentDraft.revision ||
+        (incomingDraft.revision === currentDraft.revision &&
+          incomingDraft.updatedAt > currentDraft.updatedAt);
+      if (!isNewer) return;
+
+      const hasLocalChanges =
+        requestedDraftVersionRef.current >
+        persistedDraftVersionRef.current;
+      if (hasLocalChanges) {
+        setDraftConflict(incomingDraft);
+        return;
+      }
+
+      void applyDraftSnapshot(incomingDraft).catch(() => {
+        setStorageError(true);
+      });
+    });
+  }, [applyDraftSnapshot, draftHydrated]);
+
   const flushDraft = useCallback((): Promise<void> => {
     if (!draftHydratedRef.current) return Promise.resolve();
 
@@ -299,16 +414,17 @@ function Home() {
       });
     }
 
-    const savePromise = saveWorkspaceDraft(latestDraftRef.current)
+    const savePromise = persistWorkspaceDraft(
+      latestDraftRef.current,
+      requestedVersion,
+    )
       .then(() => {
-        persistedDraftVersionRef.current = Math.max(
-          persistedDraftVersionRef.current,
-          requestedVersion,
-        );
         setStorageError(false);
       })
       .catch((error: unknown) => {
-        setStorageError(true);
+        if (!(error instanceof WorkspaceDraftConflictError)) {
+          setStorageError(true);
+        }
         throw error;
       });
 
@@ -326,7 +442,7 @@ function Home() {
       },
     );
     return savePromise;
-  }, []);
+  }, [persistWorkspaceDraft]);
 
   useEffect(() => {
     if (!draftHydrated) return;
@@ -445,7 +561,7 @@ function Home() {
       jobDescriptionText: latestDraftRef.current.jobDescriptionText,
     };
     requestedDraftVersionRef.current += 1;
-    void saveWorkspaceDraft({
+    void persistWorkspaceDraft({
       profileId: profileId || null,
       resumeId: null,
     }).catch(() => setStorageError(true));
@@ -507,7 +623,8 @@ function Home() {
         saved,
         ...current.filter((item) => item.id !== saved.id),
       ]);
-      await saveWorkspaceDraft({
+      requestedDraftVersionRef.current += 1;
+      await persistWorkspaceDraft({
         jdId: saved.id,
         jobDescriptionText: saved.jdText,
       });
@@ -829,7 +946,8 @@ function Home() {
     setAtsFeedback({});
     jobDescriptionInteractionRef.current = true;
     try {
-      await saveWorkspaceDraft({
+      requestedDraftVersionRef.current += 1;
+      await persistWorkspaceDraft({
         jdId: null,
         jobDescriptionText: '',
       });
@@ -931,7 +1049,8 @@ function Home() {
       message: 'Saved job description restored.',
     });
     try {
-      await saveWorkspaceDraft({
+      requestedDraftVersionRef.current += 1;
+      await persistWorkspaceDraft({
         jdId: savedJobDescription.id,
         jobDescriptionText: savedJobDescription.jdText,
       });
@@ -992,7 +1111,8 @@ function Home() {
             rawText: parsed.data.rawText,
             source: 'paste',
           });
-      await saveWorkspaceDraft({
+      requestedDraftVersionRef.current += 1;
+      await persistWorkspaceDraft({
         profileId: record.profileId,
         resumeId: record.id,
         resumeText: record.rawText,
@@ -1039,7 +1159,8 @@ function Home() {
             rawText: imported.rawText,
             source: imported.source,
           });
-      await saveWorkspaceDraft({
+      requestedDraftVersionRef.current += 1;
+      await persistWorkspaceDraft({
         profileId: record.profileId,
         resumeId: record.id,
         resumeText: record.rawText,
@@ -1071,7 +1192,8 @@ function Home() {
     setResumeFeedback(undefined);
     try {
       if (resumeId) await deleteResume(resumeId);
-      await saveWorkspaceDraft({
+      requestedDraftVersionRef.current += 1;
+      await persistWorkspaceDraft({
         profileId: activeProfileId ?? null,
         resumeId: null,
         resumeText: '',
@@ -1096,10 +1218,25 @@ function Home() {
       setResumeSaving(false);
     }
   };
+  const useNewerTabDraft = () => {
+    if (!draftConflict) return;
+    void applyDraftSnapshot(draftConflict).catch(() => {
+      setStorageError(true);
+    });
+  };
+  const keepThisTabDraft = () => {
+    if (!draftConflict) return;
+    persistedDraftRef.current = draftConflict;
+    setDraftConflict(undefined);
+    requestedDraftVersionRef.current += 1;
+    void flushDraft().catch(() => undefined);
+  };
   const focusResume = () => resumeRef.current?.focus();
   const resumeDirty = resume !== savedResumeText;
   const draftStatus = storageError
     ? 'Local draft unavailable'
+    : draftConflict
+      ? 'Changes from another tab'
     : draftHydrated
       ? 'Draft saved in this browser'
       : 'Restoring local draft…';
@@ -1157,6 +1294,36 @@ function Home() {
               >
                 Retry save
               </button>
+            </div>
+          )}
+          {draftConflict && (
+            <div
+              role="alert"
+              aria-live="polite"
+              className="mt-4 flex flex-wrap items-center justify-between gap-3 rounded-xl border border-amber-500/30 bg-amber-500/10 px-4 py-3 text-sm text-foreground"
+            >
+              <span>
+                Another tab saved a newer draft. Your edits are preserved here
+                until you choose which version to use.
+              </span>
+              <div className="flex flex-wrap items-center gap-2">
+                <button
+                  type="button"
+                  data-testid="button-use-newer-draft"
+                  onClick={useNewerTabDraft}
+                  className="rounded-lg border border-border bg-background px-3 py-2 text-xs font-semibold transition hover:border-primary/40"
+                >
+                  Use newer tab version
+                </button>
+                <button
+                  type="button"
+                  data-testid="button-keep-local-draft"
+                  onClick={keepThisTabDraft}
+                  className="rounded-lg bg-primary px-3 py-2 text-xs font-semibold text-primary-foreground transition hover:opacity-90"
+                >
+                  Keep my edits
+                </button>
+              </div>
             </div>
           )}
 

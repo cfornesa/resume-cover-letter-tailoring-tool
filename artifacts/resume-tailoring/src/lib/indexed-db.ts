@@ -31,6 +31,12 @@ export interface WorkspaceDraft {
   resumeText: string;
   jobDescriptionText: string;
   updatedAt: string;
+  /**
+   * Monotonically increases for each successful draft write. The revision and
+   * timestamp let open tabs identify a newer snapshot even when writes happen
+   * within the same millisecond.
+   */
+  revision: number;
 }
 
 type StoreRecordMap = {
@@ -58,12 +64,32 @@ export type UpdateGenerationInput = Partial<
 >;
 
 export type WorkspaceDraftInput = Partial<
-  Omit<WorkspaceDraft, "id" | "updatedAt" | "profileId" | "resumeId" | "jdId">
+  Omit<
+    WorkspaceDraft,
+    "id" | "updatedAt" | "revision" | "profileId" | "resumeId" | "jdId"
+  >
 > & {
   profileId?: string | null;
   resumeId?: string | null;
   jdId?: string | null;
 };
+
+export interface WorkspaceDraftSaveOptions {
+  expectedUpdatedAt?: string;
+  expectedRevision?: number;
+}
+
+export type WorkspaceDraftListener = (draft: WorkspaceDraft) => void;
+
+export class WorkspaceDraftConflictError extends Error {
+  readonly currentDraft: WorkspaceDraft;
+
+  constructor(currentDraft: WorkspaceDraft) {
+    super("The workspace draft was changed in another browser tab.");
+    this.name = "WorkspaceDraftConflictError";
+    this.currentDraft = currentDraft;
+  }
+}
 
 export interface LocalStoreOptions {
   indexedDB?: IDBFactory;
@@ -104,7 +130,11 @@ export interface LocalStore {
   deleteGeneration(id: string): Promise<void>;
 
   getWorkspaceDraft(): Promise<WorkspaceDraft | undefined>;
-  saveWorkspaceDraft(input: WorkspaceDraftInput): Promise<WorkspaceDraft>;
+  saveWorkspaceDraft(
+    input: WorkspaceDraftInput,
+    options?: WorkspaceDraftSaveOptions,
+  ): Promise<WorkspaceDraft>;
+  subscribeToWorkspaceDraft(listener: WorkspaceDraftListener): () => void;
   deleteWorkspaceDraft(): Promise<void>;
 }
 
@@ -228,6 +258,17 @@ function sortByUpdatedAt<T extends { updatedAt: string }>(records: T[]): T[] {
   );
 }
 
+function normalizeWorkspaceDraft(draft: WorkspaceDraft): WorkspaceDraft {
+  const normalized = { ...draft };
+  Object.defineProperty(normalized, "revision", {
+    configurable: true,
+    enumerable: false,
+    value: draft.revision ?? 0,
+    writable: true,
+  });
+  return normalized;
+}
+
 export function createLocalStore(options: LocalStoreOptions = {}): LocalStore {
   const databaseName = options.databaseName ?? LOCAL_DATABASE_NAME;
   const now = options.now ?? defaultNow;
@@ -240,6 +281,83 @@ export function createLocalStore(options: LocalStoreOptions = {}): LocalStore {
       databaseName,
     );
     return databasePromise;
+  };
+
+  const draftListeners = new Set<WorkspaceDraftListener>();
+  const draftChannelName = `${databaseName}:workspace-draft`;
+  const draftStorageSignalKey = `${draftChannelName}:updated`;
+  let draftChannel: BroadcastChannel | undefined;
+  let storageListenerAttached = false;
+  const draftSignalValue = (draft: WorkspaceDraft) =>
+    `${draft.revision}:${draft.updatedAt}`;
+
+  /**
+   * IndexedDB does not notify other tabs when a record changes. Broadcast the
+   * committed snapshot (with a storage-event fallback) so each workspace can
+   * compare it with its local edits. App-level writes also provide the last
+   * seen revision, which turns a stale tab write into an explicit conflict
+   * instead of silently replacing newer text.
+   */
+  const notifyDraftListeners = (draft: WorkspaceDraft) => {
+    for (const listener of draftListeners) listener(draft);
+  };
+
+  const getDraftChannel = () => {
+    if (
+      !draftChannel &&
+      typeof window !== "undefined" &&
+      typeof BroadcastChannel !== "undefined"
+    ) {
+      draftChannel = new BroadcastChannel(draftChannelName);
+      draftChannel.onmessage = (event: MessageEvent<unknown>) => {
+        const data = event.data;
+        if (
+          typeof data === "object" &&
+          data !== null &&
+          "type" in data &&
+          data.type === "workspace-draft-updated" &&
+          "draft" in data &&
+          data.draft &&
+          typeof data.draft === "object"
+        ) {
+          notifyDraftListeners(data.draft as WorkspaceDraft);
+        }
+      };
+    }
+    return draftChannel;
+  };
+
+  const handleStorageSignal = (event: StorageEvent) => {
+    if (event.key !== draftStorageSignalKey || !event.newValue) return;
+    void getWorkspaceDraft().then((draft) => {
+      if (draft && draftSignalValue(draft) === event.newValue) {
+        notifyDraftListeners(draft);
+      }
+    });
+  };
+
+  const subscribeToWorkspaceDraft = (listener: WorkspaceDraftListener) => {
+    draftListeners.add(listener);
+    getDraftChannel();
+    if (!storageListenerAttached && typeof window !== "undefined") {
+      window.addEventListener("storage", handleStorageSignal);
+      storageListenerAttached = true;
+    }
+    return () => {
+      draftListeners.delete(listener);
+      if (
+        draftListeners.size === 0 &&
+        storageListenerAttached &&
+        typeof window !== "undefined"
+      ) {
+        window.removeEventListener("storage", handleStorageSignal);
+        storageListenerAttached = false;
+      }
+      if (draftListeners.size === 0 && draftChannel) {
+        draftChannel.close();
+        draftChannel = undefined;
+      }
+    };
   };
 
   const getRecord = async <Name extends StoreName>(
@@ -571,13 +689,19 @@ export function createLocalStore(options: LocalStoreOptions = {}): LocalStore {
   const deleteGeneration = (id: string) =>
     deleteRecord(LOCAL_STORE_NAMES.generations, id);
 
-  const getWorkspaceDraft = () =>
-    getRecord(LOCAL_STORE_NAMES.drafts, "active") as Promise<
-      WorkspaceDraft | undefined
-    >;
+  const getWorkspaceDraft = async () => {
+    const draft = (await getRecord(
+      LOCAL_STORE_NAMES.drafts,
+      "active",
+    )) as WorkspaceDraft | undefined;
+    return draft
+      ? normalizeWorkspaceDraft(draft)
+      : undefined;
+  };
 
   const writeWorkspaceDraft = async (
     input: WorkspaceDraftInput,
+    options: WorkspaceDraftSaveOptions = {},
   ): Promise<WorkspaceDraft> => {
     const database = await getDatabase();
     return new Promise((resolve, reject) => {
@@ -599,19 +723,44 @@ export function createLocalStore(options: LocalStoreOptions = {}): LocalStore {
 
       request.onsuccess = () => {
         const existing = request.result as WorkspaceDraft | undefined;
+        const existingDraft = existing
+          ? { ...existing, revision: existing.revision ?? 0 }
+          : undefined;
+        if (
+          (options.expectedUpdatedAt !== undefined &&
+            existingDraft?.updatedAt !== options.expectedUpdatedAt) ||
+          (options.expectedRevision !== undefined &&
+            existingDraft?.revision !== options.expectedRevision)
+        ) {
+          rejectOnce(
+            new WorkspaceDraftConflictError(
+              existingDraft ?? {
+                id: "active",
+                resumeText: "",
+                jobDescriptionText: "",
+                updatedAt: "",
+                revision: 0,
+              },
+            ),
+          );
+          return;
+        }
         draft = {
           id: "active",
-          resumeText: input.resumeText ?? existing?.resumeText ?? "",
+          resumeText: input.resumeText ?? existingDraft?.resumeText ?? "",
           jobDescriptionText:
-            input.jobDescriptionText ?? existing?.jobDescriptionText ?? "",
+            input.jobDescriptionText ??
+            existingDraft?.jobDescriptionText ??
+            "",
           updatedAt: now(),
+          revision: (existingDraft?.revision ?? 0) + 1,
         };
         for (const key of ["profileId", "resumeId", "jdId"] as const) {
           if (key in input) {
             if (input[key]) draft[key] = input[key];
             else delete draft[key];
-          } else if (existing?.[key]) {
-            draft[key] = existing[key];
+          } else if (existingDraft?.[key]) {
+            draft[key] = existingDraft[key];
           }
         }
         store.put(draft);
@@ -623,6 +772,21 @@ export function createLocalStore(options: LocalStoreOptions = {}): LocalStore {
       transaction.oncomplete = () => {
         if (draft) {
           settled = true;
+          getDraftChannel()?.postMessage({
+            type: "workspace-draft-updated",
+            draft,
+          });
+          if (!getDraftChannel() && typeof window !== "undefined") {
+            try {
+              window.localStorage.setItem(
+                draftStorageSignalKey,
+                draftSignalValue(draft),
+              );
+            } catch {
+              // BroadcastChannel is preferred; a blocked localStorage
+              // fallback must not make a successful IndexedDB write fail.
+            }
+          }
           resolve(draft);
         } else {
           rejectOnce(new Error("IndexedDB draft write did not complete."));
@@ -642,8 +806,9 @@ export function createLocalStore(options: LocalStoreOptions = {}): LocalStore {
   let draftSaveQueue: Promise<void> = Promise.resolve();
   const saveWorkspaceDraft = (
     input: WorkspaceDraftInput,
+    options?: WorkspaceDraftSaveOptions,
   ): Promise<WorkspaceDraft> => {
-    const save = draftSaveQueue.then(() => writeWorkspaceDraft(input));
+    const save = draftSaveQueue.then(() => writeWorkspaceDraft(input, options));
     draftSaveQueue = save.then(
       () => undefined,
       () => undefined,
@@ -677,6 +842,7 @@ export function createLocalStore(options: LocalStoreOptions = {}): LocalStore {
     deleteGeneration,
     getWorkspaceDraft,
     saveWorkspaceDraft,
+    subscribeToWorkspaceDraft,
     deleteWorkspaceDraft,
   };
 }
@@ -720,7 +886,13 @@ export const {
   deleteGeneration,
   getWorkspaceDraft,
   saveWorkspaceDraft,
+  subscribeToWorkspaceDraft,
   deleteWorkspaceDraft,
 } = localStore;
 
-export type { AtsReport, GenerationType, ParsedJobDescription, ResumeSource };
+export type {
+  AtsReport,
+  GenerationType,
+  ParsedJobDescription,
+  ResumeSource,
+};

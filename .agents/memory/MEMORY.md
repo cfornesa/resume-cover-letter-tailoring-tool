@@ -4,3 +4,4 @@
 - [Dependency-free browser tests](real-browser-tests.md) — Node’s WebSocket plus the bundled Chromium binary can exercise real IndexedDB without adding a browser-test package.
 - [Artifact dependency installation](artifact-dependency-install.md) — restore declared artifact packages before debugging missing preview imports.
 - [OpenAPI URI compatibility](openapi-zod-uri-compatibility.md) — use HTTP(S) patterns for generated operation URI fields while keeping runtime URL validation strict.
+- [Cross-tab draft safety](cross-tab-drafts.md) — local draft sync needs change notifications plus compare-and-swap writes to prevent stale tabs from overwriting newer text.
