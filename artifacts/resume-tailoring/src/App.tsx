@@ -15,6 +15,10 @@ import { useHealthCheck } from '@workspace/api-client-react';
 import type { Profile } from '@workspace/api-zod';
 import { ResumePasteInputSchema } from '@workspace/api-zod';
 import {
+  importResumeFile,
+  ResumeImportError,
+} from '@/lib/resume-import';
+import {
   createResume,
   deleteResume,
   getResume,
@@ -66,6 +70,7 @@ function Home() {
     message: string;
   }>();
   const [resumeSaving, setResumeSaving] = useState(false);
+  const [resumeImporting, setResumeImporting] = useState(false);
   const [mobileNavOpen, setMobileNavOpen] = useState(false);
   const resumeRef = useRef<HTMLTextAreaElement>(null);
   const draftHydratedRef = useRef(false);
@@ -329,6 +334,55 @@ function Home() {
       setResumeSaving(false);
     }
   };
+  const importResume = async (file: File | undefined) => {
+    setResumeImporting(true);
+    setResumeFeedback(undefined);
+    try {
+      const imported = await importResumeFile(file);
+      if (!activeProfileId) {
+        throw new ResumeImportError(
+          'unsupported',
+          'Choose an active profile before importing a resume.',
+        );
+      }
+      const record = resumeId
+        ? await updateStoredResume(resumeId, {
+            profileId: activeProfileId,
+            rawText: imported.rawText,
+            source: imported.source,
+          })
+        : await createResume({
+            profileId: activeProfileId,
+            rawText: imported.rawText,
+            source: imported.source,
+          });
+      await saveWorkspaceDraft({
+        profileId: record.profileId,
+        resumeId: record.id,
+        resumeText: record.rawText,
+      });
+      setResume(record.rawText);
+      setResumeId(record.id);
+      setSavedResumeText(record.rawText);
+      setResumeFeedback({
+        kind: 'success',
+        message: `${
+          imported.format === 'pdf' ? 'PDF text' : 'Text file'
+        } imported and saved locally.`,
+      });
+      setStorageError(false);
+    } catch (caught) {
+      setResumeFeedback({
+        kind: 'error',
+        message:
+          caught instanceof Error
+            ? caught.message
+            : 'The selected resume file could not be imported.',
+      });
+    } finally {
+      setResumeImporting(false);
+    }
+  };
   const clearPastedResume = async () => {
     setResumeSaving(true);
     setResumeFeedback(undefined);
@@ -477,6 +531,42 @@ function Home() {
                   placeholder="Paste your resume or a short profile here…"
                   className="min-h-36 w-full resize-y rounded-xl border border-dashed border-primary/25 bg-background/65 p-4 text-sm leading-6 text-foreground outline-none transition placeholder:text-muted-foreground/70 focus:border-primary/65 focus:ring-4 focus:ring-primary/10"
                 />
+                <div className="mt-3 rounded-xl border border-border/80 bg-card/45 p-3">
+                  <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
+                    <div>
+                      <p className="text-xs font-semibold text-foreground">
+                        Import a resume file
+                      </p>
+                      <p className="mt-1 text-[11px] leading-5 text-muted-foreground">
+                        Text files and selectable-text PDFs stay in this browser.
+                        Scanned PDFs are not supported.
+                      </p>
+                    </div>
+                    <label
+                      htmlFor="resume-file"
+                      className={`inline-flex cursor-pointer items-center justify-center rounded-lg border border-primary/25 px-3 py-2 text-xs font-semibold text-primary transition hover:-translate-y-0.5 hover:border-primary/50 ${
+                        resumeImporting || resumeSaving
+                          ? 'pointer-events-none opacity-50'
+                          : ''
+                      }`}
+                    >
+                      {resumeImporting ? 'Importing…' : 'Choose file'}
+                      <input
+                        id="resume-file"
+                        type="file"
+                        accept=".txt,text/plain,.pdf,application/pdf"
+                        className="sr-only"
+                        data-testid="input-resume-file"
+                        disabled={resumeImporting || resumeSaving}
+                        onChange={(event) => {
+                          const file = event.target.files?.[0];
+                          void importResume(file);
+                          event.target.value = '';
+                        }}
+                      />
+                    </label>
+                  </div>
+                </div>
                 <div className="mt-3 flex items-center justify-between gap-3 text-[11px] text-muted-foreground">
                   <span>{resume.length > 0 ? draftStatus : 'No material added'}</span>
                   <span className="font-mono">{resume.length > 0 ? `${resume.length} characters` : 'Awaiting input'}</span>
@@ -508,7 +598,7 @@ function Home() {
                   <button
                     type="button"
                     onClick={() => void savePastedResume()}
-                    disabled={resumeSaving}
+                    disabled={resumeSaving || resumeImporting}
                     data-testid="button-save-resume"
                     className="rounded-lg bg-primary px-3 py-2 text-xs font-bold text-primary-foreground transition hover:bg-primary/90 disabled:cursor-not-allowed disabled:opacity-50"
                   >

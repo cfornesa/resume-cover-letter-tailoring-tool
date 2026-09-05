@@ -25,7 +25,8 @@ export const TimestampSchema = z.string().datetime({ offset: true });
 export const RecordIdSchema = z.string().trim().min(1).max(200);
 export const NonEmptyTextSchema = z.string().trim().min(1);
 export const KeywordSchema = z.string().trim().min(1).max(200);
-export const ResumeTextSchema = NonEmptyTextSchema.max(100_000);
+export const MAX_RESUME_TEXT_LENGTH = 100_000;
+export const ResumeTextSchema = NonEmptyTextSchema.max(MAX_RESUME_TEXT_LENGTH);
 
 /**
  * Resume text is kept readable rather than flattened into one paragraph:
