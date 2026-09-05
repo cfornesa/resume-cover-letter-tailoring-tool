@@ -219,6 +219,7 @@ export interface LocalStore {
   }): Promise<Generation[]>;
   updateGeneration(id: string, input: UpdateGenerationInput): Promise<Generation>;
   deleteGeneration(id: string): Promise<void>;
+  restoreGeneration(generation: Generation): Promise<Generation>;
 
   getWorkspaceDraft(): Promise<WorkspaceDraft | undefined>;
   saveWorkspaceDraft(
@@ -776,6 +777,11 @@ export function createLocalStore(options: LocalStoreOptions = {}): LocalStore {
   const deleteGeneration = (id: string) =>
     deleteRecord(LOCAL_STORE_NAMES.generations, id);
 
+  const restoreGeneration = async (generation: Generation): Promise<Generation> => {
+    await putRecord(LOCAL_STORE_NAMES.generations, generation);
+    return generation;
+  };
+
   const getWorkspaceDraft = async () => {
     const draft = (await getRecord(
       LOCAL_STORE_NAMES.drafts,
@@ -923,6 +929,7 @@ export function createLocalStore(options: LocalStoreOptions = {}): LocalStore {
     listGenerations,
     updateGeneration,
     deleteGeneration,
+    restoreGeneration,
     getWorkspaceDraft,
     saveWorkspaceDraft,
     subscribeToWorkspaceDraft,
@@ -967,6 +974,7 @@ export const {
   listGenerations,
   updateGeneration,
   deleteGeneration,
+  restoreGeneration,
   getWorkspaceDraft,
   saveWorkspaceDraft,
   subscribeToWorkspaceDraft,

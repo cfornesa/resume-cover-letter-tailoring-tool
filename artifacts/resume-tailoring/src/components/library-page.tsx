@@ -38,6 +38,7 @@ import {
   listProfiles,
   listResumes,
   localStore,
+  restoreGeneration,
   saveWorkspaceDraft,
   updateProfile,
   updateResume,
@@ -63,6 +64,8 @@ type DeleteTarget =
   | { kind: 'job'; record: JobDescription }
   | { kind: 'generation'; record: Generation }
   | undefined;
+
+const GENERATION_UNDO_TIMEOUT_MS = 10_000;
 
 const emptyProfile: ProfileFormState = {
   name: '',
@@ -514,9 +517,33 @@ export function LibraryPage() {
   const [profileForm, setProfileForm] = useState<Profile | null | undefined>(undefined);
   const [resumeForm, setResumeForm] = useState<Resume | null | undefined>(undefined);
   const [deleteTarget, setDeleteTarget] = useState<DeleteTarget>();
+  const [undoGeneration, setUndoGeneration] = useState<Generation>();
+  const [undoingGeneration, setUndoingGeneration] = useState(false);
+  const undoTimeoutRef = useRef<ReturnType<typeof setTimeout>>();
 
   const profileById = useMemo(() => new Map(profiles.map((profile) => [profile.id, profile])), [profiles]);
   const jobById = useMemo(() => new Map(jobs.map((job) => [job.id, job])), [jobs]);
+
+  useEffect(() => () => {
+    if (undoTimeoutRef.current) clearTimeout(undoTimeoutRef.current);
+  }, []);
+
+  const expireGenerationUndo = () => {
+    if (undoTimeoutRef.current) clearTimeout(undoTimeoutRef.current);
+    undoTimeoutRef.current = undefined;
+    setUndoGeneration(undefined);
+    setUndoingGeneration(false);
+  };
+
+  const offerGenerationUndo = (generation: Generation) => {
+    if (undoTimeoutRef.current) clearTimeout(undoTimeoutRef.current);
+    setUndoGeneration(generation);
+    setUndoingGeneration(false);
+    undoTimeoutRef.current = setTimeout(() => {
+      undoTimeoutRef.current = undefined;
+      setUndoGeneration(undefined);
+    }, GENERATION_UNDO_TIMEOUT_MS);
+  };
 
   const refresh = async () => {
     setLoading(true);
@@ -598,11 +625,26 @@ export function LibraryPage() {
         if (draft?.jdId === record.id) await saveWorkspaceDraft({ jdId: null, jobDescriptionText: '' });
       } else if (kind === 'generation') {
         await deleteGeneration(record.id);
+        offerGenerationUndo(record);
       }
       setDeleteTarget(undefined);
       await refresh();
     } catch (caught) {
       setError(caught instanceof Error ? caught.message : 'The item could not be deleted.');
+    }
+  };
+
+  const undoDeletedGeneration = async () => {
+    if (!undoGeneration || undoingGeneration) return;
+    const generation = undoGeneration;
+    setUndoingGeneration(true);
+    try {
+      await restoreGeneration(generation);
+      expireGenerationUndo();
+      await refresh();
+    } catch (caught) {
+      setUndoingGeneration(false);
+      setError(caught instanceof Error ? caught.message : 'The generated result could not be restored.');
     }
   };
 
@@ -653,6 +695,14 @@ export function LibraryPage() {
         </section>
 
         {error && <div role="alert" className="mt-5 rounded-xl border border-destructive/20 bg-destructive/5 px-4 py-3 text-sm text-destructive">{error}</div>}
+        {undoGeneration && (
+          <div role="status" aria-live="polite" className="mt-5 flex flex-col gap-3 rounded-xl border border-primary/20 bg-primary/5 px-4 py-3 text-sm text-foreground sm:flex-row sm:items-center sm:justify-between">
+            <p>Generated result deleted. You can undo this for a few seconds.</p>
+            <button type="button" data-testid="button-undo-generation-delete" onClick={() => void undoDeletedGeneration()} disabled={undoingGeneration} className="library-button library-button-small self-start sm:self-auto">
+              {undoingGeneration ? 'Restoring…' : 'Undo deletion'}
+            </button>
+          </div>
+        )}
 
         <section id={`library-panel-${tab}`} role="tabpanel" aria-labelledby={`library-tab-${tab}`} tabIndex={0} className="enter-up-delay-2 mt-5 rounded-2xl border border-border bg-card/75 p-4 shadow-[var(--shadow-soft)] outline-none focus-visible:ring-2 focus-visible:ring-primary sm:p-6">
           <div className="mb-5 flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
