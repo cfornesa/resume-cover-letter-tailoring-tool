@@ -1,4 +1,9 @@
 import assert from "node:assert/strict";
+import { access, mkdtemp, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { spawn } from "node:child_process";
+import { createServer } from "node:net";
+import { join } from "node:path";
 import test from "node:test";
 
 import { createLocalStore } from "../artifacts/resume-tailoring/src/lib/indexed-db.ts";
@@ -249,7 +254,10 @@ test("persists and updates related profiles, resumes, JDs, and generations", asy
   assert.equal(updatedJd.createdAt, jd.createdAt);
   assert.equal(updatedGeneration.profileId, profile.id);
   assert.equal(updatedGeneration.jdId, jd.id);
-  assert.equal((await store.getResume(resume.id)).rawText, "An updated resume draft");
+  assert.equal(
+    (await store.getResume(resume.id)).rawText,
+    "An updated resume draft",
+  );
   assert.equal(
     (await store.getJobDescription(jd.id)).jdText,
     "An updated job description",
@@ -298,7 +306,10 @@ test("restores data through a new store instance and cascades parent deletes", a
   const reopenedStore = createLocalStore(options);
   assert.deepEqual(await reopenedStore.getProfile(profile.id), profile);
   assert.deepEqual(await reopenedStore.getResume(resume.id), resume);
-  assert.deepEqual(await reopenedStore.getGeneration(generation.id), generation);
+  assert.deepEqual(
+    await reopenedStore.getGeneration(generation.id),
+    generation,
+  );
 
   await reopenedStore.deleteJobDescription(jd.id);
   assert.equal(await reopenedStore.getJobDescription(jd.id), undefined);
@@ -317,7 +328,10 @@ test("restores data through a new store instance and cascades parent deletes", a
   await reopenedStore.deleteProfile(profile.id);
   assert.equal(await reopenedStore.getProfile(profile.id), undefined);
   assert.equal(await reopenedStore.getResume(resume.id), undefined);
-  assert.equal(await reopenedStore.getGeneration(secondGeneration.id), undefined);
+  assert.equal(
+    await reopenedStore.getGeneration(secondGeneration.id),
+    undefined,
+  );
 });
 
 test("keeps unfinished drafts local without accepting provider credentials", async () => {
@@ -360,4 +374,437 @@ test("requires existing parents for related records", async () => {
     }),
     /Profile "missing-profile" was not found/,
   );
+});
+
+class DevToolsClient {
+  constructor(url) {
+    this.nextId = 0;
+    this.pending = new Map();
+    this.listeners = new Map();
+    this.socket = new WebSocket(url);
+    this.ready = new Promise((resolve, reject) => {
+      this.socket.addEventListener("open", resolve, { once: true });
+      this.socket.addEventListener("error", reject, { once: true });
+    });
+    this.socket.addEventListener("message", (event) => {
+      const message = JSON.parse(event.data);
+      if (message.id !== undefined) {
+        const pending = this.pending.get(message.id);
+        if (!pending) return;
+        this.pending.delete(message.id);
+        if (message.error) {
+          pending.reject(
+            new Error(`${message.error.message} (${message.error.code})`),
+          );
+        } else {
+          pending.resolve(message.result);
+        }
+        return;
+      }
+
+      const listeners = this.listeners.get(message.method);
+      if (!listeners) return;
+      for (const listener of [...listeners]) {
+        listener(message);
+      }
+    });
+  }
+
+  async send(method, params = {}, sessionId) {
+    await this.ready;
+    const id = ++this.nextId;
+    const result = new Promise((resolve, reject) => {
+      this.pending.set(id, { resolve, reject });
+    });
+    this.socket.send(JSON.stringify({ id, method, params, sessionId }));
+    return result;
+  }
+
+  waitForEvent(method, sessionId, timeout = 10_000) {
+    return new Promise((resolve, reject) => {
+      const listeners = this.listeners.get(method) ?? new Set();
+      this.listeners.set(method, listeners);
+      const timer = setTimeout(() => {
+        listeners.delete(listener);
+        reject(new Error(`Timed out waiting for DevTools event "${method}".`));
+      }, timeout);
+      const listener = (message) => {
+        if (message.sessionId !== sessionId) return;
+        clearTimeout(timer);
+        listeners.delete(listener);
+        resolve(message.params);
+      };
+      listeners.add(listener);
+    });
+  }
+
+  async close() {
+    await this.ready.catch(() => undefined);
+    this.socket.close();
+  }
+}
+
+function getFreePort() {
+  return new Promise((resolve, reject) => {
+    const server = createServer();
+    server.once("error", reject);
+    server.listen(0, "127.0.0.1", () => {
+      const address = server.address();
+      if (!address || typeof address === "string") {
+        server.close();
+        reject(new Error("Could not determine a free port."));
+        return;
+      }
+      server.close((error) => {
+        if (error) reject(error);
+        else resolve(address.port);
+      });
+    });
+  });
+}
+
+async function waitForHttp(url, timeout = 15_000) {
+  const deadline = Date.now() + timeout;
+  let lastError;
+  while (Date.now() < deadline) {
+    try {
+      const response = await fetch(url);
+      if (response.ok) return;
+      lastError = new Error(`HTTP ${response.status} from ${url}`);
+    } catch (error) {
+      lastError = error;
+    }
+    await new Promise((resolve) => setTimeout(resolve, 100));
+  }
+  throw lastError ?? new Error(`Timed out waiting for ${url}.`);
+}
+
+async function stopProcess(processHandle) {
+  if (!processHandle || processHandle.exitCode !== null) return;
+  const exited = new Promise((resolve) => {
+    processHandle.once("exit", resolve);
+  });
+  try {
+    process.kill(-processHandle.pid, "SIGTERM");
+  } catch {
+    processHandle.kill("SIGTERM");
+  }
+  await Promise.race([
+    exited,
+    new Promise((resolve) => setTimeout(resolve, 1_000)),
+  ]);
+  if (processHandle.exitCode === null) {
+    try {
+      process.kill(-processHandle.pid, "SIGKILL");
+    } catch {
+      processHandle.kill("SIGKILL");
+    }
+  }
+}
+
+async function evaluate(client, sessionId, expression) {
+  const result = await client.send(
+    "Runtime.evaluate",
+    {
+      expression,
+      awaitPromise: true,
+      returnByValue: true,
+    },
+    sessionId,
+  );
+  if (result.exceptionDetails) {
+    throw new Error(
+      result.exceptionDetails.exception?.description ??
+        result.exceptionDetails.text ??
+        "Browser evaluation failed.",
+    );
+  }
+  return result.result?.value;
+}
+
+async function reloadPage(client, sessionId, expectedDraft) {
+  const loaded = client.waitForEvent("Page.loadEventFired", sessionId);
+  await client.send("Page.reload", { ignoreCache: true }, sessionId);
+  await loaded;
+  await evaluate(
+    client,
+    sessionId,
+    `new Promise((resolve) => {
+      const check = () => document.querySelector('[data-testid="textarea-resume"]')
+        ? resolve(true)
+        : setTimeout(check, 20);
+      check();
+    })`,
+  );
+  if (!expectedDraft) return;
+
+  const expectedValues = {
+    resume: expectedDraft.resumeText,
+    jobDescription: expectedDraft.jobDescriptionText,
+  };
+  const deadline = Date.now() + 5_000;
+  while (Date.now() < deadline) {
+    if (
+      JSON.stringify(await readTextareas(client, sessionId)) ===
+      JSON.stringify(expectedValues)
+    ) {
+      return;
+    }
+    await new Promise((resolve) => setTimeout(resolve, 50));
+  }
+  throw new Error(
+    `Timed out waiting for restored textareas ${JSON.stringify(expectedValues)}.`,
+  );
+}
+
+async function readBrowserDraft(client, sessionId) {
+  return evaluate(
+    client,
+    sessionId,
+    `new Promise((resolve, reject) => {
+      const request = indexedDB.open("draftline-local");
+      request.onerror = () => reject(request.error ?? new Error("Could not open draft database."));
+      request.onsuccess = () => {
+        const database = request.result;
+        let transaction;
+        try {
+          transaction = database.transaction("drafts", "readonly");
+        } catch (error) {
+          database.close();
+          reject(error);
+          return;
+        }
+        const recordRequest = transaction.objectStore("drafts").get("active");
+        recordRequest.onsuccess = () => {
+          database.close();
+          resolve(recordRequest.result ?? null);
+        };
+        recordRequest.onerror = () => {
+          database.close();
+          reject(recordRequest.error ?? new Error("Could not read draft."));
+        };
+      };
+    })`,
+  );
+}
+
+async function waitForBrowserDraft(client, sessionId, expected) {
+  const deadline = Date.now() + 5_000;
+  while (Date.now() < deadline) {
+    try {
+      const draft = await readBrowserDraft(client, sessionId);
+      if (
+        draft?.resumeText === expected.resumeText &&
+        draft?.jobDescriptionText === expected.jobDescriptionText
+      ) {
+        return draft;
+      }
+    } catch {
+      // The app may still be creating the database and object stores.
+    }
+    await new Promise((resolve) => setTimeout(resolve, 50));
+  }
+  throw new Error(
+    `Timed out waiting for IndexedDB draft ${JSON.stringify(expected)}.`,
+  );
+}
+
+async function setTextarea(client, sessionId, testId, value) {
+  const encodedId = JSON.stringify(testId);
+  const encodedValue = JSON.stringify(value);
+  await evaluate(
+    client,
+    sessionId,
+    `(() => {
+      const element = document.querySelector('[data-testid=' + ${encodedId} + ']');
+      if (!element) throw new Error("Textarea was not found: " + ${encodedId});
+      const setter = Object.getOwnPropertyDescriptor(
+        HTMLTextAreaElement.prototype,
+        "value",
+      ).set;
+      setter.call(element, ${encodedValue});
+      element.dispatchEvent(new Event("input", { bubbles: true }));
+      element.dispatchEvent(new Event("change", { bubbles: true }));
+      return element.value;
+    })()`,
+  );
+}
+
+async function readTextareas(client, sessionId) {
+  return evaluate(
+    client,
+    sessionId,
+    `({
+      resume: document.querySelector('[data-testid="textarea-resume"]')?.value,
+      jobDescription: document.querySelector('[data-testid="textarea-job-description"]')?.value,
+    })`,
+  );
+}
+
+async function deleteBrowserDraft(client, sessionId) {
+  await evaluate(
+    client,
+    sessionId,
+    `import("/src/lib/indexed-db.ts").then(({ createLocalStore }) =>
+      createLocalStore().deleteWorkspaceDraft()
+    )`,
+  );
+}
+
+async function launchBrowser(url, userDataDir) {
+  const chromiumPath = process.env.CHROMIUM_PATH ?? "/repl/tools/bin/chromium";
+  await access(chromiumPath);
+  const remoteDebuggingPort = await getFreePort();
+  const browser = spawn(
+    chromiumPath,
+    [
+      "--headless=new",
+      "--no-sandbox",
+      "--disable-gpu",
+      "--disable-dev-shm-usage",
+      `--remote-debugging-port=${remoteDebuggingPort}`,
+      `--user-data-dir=${userDataDir}`,
+      "about:blank",
+    ],
+    { detached: true, stdio: "ignore" },
+  );
+  const browserEndpoint = `http://127.0.0.1:${remoteDebuggingPort}/json/version`;
+  try {
+    await waitForHttp(browserEndpoint);
+    const version = await (await fetch(browserEndpoint)).json();
+    const client = new DevToolsClient(version.webSocketDebuggerUrl);
+    const { targetId } = await client.send("Target.createTarget", {
+      url: "about:blank",
+    });
+    const { sessionId } = await client.send("Target.attachToTarget", {
+      targetId,
+      flatten: true,
+    });
+    await client.send("Page.enable", {}, sessionId);
+    await client.send("Runtime.enable", {}, sessionId);
+    await client.send("Network.enable", {}, sessionId);
+    const loaded = client.waitForEvent("Page.loadEventFired", sessionId);
+    await client.send("Page.navigate", { url }, sessionId);
+    await loaded;
+    return { browser, client, sessionId };
+  } catch (error) {
+    await stopProcess(browser);
+    throw error;
+  }
+}
+
+test("persists workspace drafts through a real browser reload without API submission", async () => {
+  const appPort = await getFreePort();
+  const appProcess = spawn(
+    "pnpm",
+    ["--filter", "@workspace/resume-tailoring", "run", "dev"],
+    {
+      env: {
+        ...process.env,
+        BASE_PATH: "/",
+        PORT: String(appPort),
+        NODE_ENV: "test",
+      },
+      detached: true,
+      stdio: "ignore",
+    },
+  );
+  const browserProfile = await mkdtemp(join(tmpdir(), "draftline-browser-"));
+  let browser;
+  let client;
+  let clientSessionId;
+
+  try {
+    await waitForHttp(`http://127.0.0.1:${appPort}/`);
+    ({
+      browser,
+      client,
+      sessionId: clientSessionId,
+    } = await launchBrowser(`http://127.0.0.1:${appPort}/`, browserProfile));
+    const sessionId = clientSessionId;
+    const requests = [];
+    client.listeners.set(
+      "Network.requestWillBeSent",
+      new Set([
+        (message) => {
+          if (message.sessionId === sessionId) requests.push(message.params);
+        },
+      ]),
+    );
+
+    const createdDraft = {
+      resumeText: "Created resume text — local only",
+      jobDescriptionText: "Created job description — local only",
+    };
+    await setTextarea(
+      client,
+      sessionId,
+      "textarea-resume",
+      createdDraft.resumeText,
+    );
+    await setTextarea(
+      client,
+      sessionId,
+      "textarea-job-description",
+      createdDraft.jobDescriptionText,
+    );
+    await waitForBrowserDraft(client, sessionId, createdDraft);
+    await reloadPage(client, sessionId, createdDraft);
+    assert.deepEqual(await readTextareas(client, sessionId), {
+      resume: createdDraft.resumeText,
+      jobDescription: createdDraft.jobDescriptionText,
+    });
+
+    const updatedDraft = {
+      resumeText: "Updated resume text — still local",
+      jobDescriptionText: "Updated job description — still local",
+    };
+    await setTextarea(
+      client,
+      sessionId,
+      "textarea-resume",
+      updatedDraft.resumeText,
+    );
+    await setTextarea(
+      client,
+      sessionId,
+      "textarea-job-description",
+      updatedDraft.jobDescriptionText,
+    );
+    await waitForBrowserDraft(client, sessionId, updatedDraft);
+    await reloadPage(client, sessionId, updatedDraft);
+    assert.deepEqual(await readTextareas(client, sessionId), {
+      resume: updatedDraft.resumeText,
+      jobDescription: updatedDraft.jobDescriptionText,
+    });
+
+    await deleteBrowserDraft(client, sessionId);
+    assert.equal(await readBrowserDraft(client, sessionId), null);
+    await reloadPage(client, sessionId);
+    assert.deepEqual(await readTextareas(client, sessionId), {
+      resume: "",
+      jobDescription: "",
+    });
+
+    const submittedDraft = requests.some(
+      (request) =>
+        JSON.stringify(request).includes("local only") ||
+        JSON.stringify(request).includes("still local"),
+    );
+    assert.equal(
+      submittedDraft,
+      false,
+      "draft text must remain in IndexedDB and never be sent to the API",
+    );
+  } finally {
+    await client?.close();
+    await stopProcess(browser);
+    await stopProcess(appProcess);
+    await rm(browserProfile, {
+      recursive: true,
+      force: true,
+      maxRetries: 10,
+      retryDelay: 100,
+    });
+  }
 });

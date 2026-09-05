@@ -1,3 +1,4 @@
 - [GitHub sync constraints](github-sync.md) — verify remote contents separately because Git HTTPS credentials and bulk Git-data writes may be unavailable.
 - [Shared contract generation](shared-contracts.md) — keep runtime domain schemas canonical; disable only the Zod generator barrel to avoid export collisions.
 - [Workspace validation setup](workspace-validation.md) — refresh generated library output and provide Vite env vars when local workspace links or builds are stale.
+- [Dependency-free browser tests](real-browser-tests.md) — Node’s WebSocket plus the bundled Chromium binary can exercise real IndexedDB without adding a browser-test package.
