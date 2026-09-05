@@ -1,5 +1,11 @@
 import assert from "node:assert/strict";
 import test from "node:test";
+import type { AtsCheckRequest as GeneratedAtsCheckRequest } from "./generated/types/atsCheckRequest";
+import type { AtsReport as GeneratedAtsReport } from "./generated/types/atsReport";
+import type { GeneratedContent as GeneratedGeneratedContent } from "./generated/types/generatedContent";
+import type { ParseJobDescriptionRequest as GeneratedParseJobDescriptionRequest } from "./generated/types/parseJobDescriptionRequest";
+import type { ParsedJobDescription as GeneratedParsedJobDescription } from "./generated/types/parsedJobDescription";
+import type { SafeErrorResponse as GeneratedSafeErrorResponse } from "./generated/types/safeErrorResponse";
 import {
   AtsCheckRequestSchema,
   AtsReportSchema,
@@ -11,6 +17,43 @@ import {
   ProviderErrorSchema,
   SafeErrorResponseSchema,
 } from "./domain";
+import type {
+  AtsCheckRequest,
+  AtsReport,
+  GeneratedContent,
+  ParseJobDescriptionRequest,
+  ParsedJobDescription,
+  SafeErrorResponse,
+} from "./domain";
+
+type Equal<Left, Right> =
+  (<T>() => T extends Left ? 1 : 2) extends <T>() => T extends Right ? 1 : 2
+    ? true
+    : false;
+type Assert<T extends true> = T;
+
+// These assertions intentionally compare generated OpenAPI model types with
+// the canonical runtime contracts. A schema or generator change that drifts
+// one of these wire contracts fails typecheck before callers observe it.
+type GeneratedContractsMatchRuntime = [
+  Assert<
+    Equal<GeneratedParseJobDescriptionRequest, ParseJobDescriptionRequest>
+  >,
+  Assert<Equal<GeneratedAtsCheckRequest, AtsCheckRequest>>,
+  Assert<Equal<GeneratedParsedJobDescription, ParsedJobDescription>>,
+  Assert<Equal<GeneratedGeneratedContent, GeneratedContent>>,
+  Assert<Equal<GeneratedAtsReport, AtsReport>>,
+  Assert<Equal<GeneratedSafeErrorResponse, SafeErrorResponse>>,
+];
+
+const generatedContractsMatchRuntime: GeneratedContractsMatchRuntime = [
+  true,
+  true,
+  true,
+  true,
+  true,
+  true,
+];
 
 const timestamp = "2026-09-05T12:00:00.000Z";
 
@@ -140,4 +183,15 @@ test("safe errors have a stable, non-sensitive envelope", () => {
       },
     }),
   );
+});
+
+test("generated OpenAPI types match the runtime contracts", () => {
+  assert.deepEqual(generatedContractsMatchRuntime, [
+    true,
+    true,
+    true,
+    true,
+    true,
+    true,
+  ]);
 });

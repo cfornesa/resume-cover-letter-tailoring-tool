@@ -13,6 +13,7 @@ An application skeleton for tailoring resumes and cover letters to job descripti
 - `pnpm run typecheck` — full typecheck across all packages
 - `pnpm run build` — typecheck + build all packages
 - `pnpm --filter @workspace/api-spec run codegen` — regenerate API hooks and Zod schemas from the OpenAPI spec
+- `pnpm run contracts:check` — regenerate the OpenAPI outputs and fail if committed generated clients drift from the spec
 - `pnpm --filter @workspace/db run push` — push DB schema changes (dev only)
 - Required env: `DATABASE_URL` — Postgres connection string for the shared workspace backend
 
