@@ -148,24 +148,54 @@ function truncate(text: string, maxLength = 300): string {
   return text.length > maxLength ? `${text.slice(0, maxLength - 1)}…` : text;
 }
 
+function safeRequestUrl(value: string): string {
+  // Request URLs are diagnostics only. Never retain query strings, fragments,
+  // or URL credentials where an application accidentally placed a secret.
+  return value
+    .replace(/[?#].*$/, "")
+    .replace(/\/\/[^/]*@/, "//");
+}
+
+function safeErrorData(value: unknown): unknown {
+  if (typeof value !== "object" || value === null) return undefined;
+
+  const error = (value as { error?: unknown }).error;
+  if (typeof error !== "object" || error === null) return undefined;
+
+  const result: Record<string, string> = {};
+  for (const key of ["code", "message", "requestId"] as const) {
+    const field = (error as Record<string, unknown>)[key];
+    if (typeof field === "string" && field.trim()) {
+      result[key] = truncate(field.trim());
+    }
+  }
+
+  return Object.keys(result).length > 0 ? { error: result } : undefined;
+}
+
 function buildErrorMessage(response: Response, data: unknown): string {
   const prefix = `HTTP ${response.status} ${response.statusText}`;
-
-  if (typeof data === "string") {
-    const text = data.trim();
-    return text ? `${prefix}: ${truncate(text)}` : prefix;
-  }
+  const nestedError =
+    typeof data === "object" &&
+    data !== null &&
+    typeof (data as { error?: unknown }).error === "object" &&
+    (data as { error?: unknown }).error !== null
+      ? (data as { error: Record<string, unknown> }).error
+      : undefined;
 
   const title = getStringField(data, "title");
   const detail = getStringField(data, "detail");
   const message =
     getStringField(data, "message") ??
+    getStringField(nestedError, "message") ??
     getStringField(data, "error_description") ??
     getStringField(data, "error");
 
+  const nestedCode = getStringField(nestedError, "code");
   if (title && detail) return `${prefix}: ${title} — ${detail}`;
   if (detail) return `${prefix}: ${detail}`;
   if (message) return `${prefix}: ${message}`;
+  if (nestedCode) return `${prefix}: ${nestedCode}`;
   if (title) return `${prefix}: ${title}`;
 
   return prefix;
@@ -195,7 +225,7 @@ export class ApiError<T = unknown> extends Error {
     this.headers = response.headers;
     this.response = response;
     this.method = requestInfo.method;
-    this.url = response.url || requestInfo.url;
+    this.url = safeRequestUrl(response.url || requestInfo.url);
   }
 }
 
@@ -207,17 +237,13 @@ export class ResponseParseError extends Error {
   readonly response: Response;
   readonly method: string;
   readonly url: string;
-  readonly rawBody: string;
-  readonly cause: unknown;
 
   constructor(
     response: Response,
-    rawBody: string,
-    cause: unknown,
     requestInfo: { method: string; url: string },
   ) {
     super(
-      `Failed to parse response from ${requestInfo.method} ${response.url || requestInfo.url} ` +
+      `Failed to parse response from ${requestInfo.method} ${safeRequestUrl(response.url || requestInfo.url)} ` +
         `(${response.status} ${response.statusText}) as JSON`,
     );
     Object.setPrototypeOf(this, new.target.prototype);
@@ -227,9 +253,7 @@ export class ResponseParseError extends Error {
     this.headers = response.headers;
     this.response = response;
     this.method = requestInfo.method;
-    this.url = response.url || requestInfo.url;
-    this.rawBody = rawBody;
-    this.cause = cause;
+    this.url = safeRequestUrl(response.url || requestInfo.url);
   }
 }
 
@@ -247,7 +271,10 @@ async function parseJsonBody(
   try {
     return JSON.parse(normalized);
   } catch (cause) {
-    throw new ResponseParseError(response, raw, cause, requestInfo);
+    // Do not retain the raw upstream body or parser cause on the error. Both
+    // can contain prompts, generated content, credentials, or provider
+    // diagnostics that are unsafe to surface through logging or error UIs.
+    throw new ResponseParseError(response, requestInfo);
   }
 }
 
@@ -363,7 +390,7 @@ export async function customFetch<T = unknown>(
   const response = await fetch(input, { ...init, method, headers });
 
   if (!response.ok) {
-    const errorData = await parseErrorBody(response, method);
+    const errorData = safeErrorData(await parseErrorBody(response, method));
     throw new ApiError(response, errorData, requestInfo);
   }
 

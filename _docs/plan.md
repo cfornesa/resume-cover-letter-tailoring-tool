@@ -128,3 +128,69 @@ No user authentication or accounts.
 No server-side database or persistent storage of user data.
 
 No static/curated ATS keyword taxonomy — all keyword intelligence is inferred live by the LLM.
+
+## Current setup and privacy contract
+
+### Reproducible setup
+
+From the repository root:
+
+```sh
+pnpm install
+pnpm --filter @workspace/api-server run dev
+pnpm --filter @workspace/resume-tailoring run dev
+pnpm test
+pnpm run typecheck
+pnpm run build
+pnpm run contracts:check
+```
+
+The API server only needs the workflow-provided `PORT`. There is intentionally
+no server database or required `DATABASE_URL`. The supported provider list is
+OpenAI, Anthropic, Google Gemini, Mistral, and OpenCode Go. Users provide an
+API key in the browser, with optional model, organization, and HTTPS base URL
+settings.
+
+### Contract workflow
+
+`lib/api-spec/openapi.yaml` describes the HTTP contract. The runtime schemas in
+`lib/api-zod` are the validation boundary used by the API and the browser
+client. Orval-generated hooks and generated schema types are committed
+outputs. After changing a contract, regenerate with:
+
+```sh
+pnpm --filter @workspace/api-spec run codegen
+pnpm run contracts:check
+```
+
+Do not replace the canonical runtime schemas with generated barrels. The
+check exists to catch drift between the OpenAPI document and generated
+outputs.
+
+### Privacy boundary
+
+The frontend stores product data locally in IndexedDB: profiles, resumes,
+job-description history, active drafts, and generated results. It stores only
+non-secret provider preferences in localStorage under
+`draftline-provider-settings`. API keys stay in current-tab memory and are
+never restored from local storage or IndexedDB.
+
+Parse, generation, and ATS requests are transient. The API validates bounded
+payloads, forwards the request to the selected provider, and discards the
+request and provider response after the operation. It has no database write
+path. Logs omit bodies, query strings, and sensitive headers. Safe error
+envelopes omit credentials, prompts, generated content, and raw upstream
+responses. The browser fetch wrapper applies the same safe-error rule and does
+not retain malformed raw response bodies on parse failures.
+
+### Export and non-goal limits
+
+Markdown, PDF, and DOCX are generated and downloaded in the browser; export
+does not create a server record. PDF and DOCX are convenience formats and
+must be checked for pagination, fonts, links, and ATS readability. Text-based
+PDFs and text files can be imported; scanned PDFs are unsupported.
+
+There are no accounts, authentication, server-side user records, background
+jobs, cross-device sync, backups, provider-side deletion guarantees, or
+curated ATS taxonomy. Provider retention and browser/device security remain
+outside this application.

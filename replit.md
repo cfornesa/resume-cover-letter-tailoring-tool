@@ -14,14 +14,15 @@ An application skeleton for tailoring resumes and cover letters to job descripti
 - `pnpm run build` — typecheck + build all packages
 - `pnpm --filter @workspace/api-spec run codegen` — regenerate API hooks and Zod schemas from the OpenAPI spec
 - `pnpm run contracts:check` — regenerate the OpenAPI outputs and fail if committed generated clients drift from the spec
-- `pnpm --filter @workspace/db run push` — push DB schema changes (dev only)
-- Required env: `DATABASE_URL` — Postgres connection string for the shared workspace backend
+- The product has no server database and does not require `DATABASE_URL`.
+- The API only requires the workflow-provided `PORT`; provider credentials are
+  entered in the browser and kept transiently in the current tab.
 
 ## Stack
 
 - pnpm workspaces, Node.js 24, TypeScript 5.9
 - API: Express 5
-- DB: PostgreSQL + Drizzle ORM
+- Storage: browser IndexedDB for product data; no server database
 - Validation: Zod (`zod/v4`), `drizzle-zod`
 - API codegen: Orval (from OpenAPI spec)
 - Build: esbuild (CJS bundle)
@@ -36,8 +37,13 @@ An application skeleton for tailoring resumes and cover letters to job descripti
 ## Architecture decisions
 
 - The project uses pnpm workspaces and TypeScript throughout the application.
-- The frontend is client-heavy; future user data belongs in browser storage, not a server database.
-- The backend remains stateless and is reserved for transient provider requests.
+- The frontend is client-heavy; profiles, resumes, drafts, job descriptions,
+  and generated results belong in browser IndexedDB.
+- Provider preferences are split between localStorage (non-secret fields) and
+  current-tab memory (the API key).
+- The backend remains stateless and is reserved for transient provider
+  requests. It does not log or persist request bodies, credentials, prompts,
+  generated content, or raw upstream error bodies.
 - The initial build is intentionally a skeleton; product behavior is implemented one groomed GitHub issue at a time.
 
 ## Product
@@ -57,6 +63,39 @@ The planned product helps users tailor resumes and cover letters to a job descri
 ## Pointers
 
 - See the `pnpm-workspace` skill for workspace structure, TypeScript setup, and package details
+
+## Privacy and data handling
+
+The API validates each request against the canonical Zod schemas, applies
+bounded JSON and URL-encoded body parsers, and returns stable safe error
+envelopes. Request serializers record only a correlation ID, method, and
+path; they omit query strings, headers, and bodies. Provider transports send
+the request only for the active operation, never return raw upstream error
+bodies, and normalize authentication, timeout, rate-limit, refusal, and
+upstream failures.
+
+The browser client also strips untrusted error payloads down to the documented
+`code`, `message`, and `requestId` fields. It does not retain malformed raw
+response bodies on parse errors. This prevents a provider response from being
+accidentally displayed or logged as an application error.
+
+The API server has no database import or write path. Local persistence is
+intentional and client-only: IndexedDB contains user work, while
+`draftline-provider-settings` in localStorage contains only non-secret
+provider preferences. API keys are never serialized to either storage path.
+
+## Provider and export limits
+
+Supported providers are OpenAI, Anthropic, Google Gemini, Mistral, and OpenCode
+Go. The user supplies the provider API key. Optional model, organization, and
+HTTPS base URL settings are sent with a request when configured. The app does
+not provide credentials, account management, provider-side deletion, or
+cross-device sync.
+
+Markdown, PDF, and DOCX are generated in the browser and downloaded locally.
+They are convenience exports rather than typography or ATS guarantees; check
+the downloaded file before submitting it. Text files and selectable-text PDFs
+can be imported; scanned PDFs are intentionally unsupported.
 
 ## GitHub parity enforcement
 

@@ -3,6 +3,9 @@
   "version": "0.0.0",
   "private": true,
   "type": "module",
+  "scripts": {
+    "test": "tsx --test src/*.test.ts"
+  },
   "exports": {
     ".": "./src/index.ts",
     "./contracts": "./src/contracts.ts"
@@ -13,5 +16,9 @@
   },
   "peerDependencies": {
     "react": ">=18"
+  },
+  "devDependencies": {
+    "@types/node": "catalog:",
+    "tsx": "catalog:"
   }
 }

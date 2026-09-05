@@ -12,7 +12,7 @@ import {
   ProviderAdapterRegistry,
   providerError,
 } from "./adapters";
-import { requestLogSerializer } from "./lib/logger";
+import { requestLogSerializer, responseLogSerializer } from "./lib/logger";
 
 type ResponseData = {
   status: number;
@@ -384,4 +384,7 @@ test("request logging excludes body, query, and credentials", () => {
     url: "/api/parse-jd",
   });
   assert.doesNotMatch(JSON.stringify(serialized), /secret|authorization/);
+  assert.deepEqual(responseLogSerializer({ statusCode: 502 } as never), {
+    statusCode: 502,
+  });
 });

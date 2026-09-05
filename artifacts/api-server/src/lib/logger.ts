@@ -6,10 +6,21 @@ const isProduction = process.env.NODE_ENV === "production";
 export const logger = pino({
   level: process.env.LOG_LEVEL ?? "info",
   redact: [
+    "req.body",
+    "req.query",
+    "req.params",
     "req.headers.authorization",
     "req.headers.cookie",
+    "req.headers['x-api-key']",
+    "req.headers['x-goog-api-key']",
     "res.headers['set-cookie']",
+    "err",
   ],
+  serializers: {
+    // Request failures can include parser/provider details. Keep operational
+    // logs useful without allowing an error object to become a data sink.
+    err: () => ({ type: "request_error" }),
+  },
   ...(isProduction
     ? {}
     : {
