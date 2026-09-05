@@ -73,6 +73,9 @@ export type RemoteSnapshot = {
   unsupported: string[];
 };
 
+const PARITY_WORKFLOW_PATH = ".github/workflows/github-parity.yml";
+const MISPLACED_PARITY_WORKFLOW_PATH = ".github/github-parity.yml";
+
 export type ByteCheck = {
   path: string;
   ok: boolean;
@@ -193,6 +196,46 @@ function runGit(args: string[], cwd: string): string {
 
 function findRepositoryRoot(): string {
   return runGit(["rev-parse", "--show-toplevel"], process.cwd()).trim();
+}
+
+async function pathStats(
+  repositoryRoot: string,
+  repositoryPath: string,
+): Promise<Awaited<ReturnType<typeof lstat>> | undefined> {
+  try {
+    return await lstat(resolve(repositoryRoot, repositoryPath));
+  } catch (error) {
+    if (
+      error &&
+      typeof error === "object" &&
+      "code" in error &&
+      error.code === "ENOENT"
+    ) {
+      return undefined;
+    }
+    throw error;
+  }
+}
+
+export async function validateParityWorkflowPath(
+  repositoryRoot: string,
+): Promise<void> {
+  const [workflowStats, misplacedWorkflowStats] = await Promise.all([
+    pathStats(repositoryRoot, PARITY_WORKFLOW_PATH),
+    pathStats(repositoryRoot, MISPLACED_PARITY_WORKFLOW_PATH),
+  ]);
+
+  if (misplacedWorkflowStats) {
+    throw new Error(
+      `GitHub parity workflow is misplaced at ${MISPLACED_PARITY_WORKFLOW_PATH}; expected it at ${PARITY_WORKFLOW_PATH}.`,
+    );
+  }
+
+  if (!workflowStats?.isFile()) {
+    throw new Error(
+      `GitHub parity workflow is required at ${PARITY_WORKFLOW_PATH}.`,
+    );
+  }
 }
 
 function trackedAndUnignoredPaths(repositoryRoot: string): string[] {
@@ -550,6 +593,7 @@ export function compareSnapshots(
 
 async function run(options: Options): Promise<number> {
   const repositoryRoot = findRepositoryRoot();
+  await validateParityWorkflowPath(repositoryRoot);
   const client = createGithubClient();
   const [workspace, remote] = await Promise.all([
     snapshotWorkspace(repositoryRoot),

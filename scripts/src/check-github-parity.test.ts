@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { mkdtemp, readFile, rm } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { test } from "node:test";
 import { dirname, join, resolve } from "node:path";
 import { tmpdir } from "node:os";
@@ -16,12 +16,23 @@ import {
   gitBlobSha,
   publishGithubSummary,
   snapshotRemote,
+  validateParityWorkflowPath,
   type GithubClient,
   type RemoteSnapshot,
   type WorkspaceSnapshot,
 } from "./check-github-parity.js";
 
 const repository = { owner: "owner", name: "repository" };
+
+async function temporaryRepository(): Promise<string> {
+  const repositoryRoot = await mkdtemp(
+    join(tmpdir(), "github-parity-workflow-"),
+  );
+  await mkdir(join(repositoryRoot, ".github", "workflows"), {
+    recursive: true,
+  });
+  return repositoryRoot;
+}
 
 function connectorFor(response: {
   ok: boolean;
@@ -38,6 +49,54 @@ function connectorFor(response: {
     }),
   } as unknown as ReplitConnectors;
 }
+
+test("requires the parity workflow at the GitHub Actions workflow path", async () => {
+  const repositoryRoot = await temporaryRepository();
+
+  try {
+    await writeFile(
+      join(repositoryRoot, ".github", "workflows", "github-parity.yml"),
+      "name: GitHub parity\n",
+    );
+
+    await assert.doesNotReject(() =>
+      validateParityWorkflowPath(repositoryRoot),
+    );
+  } finally {
+    await rm(repositoryRoot, { recursive: true, force: true });
+  }
+});
+
+test("reports a parity workflow accidentally placed outside workflows", async () => {
+  const repositoryRoot = await temporaryRepository();
+
+  try {
+    await writeFile(
+      join(repositoryRoot, ".github", "github-parity.yml"),
+      "name: GitHub parity\n",
+    );
+
+    await assert.rejects(
+      validateParityWorkflowPath(repositoryRoot),
+      /GitHub parity workflow is misplaced at \.github\/github-parity\.yml; expected it at \.github\/workflows\/github-parity\.yml/,
+    );
+  } finally {
+    await rm(repositoryRoot, { recursive: true, force: true });
+  }
+});
+
+test("reports when the parity workflow is missing from the required path", async () => {
+  const repositoryRoot = await temporaryRepository();
+
+  try {
+    await assert.rejects(
+      validateParityWorkflowPath(repositoryRoot),
+      /GitHub parity workflow is required at \.github\/workflows\/github-parity\.yml/,
+    );
+  } finally {
+    await rm(repositoryRoot, { recursive: true, force: true });
+  }
+});
 
 test("selects the local connector outside Actions and the fetch client in Actions", async () => {
   const localCalls: unknown[][] = [];
@@ -173,7 +232,10 @@ test("formats every drift category as a path-only Actions summary", () => {
   assert.match(summary, /### Byte-check failures \(1\)/);
   assert.match(summary, /`local-only\.txt`/);
   assert.match(summary, /`artifacts\/index\.html`/);
-  assert.doesNotMatch(summary, /Bearer|Authorization|ci-token|X-GitHub-Api-Version/);
+  assert.doesNotMatch(
+    summary,
+    /Bearer|Authorization|ci-token|X-GitHub-Api-Version/,
+  );
 });
 
 test("publishes a failed summary without changing the parity failure status", async () => {
@@ -241,15 +303,9 @@ test("publishes a passing summary without changing the parity success status", a
     assert.equal(statusBeforePublishing, 0);
     assert.equal(githubParityExitCode(report), 0);
     assert.match(publishedSummary, /\*\*Result: passed\*\*/);
-    assert.match(
-      publishedSummary,
-      /### Missing on GitHub\n\n_None\._/,
-    );
+    assert.match(publishedSummary, /### Missing on GitHub\n\n_None\._/);
     assert.match(publishedSummary, /### Extra in GitHub\n\n_None\._/);
-    assert.match(
-      publishedSummary,
-      /### Mismatched Git blob SHAs\n\n_None\._/,
-    );
+    assert.match(publishedSummary, /### Mismatched Git blob SHAs\n\n_None\._/);
     assert.match(
       publishedSummary,
       /### Unreadable workspace paths\n\n_None\._/,
