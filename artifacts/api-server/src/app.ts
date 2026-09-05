@@ -3,6 +3,7 @@ import cors from "cors";
 import pinoHttp from "pino-http";
 import router from "./routes";
 import { logger } from "./lib/logger";
+import { requestIdFor, sendSafeError, SAFE_MESSAGES } from "./routes/errors";
 
 const app: Express = express();
 
@@ -30,5 +31,40 @@ app.use(express.json());
 app.use(express.urlencoded({ extended: true }));
 
 app.use("/api", router);
+
+app.use(
+  (
+    error: unknown,
+    request: express.Request,
+    response: express.Response,
+    _next: express.NextFunction,
+  ) => {
+    const isJsonParseError =
+      error instanceof SyntaxError &&
+      typeof error === "object" &&
+      error !== null &&
+      "status" in error &&
+      (error as { status?: unknown }).status === 400;
+
+    if (isJsonParseError) {
+      sendSafeError(
+        response,
+        400,
+        "validation_error",
+        SAFE_MESSAGES.invalidRequest,
+        requestIdFor(request),
+      );
+      return;
+    }
+
+    sendSafeError(
+      response,
+      500,
+      "internal_error",
+      SAFE_MESSAGES.internal,
+      requestIdFor(request),
+    );
+  },
+);
 
 export default app;

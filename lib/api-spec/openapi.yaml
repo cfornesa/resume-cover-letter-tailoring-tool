@@ -43,7 +43,25 @@ paths:
               schema:
                 $ref: "#/components/schemas/ParsedJobDescription"
         "400":
-          description: Invalid request
+          description: Invalid request or provider configuration
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/SafeErrorResponse"
+        "429":
+          description: Provider rate limit
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/SafeErrorResponse"
+        "502":
+          description: Provider failure or malformed provider response
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/SafeErrorResponse"
+        "504":
+          description: Provider timeout
           content:
             application/json:
               schema:
@@ -67,7 +85,25 @@ paths:
               schema:
                 $ref: "#/components/schemas/GeneratedContent"
         "400":
-          description: Invalid request
+          description: Invalid request or provider configuration
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/SafeErrorResponse"
+        "429":
+          description: Provider rate limit
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/SafeErrorResponse"
+        "502":
+          description: Provider failure or malformed provider response
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/SafeErrorResponse"
+        "504":
+          description: Provider timeout
           content:
             application/json:
               schema:
@@ -91,7 +127,25 @@ paths:
               schema:
                 $ref: "#/components/schemas/AtsReport"
         "400":
-          description: Invalid request
+          description: Invalid request or provider configuration
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/SafeErrorResponse"
+        "429":
+          description: Provider rate limit
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/SafeErrorResponse"
+        "502":
+          description: Provider failure or malformed provider response
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/SafeErrorResponse"
+        "504":
+          description: Provider timeout
           content:
             application/json:
               schema:
