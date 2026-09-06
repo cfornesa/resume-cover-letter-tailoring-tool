@@ -36,6 +36,9 @@ jobs:
       - name: Install dependencies
         run: pnpm install --frozen-lockfile
 
+      - name: Verify production fixture guard
+        run: pnpm --filter @workspace/resume-tailoring exec tsx --test --test-name-pattern="production (API|frontend)" ../../tests/test-home.test.mjs
+
       - name: Verify workspace parity
         env:
           GITHUB_TOKEN: ${{ github.token }}
