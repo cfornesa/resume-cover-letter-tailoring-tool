@@ -12,10 +12,10 @@ import { TooltipProvider } from '@/components/ui/tooltip';
 import NotFound from '@/pages/not-found';
 import { LibraryPage } from '@/components/library-page';
 import {
+  parseJobDescription,
   useHealthCheck,
   useGenerateContent,
   useCheckAts,
-  useParseJobDescription,
 } from '@workspace/api-client-react';
 import {
   AtsCheckRequestSchema,
@@ -195,6 +195,7 @@ function Home() {
   }>();
   const [resumeSaving, setResumeSaving] = useState(false);
   const [resumeImporting, setResumeImporting] = useState(false);
+  const [realParsePending, setRealParsePending] = useState(false);
   const [fixtureParsePending, setFixtureParsePending] = useState(false);
   const [fixtureGenerationPending, setFixtureGenerationPending] = useState<
     Partial<Record<GenerationType, boolean>>
@@ -208,7 +209,7 @@ function Home() {
   const resumeInteractionRef = useRef(false);
   const jobDescriptionInteractionRef = useRef(false);
   const parseAttemptRef = useRef(0);
-  const fixtureParseAbortRef = useRef<AbortController | undefined>(undefined);
+  const parseAbortControllerRef = useRef<AbortController | undefined>(undefined);
   const generationAttemptRef = useRef<Record<GenerationType, number>>({
     resume: 0,
     coverLetter: 0,
@@ -246,7 +247,6 @@ function Home() {
     jobDescriptionText: jobDescription,
   };
 
-  const parseJobDescriptionMutation = useParseJobDescription();
   const resumeGenerationMutation = useGenerateContent();
   const coverLetterGenerationMutation = useGenerateContent();
   const resumeAtsMutation = useCheckAts();
@@ -722,10 +722,9 @@ function Home() {
     const attempt = parseAttemptRef.current + 1;
     parseAttemptRef.current = attempt;
     setJobDescriptionFeedback(undefined);
-    const fixtureAbortController = fixtureSettings
-      ? new AbortController()
-      : undefined;
-    fixtureParseAbortRef.current = fixtureAbortController;
+    const parseAbortController = new AbortController();
+    parseAbortControllerRef.current = parseAbortController;
+    setRealParsePending(!fixtureSettings);
     setFixtureParsePending(Boolean(fixtureSettings));
 
     let localSaveRetry: StorageRecoveryAction | undefined;
@@ -734,11 +733,12 @@ function Home() {
         ? await requestProviderFixture(
             'parse-jd',
             parsedRequest.data,
-            fixtureAbortController?.signal,
+            parseAbortController.signal,
           )
-        : await parseJobDescriptionMutation.mutateAsync({
-            data: parsedRequest.data as ParseJobDescriptionRequest,
-          });
+        : await parseJobDescription(
+            parsedRequest.data as ParseJobDescriptionRequest,
+            { signal: parseAbortController.signal },
+          );
       if (parseAttemptRef.current !== attempt) return;
 
       const normalizedResult = ParsedJobDescriptionSchema.parse(response);
@@ -805,9 +805,10 @@ function Home() {
       });
     } finally {
       if (parseAttemptRef.current === attempt) {
-        if (fixtureParseAbortRef.current === fixtureAbortController) {
-          fixtureParseAbortRef.current = undefined;
+        if (parseAbortControllerRef.current === parseAbortController) {
+          parseAbortControllerRef.current = undefined;
         }
+        setRealParsePending(false);
         setFixtureParsePending(false);
       }
     }
@@ -1199,9 +1200,9 @@ function Home() {
 
   const cancelJobDescriptionParse = () => {
     parseAttemptRef.current += 1;
-    fixtureParseAbortRef.current?.abort();
-    fixtureParseAbortRef.current = undefined;
-    parseJobDescriptionMutation.reset();
+    parseAbortControllerRef.current?.abort();
+    parseAbortControllerRef.current = undefined;
+    setRealParsePending(false);
     setFixtureParsePending(false);
     setJobDescriptionFeedback({
       kind: 'success',
@@ -1211,7 +1212,9 @@ function Home() {
 
   const resetJobDescription = async () => {
     parseAttemptRef.current += 1;
-    parseJobDescriptionMutation.reset();
+    parseAbortControllerRef.current?.abort();
+    parseAbortControllerRef.current = undefined;
+    setRealParsePending(false);
     setJobDescription('');
     setJobDescriptionId(undefined);
     setParsedJobDescription(undefined);
@@ -1308,7 +1311,9 @@ function Home() {
     savedJobDescription: Awaited<ReturnType<typeof listJobDescriptions>>[number],
   ) => {
     parseAttemptRef.current += 1;
-    parseJobDescriptionMutation.reset();
+    parseAbortControllerRef.current?.abort();
+    parseAbortControllerRef.current = undefined;
+    setRealParsePending(false);
     jobDescriptionInteractionRef.current = true;
     setJobDescriptionId(savedJobDescription.id);
     setJobDescription(savedJobDescription.jdText);
@@ -1856,20 +1861,20 @@ function Home() {
                     type="button"
                     onClick={() => void submitJobDescription()}
                     disabled={
-                      parseJobDescriptionMutation.isPending ||
+                      realParsePending ||
                       fixtureParsePending ||
                       !jobDescription.trim()
                     }
                     data-testid="button-parse-job-description"
                     className="rounded-lg bg-accent px-3 py-2 text-xs font-bold text-accent-foreground transition hover:bg-accent/90 disabled:cursor-not-allowed disabled:opacity-50"
                   >
-                    {parseJobDescriptionMutation.isPending || fixtureParsePending
+                    {realParsePending || fixtureParsePending
                       ? 'Parsing…'
                       : parsedJobDescription
                         ? 'Parse again'
                         : 'Parse job description'}
                   </button>
-                  {(parseJobDescriptionMutation.isPending || fixtureParsePending) && (
+                  {(realParsePending || fixtureParsePending) && (
                     <button
                       type="button"
                       onClick={cancelJobDescriptionParse}
@@ -1883,7 +1888,7 @@ function Home() {
                     type="button"
                     onClick={() => void resetJobDescription()}
                     disabled={
-                      parseJobDescriptionMutation.isPending ||
+                      realParsePending ||
                       fixtureParsePending ||
                       (!jobDescription && !parsedJobDescription)
                     }

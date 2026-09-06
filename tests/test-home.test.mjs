@@ -664,6 +664,8 @@ async function installProviderMock(client, sessionId) {
         atsMissingCritical: ["Kubernetes"],
         requests: [],
         releaseGenerate: null,
+        releaseParse: null,
+        parseAborted: 0,
       };
       const response = (body, status = 200) => new Response(
         JSON.stringify(body),
@@ -699,6 +701,19 @@ async function installProviderMock(client, sessionId) {
           }, 502);
         }
         if (operation === "parse") {
+          if (mode === "loading") {
+            init?.signal?.addEventListener("abort", () => {
+              window.__providerMock.parseAborted += 1;
+            }, { once: true });
+            return new Promise((resolve) => {
+              window.__providerMock.releaseParse = () => resolve(response({
+                requiredKeywords: ["StaleKeyword"],
+                preferredKeywords: ["StalePreference"],
+                industry: "Stale Industry",
+                seniorityLevel: "Stale",
+              }));
+            });
+          }
           return response({
             requiredKeywords: ["TypeScript", "React", "Kubernetes"],
             preferredKeywords: ["GraphQL"],
@@ -764,11 +779,37 @@ async function releaseDelayedGeneration(client, sessionId) {
   );
 }
 
+async function releaseDelayedParse(client, sessionId) {
+  await evaluate(
+    client,
+    sessionId,
+    `(() => {
+      if (!window.__providerMock?.releaseParse) {
+        throw new Error("No delayed parse is waiting for release.");
+      }
+      window.__providerMock.releaseParse();
+      window.__providerMock.releaseParse = null;
+      return true;
+    })()`,
+  );
+}
+
 async function readProviderRequests(client, sessionId) {
   return evaluate(
     client,
     sessionId,
     `window.__providerMock?.requests ?? []`,
+  );
+}
+
+async function readProviderMockState(client, sessionId) {
+  return evaluate(
+    client,
+    sessionId,
+    `({
+      parseAborted: window.__providerMock?.parseAborted ?? 0,
+      hasDelayedParse: Boolean(window.__providerMock?.releaseParse),
+    })`,
   );
 }
 
@@ -2785,6 +2826,153 @@ test("runs provider flows through the local fixture route without credentials", 
     await stopProcess(browser);
     await stopProcess(appProcess);
     await stopProcess(apiProcess);
+    await rm(browserProfile, {
+      recursive: true,
+      force: true,
+      maxRetries: 10,
+      retryDelay: 100,
+    });
+  }
+});
+
+test("ignores a delayed real-provider parse after cancellation and retry", async () => {
+  const appPort = await getFreePort();
+  const appProcess = spawn(
+    "pnpm",
+    ["--filter", "@workspace/resume-tailoring", "run", "dev"],
+    {
+      env: {
+        ...process.env,
+        BASE_PATH: "/",
+        PORT: String(appPort),
+        NODE_ENV: "test",
+      },
+      detached: true,
+      stdio: "ignore",
+    },
+  );
+  const browserProfile = await mkdtemp(
+    join(tmpdir(), "real-provider-parse-cancel-browser-"),
+  );
+  let browser;
+  let client;
+  let sessionId;
+
+  try {
+    const appUrl = `http://127.0.0.1:${appPort}/`;
+    await waitForHttp(appUrl);
+    ({ browser, client, sessionId } = await launchBrowser(
+      appUrl,
+      browserProfile,
+    ));
+    await seedSourceRecords(client, sessionId);
+    await reloadPage(client, sessionId);
+    await waitForTestId(client, sessionId, "select-active-profile");
+    await installProviderMock(client, sessionId);
+
+    await clickTestId(client, sessionId, "link-settings");
+    await waitForTestId(client, sessionId, "input-api-key");
+    await setControlValue(client, sessionId, "input-api-key", TEST_API_KEY);
+    await clickTestId(client, sessionId, "button-save-settings");
+    await waitForPageText(client, sessionId, "Provider settings saved");
+    await clickTestId(client, sessionId, "link-back-workspace");
+    await waitForTestId(client, sessionId, "button-parse-job-description");
+
+    await setProviderMockModes(client, sessionId, { parseMode: "loading" });
+    await setTextarea(
+      client,
+      sessionId,
+      "textarea-job-description",
+      "Slow provider role with stale parsing feedback.",
+    );
+    await clickTestId(client, sessionId, "button-parse-job-description");
+    await waitForTestIdText(
+      client,
+      sessionId,
+      "button-parse-job-description",
+      "Parsing…",
+    );
+    await clickTestId(client, sessionId, "button-cancel-job-description");
+    await waitForTestIdText(
+      client,
+      sessionId,
+      "job-description-feedback",
+      "Parsing canceled.",
+    );
+    assert.deepEqual(await readProviderMockState(client, sessionId), {
+      parseAborted: 1,
+      hasDelayedParse: true,
+    });
+
+    const laterJobDescription =
+      "Later provider role with authoritative TypeScript and React feedback.";
+    await setProviderMockModes(client, sessionId, { parseMode: "success" });
+    await setTextarea(
+      client,
+      sessionId,
+      "textarea-job-description",
+      laterJobDescription,
+    );
+    await clickTestId(client, sessionId, "button-parse-job-description");
+    await waitForTestId(client, sessionId, "parsed-job-description");
+    await waitForTestIdText(
+      client,
+      sessionId,
+      "job-description-feedback",
+      "parsed and saved",
+    );
+    assert.equal(
+      await evaluate(
+        client,
+        sessionId,
+        `document.querySelector('[data-testid="input-jd-industry"]')?.value`,
+      ),
+      "Technology",
+    );
+
+    // Release the canceled response even though its fetch was aborted. The
+    // attempt guard must keep this stale provider result from committing.
+    await releaseDelayedParse(client, sessionId);
+    await new Promise((resolve) => setTimeout(resolve, 100));
+    assert.deepEqual(await readTextareas(client, sessionId), {
+      resume: "Alex Candidate\nFrontend Engineer\nTypeScript and React",
+      jobDescription: laterJobDescription,
+    });
+    assert.equal(
+      await evaluate(
+        client,
+        sessionId,
+        `document.querySelector('[data-testid="job-description-feedback"]')?.textContent`,
+      ),
+      "Job description parsed and saved in this browser.",
+    );
+    assert.equal(
+      await evaluate(
+        client,
+        sessionId,
+        `document.querySelector('[data-testid="input-jd-industry"]')?.value`,
+      ),
+      "Technology",
+    );
+    const persisted = await evaluate(
+      client,
+      sessionId,
+      `import("/src/lib/indexed-db.ts").then(async ({ createLocalStore }) => {
+        const store = createLocalStore();
+        return {
+          jobs: await store.listJobDescriptions(),
+          draft: await store.getWorkspaceDraft(),
+        };
+      })`,
+    );
+    assert.equal(persisted.jobs.length, 1);
+    assert.equal(persisted.jobs[0].jdText, laterJobDescription);
+    assert.equal(persisted.jobs[0].parsedResult.industry, "Technology");
+    assert.equal(persisted.draft.jobDescriptionText, laterJobDescription);
+  } finally {
+    await client?.close();
+    await stopProcess(browser);
+    await stopProcess(appProcess);
     await rm(browserProfile, {
       recursive: true,
       force: true,
