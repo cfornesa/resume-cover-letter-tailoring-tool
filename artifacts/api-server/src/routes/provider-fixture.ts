@@ -51,6 +51,19 @@ function sendFixtureError(
   sendSafeError(response, status, "provider_error", message, requestId);
 }
 
+function sendFixtureValidationError(
+  response: Response,
+  requestId: string | undefined,
+): void {
+  sendSafeError(
+    response,
+    400,
+    "validation_error",
+    SAFE_MESSAGES.invalidRequest,
+    requestId,
+  );
+}
+
 async function handleParse(
   request: Request,
   response: Response,
@@ -61,13 +74,7 @@ async function handleParse(
     request.body,
   );
   if (!parsedRequest.success) {
-    sendSafeError(
-      response,
-      400,
-      "validation_error",
-      SAFE_MESSAGES.invalidRequest,
-      requestId,
-    );
+    sendFixtureValidationError(response, requestId);
     return;
   }
   try {
@@ -99,13 +106,7 @@ async function handleGenerate(
     request.body,
   );
   if (!parsedRequest.success) {
-    sendSafeError(
-      response,
-      400,
-      "validation_error",
-      SAFE_MESSAGES.invalidRequest,
-      requestId,
-    );
+    sendFixtureValidationError(response, requestId);
     return;
   }
   try {
@@ -137,13 +138,7 @@ async function handleAts(
     request.body,
   );
   if (!parsedRequest.success) {
-    sendSafeError(
-      response,
-      400,
-      "validation_error",
-      SAFE_MESSAGES.invalidRequest,
-      requestId,
-    );
+    sendFixtureValidationError(response, requestId);
     return;
   }
   try {

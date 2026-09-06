@@ -192,6 +192,118 @@ test("runs every opt-in provider fixture operation without credentials and keeps
   );
 });
 
+test("rejects malformed fixture requests before dispatching to the adapter", async () => {
+  const dispatched: string[] = [];
+  const adapter = {
+    parseJobDescription: async () => {
+      dispatched.push("parse-jd");
+      throw new Error("fixture adapter should not receive invalid input");
+    },
+    generate: async () => {
+      dispatched.push("generate");
+      throw new Error("fixture adapter should not receive invalid input");
+    },
+    checkAts: async () => {
+      dispatched.push("ats-check");
+      throw new Error("fixture adapter should not receive invalid input");
+    },
+  };
+
+  const malformedRequests: Record<
+    ProviderFixtureOperation,
+    Array<{ body: Record<string, unknown>; privateValue: string }>
+  > = {
+    "parse-jd": [
+      {
+        body: {
+          fixtureMode: "success",
+          privateValue: "private-missing-parse-input",
+        },
+        privateValue: "private-missing-parse-input",
+      },
+      {
+        body: {
+          jdText: "Private fixture job description.",
+          fixtureMode: "success",
+          apiKey: "private-unexpected-parse-field",
+        },
+        privateValue: "private-unexpected-parse-field",
+      },
+    ],
+    generate: [
+      {
+        body: {
+          type: "resume",
+          profile: fixtureProfile,
+          parsedJD: fixtureParsedJobDescription,
+          fixtureMode: "success",
+          privateValue: "private-missing-generate-input",
+        },
+        privateValue: "private-missing-generate-input",
+      },
+      {
+        body: {
+          ...providerFixtureTestCases.generate.request,
+          fixtureMode: "success",
+          apiKey: "private-unexpected-generate-field",
+        },
+        privateValue: "private-unexpected-generate-field",
+      },
+    ],
+    "ats-check": [
+      {
+        body: {
+          parsedJD: fixtureParsedJobDescription,
+          fixtureMode: "success",
+          privateValue: "private-missing-ats-input",
+        },
+        privateValue: "private-missing-ats-input",
+      },
+      {
+        body: {
+          ...providerFixtureTestCases["ats-check"].request,
+          fixtureMode: "success",
+          apiKey: "private-unexpected-ats-field",
+        },
+        privateValue: "private-unexpected-ats-field",
+      },
+    ],
+  };
+
+  await withServer(
+    createServer(
+      createApp(
+        createProviderFixtureRouter(adapter),
+      ),
+    ),
+    async (baseUrl) => {
+      for (const operation of PROVIDER_FIXTURE_OPERATIONS) {
+        for (const [index, malformed] of malformedRequests[operation].entries()) {
+          const requestId = `fixture-invalid-${operation}-${index}`;
+          const response = await post(
+            baseUrl,
+            `/api/provider-fixture/${operation}`,
+            JSON.stringify(malformed.body),
+            { "x-request-id": requestId },
+          );
+
+          assert.equal(response.status, 400);
+          assert.deepEqual(JSON.parse(response.body), {
+            error: {
+              code: "validation_error",
+              message: "The request was invalid.",
+              requestId,
+            },
+          });
+          assert.doesNotMatch(response.body, new RegExp(malformed.privateValue));
+        }
+      }
+    },
+  );
+
+  assert.deepEqual(dispatched, []);
+});
+
 test("dispatches only validated transient input and does not echo credentials", async () => {
   const registry = new ProviderAdapterRegistry([
     createDeterministicTestAdapter("openai"),
