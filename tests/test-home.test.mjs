@@ -509,9 +509,14 @@ async function runProductionGuardStep(label, operation, getDiagnostics) {
   try {
     return await operation();
   } catch (error) {
-    const diagnostics =
-      getDiagnostics?.() ??
-      (error instanceof Error ? error.productionDiagnostics : undefined);
+    let diagnostics;
+    try {
+      diagnostics =
+        getDiagnostics?.() ??
+        (error instanceof Error ? error.productionDiagnostics : undefined);
+    } catch {
+      diagnostics = undefined;
+    }
     if (!diagnostics) {
       throw new Error(`[production fixture guard] ${label} failed.`);
     }
@@ -739,6 +744,41 @@ test("production API, frontend, and browser guard failures stay concise", async 
         assert.doesNotMatch(
           error.stack,
           /raw-upstream-provider-payload|Fixture tailored resume/,
+        );
+        return true;
+      },
+    );
+  }
+});
+
+test("production guard hides diagnostic callback failures", async () => {
+  const sensitivePayload = `${RAW_UPSTREAM_PAYLOAD} PRIVATE_SOURCE_TEXT`;
+  const diagnosticFailures = [
+    `provider response: ${sensitivePayload}`,
+    new Error(sensitivePayload),
+  ];
+
+  for (const diagnosticFailure of diagnosticFailures) {
+    await assert.rejects(
+      () =>
+        runProductionGuardStep(
+          "browser check",
+          async () => {
+            throw new Error("production check failed");
+          },
+          () => {
+            throw diagnosticFailure;
+          },
+        ),
+      (error) => {
+        assert.equal(
+          error.message,
+          "[production fixture guard] browser check failed.",
+        );
+        assert.equal(error.cause, undefined);
+        assert.doesNotMatch(
+          error.stack,
+          /raw-upstream-provider-payload|PRIVATE_SOURCE_TEXT/,
         );
         return true;
       },
