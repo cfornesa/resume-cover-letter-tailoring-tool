@@ -14,7 +14,10 @@ like a regression in the edited frontend even when the source is valid.
 **How to apply:** Prefer the repository's normal typecheck/build commands in a
 configured workflow; if local validation fails before reaching changed code,
 repair or refresh the workspace validation setup and report the underlying
-environment issue separately. Browser tests stored at the workspace root must
+environment issue separately. Vite's production preview does not inherit the
+development server proxy, so production frontend smoke runs must provide the
+API proxy under both `server` and `preview`. Browser tests stored at the
+workspace root must
 be invoked from the filtered package with paths relative to that package; pass
 multiple files as separate commands when pnpm exec collapses arguments. If the
 full long browser file fails after unrelated earlier cases, rerun the named

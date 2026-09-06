@@ -2902,6 +2902,114 @@ test("does not render the provider fixture panel in a production frontend", asyn
   }
 });
 
+test("connects a production frontend to the production API through its proxy", async () => {
+  const apiPort = await getFreePort();
+  const appPort = await getFreePort();
+  const apiEnvironment = {
+    ...process.env,
+    PORT: String(apiPort),
+    NODE_ENV: "production",
+    DRAFTLINE_PROVIDER_FIXTURE: "1",
+  };
+  const appEnvironment = {
+    ...process.env,
+    BASE_PATH: "/",
+    PORT: String(appPort),
+    API_SERVER_PORT: String(apiPort),
+    NODE_ENV: "production",
+    VITE_DRAFTLINE_PROVIDER_FIXTURE: "1",
+  };
+  await runCommand(
+    "pnpm",
+    ["--filter", "@workspace/api-server", "run", "build"],
+    { env: apiEnvironment },
+  );
+  await runCommand(
+    "pnpm",
+    ["--filter", "@workspace/resume-tailoring", "run", "build"],
+    { env: appEnvironment },
+  );
+
+  const apiProcess = spawn(
+    "pnpm",
+    ["--filter", "@workspace/api-server", "run", "start"],
+    {
+      env: apiEnvironment,
+      detached: true,
+      stdio: "ignore",
+    },
+  );
+  const appProcess = spawn(
+    "pnpm",
+    ["--filter", "@workspace/resume-tailoring", "run", "serve"],
+    {
+      env: appEnvironment,
+      detached: true,
+      stdio: "ignore",
+    },
+  );
+  const browserProfile = await mkdtemp(join(tmpdir(), "production-proxy-browser-"));
+  let browser;
+  let client;
+  let sessionId;
+
+  try {
+    const apiUrl = `http://127.0.0.1:${apiPort}`;
+    const appUrl = `http://127.0.0.1:${appPort}/`;
+    await waitForHttp(`${apiUrl}/api/healthz`);
+    await waitForHttp(appUrl);
+    ({ browser, client, sessionId } = await launchBrowser(
+      appUrl,
+      browserProfile,
+    ));
+    await waitForTestIdText(
+      client,
+      sessionId,
+      "status-backend",
+      "Backend Ready",
+    );
+
+    const proxiedResponses = await evaluate(
+      client,
+      sessionId,
+      `Promise.all([
+        fetch("/api/healthz").then(async (response) => ({
+          status: response.status,
+          body: await response.json(),
+        })),
+        fetch("/api/provider-fixture/parse-jd", {
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify({
+            jdText: "This fixture route must stay unavailable in production.",
+            fixtureMode: "success",
+          }),
+        }).then(async (response) => ({
+          status: response.status,
+          body: await response.text(),
+        })),
+      ])`,
+    );
+    assert.deepEqual(proxiedResponses[0], {
+      status: 200,
+      body: { status: "ok" },
+    });
+    assert.equal(proxiedResponses[1].status, 404);
+    assert.doesNotMatch(proxiedResponses[1].body, /Fixture tailored resume/);
+  } finally {
+    await client?.close();
+    await stopProcess(browser);
+    await stopProcess(appProcess);
+    await stopProcess(apiProcess);
+    await rm(browserProfile, {
+      recursive: true,
+      force: true,
+      maxRetries: 10,
+      retryDelay: 100,
+    });
+  }
+});
+
 test("covers generation, ATS recovery, local association, and reload restoration", async () => {
   const appPort = await getFreePort();
   const appProcess = spawn(

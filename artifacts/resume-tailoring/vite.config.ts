@@ -28,6 +28,13 @@ if (!basePath) {
 }
 
 const apiServerPort = process.env.API_SERVER_PORT;
+const apiProxy = apiServerPort
+  ? {
+      '/api': {
+        target: `http://127.0.0.1:${apiServerPort}`,
+      },
+    }
+  : undefined;
 
 export default defineConfig({
   base: basePath,
@@ -71,15 +78,7 @@ export default defineConfig({
     strictPort: true,
     host: '0.0.0.0',
     allowedHosts: true,
-    ...(apiServerPort
-      ? {
-          proxy: {
-            '/api': {
-              target: `http://127.0.0.1:${apiServerPort}`,
-            },
-          },
-        }
-      : {}),
+    ...(apiProxy ? { proxy: apiProxy } : {}),
     fs: {
       strict: true,
     },
@@ -88,5 +87,6 @@ export default defineConfig({
     port,
     host: '0.0.0.0',
     allowedHosts: true,
+    ...(apiProxy ? { proxy: apiProxy } : {}),
   },
 });
