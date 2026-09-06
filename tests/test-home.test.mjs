@@ -850,6 +850,67 @@ test("production build failures include bounded safe diagnostics", async () => {
   }
 });
 
+test("signal-terminated production builds identify the stage with bounded safe diagnostics", async () => {
+  const failures = [
+    {
+      label: "API build",
+      outputStream: "stderr",
+      marker: "SAFE_SIGTERM_API_BUILD_DIAGNOSTIC",
+      sensitiveOutput:
+        "apiKey=api-sigterm-build-secret Authorization: Bearer api-sigterm-build-bearer-secret",
+    },
+    {
+      label: "frontend build",
+      outputStream: "stdout",
+      marker: "SAFE_SIGTERM_FRONTEND_BUILD_DIAGNOSTIC",
+      sensitiveOutput:
+        "session=frontend-sigterm-build-session-secret password=frontend-sigterm-build-password",
+    },
+  ];
+
+  for (const { label, outputStream, marker, sensitiveOutput } of failures) {
+    await assert.rejects(
+      () =>
+        runProductionGuardStep(label, () =>
+          runCommand(
+            process.execPath,
+            [
+              "-e",
+              `const output = "build noise ".repeat(2000)+${JSON.stringify(
+                `\n${marker} ${sensitiveOutput}\n`,
+              )}; process.${outputStream}.write(output, () => process.kill(process.pid, "SIGTERM"));`,
+            ],
+            {},
+            label,
+          ),
+        ),
+      (error) => {
+        assert.match(
+          error.message,
+          new RegExp(`\\[production fixture guard\\] ${label} failed:`),
+        );
+        assert.match(
+          error.message,
+          new RegExp(`\\[${label}\\] process terminated by SIGTERM\\.`),
+        );
+        assert.match(error.message, /exited with SIGTERM/);
+        assert.match(error.message, new RegExp(`\\[${label} output\\]`));
+        assert.match(error.message, new RegExp(marker));
+        assert.match(error.message, /\[output truncated\]/);
+        assert.ok(
+          error.message.length <= MAX_PRODUCTION_OUTPUT_LENGTH + 512,
+          "signal termination diagnostics must remain bounded",
+        );
+        assert.doesNotMatch(
+          error.message,
+          /api-sigterm-build-secret|api-sigterm-build-bearer-secret|frontend-sigterm-build-session-secret|frontend-sigterm-build-password/,
+        );
+        return true;
+      },
+    );
+  }
+});
+
 test("production startup failures identify the service with bounded safe diagnostics", async () => {
   const failures = [
     {
