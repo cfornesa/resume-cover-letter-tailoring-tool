@@ -98,7 +98,13 @@ async function waitForHttp(url, timeout = 15_000) {
 }
 
 async function stopProcess(processHandle) {
-  if (!processHandle || processHandle.exitCode !== null) return;
+  if (
+    !processHandle ||
+    processHandle.exitCode !== null ||
+    processHandle.signalCode !== null
+  ) {
+    return;
+  }
   const exited = new Promise((resolve) => processHandle.once("exit", resolve));
   try {
     process.kill(-processHandle.pid, "SIGTERM");
@@ -109,12 +115,81 @@ async function stopProcess(processHandle) {
     exited,
     new Promise((resolve) => setTimeout(resolve, 1_000)),
   ]);
-  if (processHandle.exitCode === null) {
+  if (processHandle.exitCode === null && processHandle.signalCode === null) {
     try {
       process.kill(-processHandle.pid, "SIGKILL");
     } catch {
       processHandle.kill("SIGKILL");
     }
+    await Promise.race([
+      exited,
+      new Promise((resolve) => setTimeout(resolve, 1_000)),
+    ]);
+  }
+}
+
+async function cleanupProductionGuardResources(resources) {
+  const safely = async (operation) => {
+    try {
+      await operation();
+    } catch {
+      // Cleanup must not hide the setup or browser failure that triggered it.
+    }
+  };
+
+  await safely(() => resources.client?.close());
+  await safely(() => stopProcess(resources.browser));
+  for (const processHandle of [...resources.processes].reverse()) {
+    await safely(() => stopProcess(processHandle));
+  }
+  if (resources.browserProfile) {
+    await safely(() =>
+      rm(resources.browserProfile, {
+        recursive: true,
+        force: true,
+        maxRetries: 10,
+        retryDelay: 100,
+      }),
+    );
+  }
+}
+
+async function withProductionGuardResources(
+  operation,
+  {
+    createBrowserProfile = (prefix) => mkdtemp(join(tmpdir(), `${prefix}-`)),
+  } = {},
+) {
+  const resources = {
+    processes: [],
+    browser: undefined,
+    client: undefined,
+    sessionId: undefined,
+    browserProfile: undefined,
+  };
+  const startProcess = (command, args, options) => {
+    const processHandle = spawn(command, args, options);
+    resources.processes.push(processHandle);
+    return processHandle;
+  };
+  const createProfile = async (prefix) => {
+    resources.browserProfile = await createBrowserProfile(prefix);
+    return resources.browserProfile;
+  };
+  const registerBrowser = ({ browser, client, sessionId }) => {
+    resources.browser = browser;
+    resources.client = client;
+    resources.sessionId = sessionId;
+  };
+
+  try {
+    return await operation({
+      startProcess,
+      createBrowserProfile: createProfile,
+      registerBrowser,
+    });
+  } finally {
+    await cleanupProductionGuardResources(resources);
   }
 }
 
@@ -153,6 +228,35 @@ async function runProductionGuardStep(label, operation) {
     throw new Error(`[production fixture guard] ${label} failed.`);
   }
 }
+
+test("cleans non-listening production guard processes when profile setup fails", async () => {
+  let processHandle;
+  await assert.rejects(
+    () =>
+      withProductionGuardResources(
+        async ({ startProcess, createBrowserProfile }) => {
+          processHandle = startProcess(
+            process.execPath,
+            ["-e", "setInterval(() => {}, 1000)"],
+            { detached: true, stdio: "ignore" },
+          );
+          await createBrowserProfile("unused");
+        },
+        {
+          createBrowserProfile: async () => {
+            throw new Error("browser profile setup failed");
+          },
+        },
+      ),
+    /browser profile setup failed/,
+  );
+  assert.ok(processHandle);
+  assert.notEqual(
+    processHandle.exitCode ?? processHandle.signalCode,
+    null,
+    "a process that never listened must still be stopped",
+  );
+});
 
 test("production API, frontend, and browser guard failures stay concise", async () => {
   const stages = [
@@ -392,7 +496,12 @@ async function waitForTestId(client, sessionId, testId, timeout = 5_000) {
   );
 }
 
-async function waitForMissingTestId(client, sessionId, testId, timeout = 5_000) {
+async function waitForMissingTestId(
+  client,
+  sessionId,
+  testId,
+  timeout = 5_000,
+) {
   const encodedId = JSON.stringify(testId);
   await evaluate(
     client,
@@ -446,7 +555,12 @@ async function waitForTestIdText(
   );
 }
 
-async function waitForPageText(client, sessionId, expectedText, timeout = 5_000) {
+async function waitForPageText(
+  client,
+  sessionId,
+  expectedText,
+  timeout = 5_000,
+) {
   const encodedText = JSON.stringify(expectedText);
   await evaluate(
     client,
@@ -847,11 +961,7 @@ async function releaseDelayedParse(client, sessionId) {
 }
 
 async function readProviderRequests(client, sessionId) {
-  return evaluate(
-    client,
-    sessionId,
-    `window.__providerMock?.requests ?? []`,
-  );
+  return evaluate(client, sessionId, `window.__providerMock?.requests ?? []`);
 }
 
 async function readProviderMockState(client, sessionId) {
@@ -890,7 +1000,8 @@ async function setSelectValue(client, sessionId, testId, value) {
 async function captureProviderFixtureRequests(client, sessionId) {
   const requests = [];
   await client.send("Network.enable", {}, sessionId);
-  const listeners = client.listeners.get("Network.requestWillBeSent") ?? new Set();
+  const listeners =
+    client.listeners.get("Network.requestWillBeSent") ?? new Set();
   client.listeners.set("Network.requestWillBeSent", listeners);
   listeners.add((message) => {
     if (message.sessionId !== sessionId) return;
@@ -1036,8 +1147,7 @@ async function readPageMarkup(client, sessionId) {
 }
 
 function storageFailureDocumentScript(kind) {
-  const errorName =
-    kind === "blocked" ? "SecurityError" : "QuotaExceededError";
+  const errorName = kind === "blocked" ? "SecurityError" : "QuotaExceededError";
   const errorMessage =
     kind === "blocked"
       ? "Private browsing policy detail must stay inside the browser error."
@@ -1254,11 +1364,7 @@ async function runStorageRecoveryScenario({
 
     await setStorageFailureMode(client, sessionId, "success");
     await clickTestId(client, sessionId, "button-retry-draft-save");
-    await waitForMissingTestId(
-      client,
-      sessionId,
-      "storage-recovery-alert",
-    );
+    await waitForMissingTestId(client, sessionId, "storage-recovery-alert");
     assert.equal(
       await evaluate(
         client,
@@ -1285,7 +1391,8 @@ async function runStorageRecoveryScenario({
 test("gives a safe recovery step when browser storage is blocked", async () => {
   await runStorageRecoveryScenario({
     kind: "blocked",
-    expectedGuidance: /Close other workspace tabs or allow storage for this site, then retry/,
+    expectedGuidance:
+      /Close other workspace tabs or allow storage for this site, then retry/,
     rawDetail: "Private browsing policy detail",
     profilePrefix: "blocked-storage-browser",
   });
@@ -1294,7 +1401,8 @@ test("gives a safe recovery step when browser storage is blocked", async () => {
 test("gives a safe recovery step when browser storage quota is exhausted", async () => {
   await runStorageRecoveryScenario({
     kind: "quota",
-    expectedGuidance: /Free space without clearing this site’s data, then retry/,
+    expectedGuidance:
+      /Free space without clearing this site’s data, then retry/,
     rawDetail: "Low quota diagnostic detail",
     profilePrefix: "quota-storage-browser",
   });
@@ -1449,7 +1557,10 @@ test("recovers a generated library result after a quota-shaped save failure", as
     assert.equal(savedRecords.jobs.length, 1);
     assert.equal(savedRecords.generations.length, 1);
     assert.equal(savedRecords.generations[0].type, "resume");
-    assert.equal(savedRecords.generations[0].content, "Generated resume for Alex");
+    assert.equal(
+      savedRecords.generations[0].content,
+      "Generated resume for Alex",
+    );
   } finally {
     await client?.close();
     await stopProcess(browser);
@@ -1489,11 +1600,7 @@ test("does not duplicate a resume when recovery is clicked repeatedly", async ()
   try {
     const appUrl = `http://127.0.0.1:${appPort}/`;
     await waitForHttp(appUrl);
-    ({
-      browser,
-      client,
-      sessionId,
-    } = await launchBrowser(
+    ({ browser, client, sessionId } = await launchBrowser(
       appUrl,
       browserProfile,
       storageRetryControllerDocumentScript,
@@ -1813,11 +1920,7 @@ async function runDraftConflictScenario({
       "an incoming committed snapshot must not replace unsaved local text",
     );
 
-    await clickTestId(
-      client,
-      secondSessionId,
-      "button-use-newer-draft",
-    );
+    await clickTestId(client, secondSessionId, "button-use-newer-draft");
     await waitForMissingTestId(
       client,
       secondSessionId,
@@ -1826,7 +1929,10 @@ async function runDraftConflictScenario({
     await waitForTextareas(client, secondSessionId, newerSnapshot);
     const adoptedDraft = await readWorkspaceDraft(client, secondSessionId);
     assert.equal(adoptedDraft?.resumeText, newerSnapshot.resume);
-    assert.equal(adoptedDraft?.jobDescriptionText, newerSnapshot.jobDescription);
+    assert.equal(
+      adoptedDraft?.jobDescriptionText,
+      newerSnapshot.jobDescription,
+    );
 
     // Repeat the conflict with the other explicit choice. This time the local
     // text must win the compare-and-swap write after the user keeps it.
@@ -1861,11 +1967,7 @@ async function runDraftConflictScenario({
       "the conflict must preserve the second tab's unsaved text",
     );
 
-    await clickTestId(
-      client,
-      secondSessionId,
-      "button-keep-local-draft",
-    );
+    await clickTestId(client, secondSessionId, "button-keep-local-draft");
     await waitForMissingTestId(
       client,
       secondSessionId,
@@ -1878,7 +1980,10 @@ async function runDraftConflictScenario({
     await waitForTextareas(client, secondSessionId, localEditsToKeep);
     const finalDraft = await readWorkspaceDraft(client, firstSessionId);
     assert.equal(finalDraft?.resumeText, localEditsToKeep.resume);
-    assert.equal(finalDraft?.jobDescriptionText, localEditsToKeep.jobDescription);
+    assert.equal(
+      finalDraft?.jobDescriptionText,
+      localEditsToKeep.jobDescription,
+    );
   } finally {
     await client?.close();
     await stopProcess(browser);
@@ -2026,7 +2131,8 @@ test("warns before a stale saved-profile edit can replace another tab's version"
       "a rejected stale save must keep the user's local form value",
     );
     assert.equal(
-      (await readProfile(client, secondSessionId, sourceRecords.profileId))?.name,
+      (await readProfile(client, secondSessionId, sourceRecords.profileId))
+        ?.name,
       newerSavedName,
       "the newer saved profile must remain intact after the stale save is rejected",
     );
@@ -2279,7 +2385,12 @@ test("preserves unsaved workspace edits while deleting a copied generated result
       jobDescription:
         "Unsaved job-description edits must survive generated-result deletion",
     };
-    await setTextarea(client, sessionId, "textarea-resume", unsavedWorkspace.resume);
+    await setTextarea(
+      client,
+      sessionId,
+      "textarea-resume",
+      unsavedWorkspace.resume,
+    );
     await setTextarea(
       client,
       sessionId,
@@ -2429,7 +2540,9 @@ test("preserves unrelated workspace content while deleting a restored saved job 
       false,
     );
     assert.equal(
-      recordsAfterDelete.jobs.some(({ id }) => id === savedRecords.unrelatedJobId),
+      recordsAfterDelete.jobs.some(
+        ({ id }) => id === savedRecords.unrelatedJobId,
+      ),
       true,
     );
     assert.equal(
@@ -2530,7 +2643,9 @@ test("runs provider flows through the local fixture route without credentials", 
       stdio: "ignore",
     },
   );
-  const browserProfile = await mkdtemp(join(tmpdir(), "provider-fixture-browser-"));
+  const browserProfile = await mkdtemp(
+    join(tmpdir(), "provider-fixture-browser-"),
+  );
   let browser;
   let client;
   let sessionId;
@@ -2582,7 +2697,12 @@ test("runs provider flows through the local fixture route without credentials", 
     );
     const jobDescription =
       "Senior frontend engineer building reliable TypeScript and React products.";
-    await setTextarea(client, sessionId, "textarea-job-description", jobDescription);
+    await setTextarea(
+      client,
+      sessionId,
+      "textarea-job-description",
+      jobDescription,
+    );
     await clickTestId(client, sessionId, "button-parse-job-description");
     await waitForTestId(client, sessionId, "parsed-job-description");
     await waitForTestIdText(
@@ -2756,7 +2876,10 @@ test("runs provider flows through the local fixture route without credentials", 
     );
     assert.equal(savedJobsAfterParseRace.length, 1);
     assert.equal(savedJobsAfterParseRace[0].jdText, laterJobDescription);
-    assert.equal(savedJobsAfterParseRace[0].parsedResult.industry, "Technology");
+    assert.equal(
+      savedJobsAfterParseRace[0].parsedResult.industry,
+      "Technology",
+    );
 
     // Generated cover letters and their ATS reports must survive a real page
     // reload, proving the fixture response was persisted through the normal
@@ -2780,7 +2903,10 @@ test("runs provider flows through the local fixture route without credentials", 
 
     const requests = fixtureRequests.map((request) => {
       assert.equal(request.method, "POST");
-      assert.ok(request.postData, "fixture requests should include a JSON body");
+      assert.ok(
+        request.postData,
+        "fixture requests should include a JSON body",
+      );
       const body = JSON.parse(request.postData);
       assert.equal(body.apiKey, undefined);
       assert.equal(body.provider, undefined);
@@ -2858,7 +2984,8 @@ test("runs provider flows through the local fixture route without credentials", 
     assert.ok(
       requests.some(
         (request) =>
-          request.operation === "parse-jd" && request.body.fixtureMode === "slow",
+          request.operation === "parse-jd" &&
+          request.body.fixtureMode === "slow",
       ),
       "cancellation should start the slow fixture request",
     );
@@ -3043,24 +3170,21 @@ test("keeps provider fixture routes unavailable in a production API", async () =
     DRAFTLINE_PROVIDER_FIXTURE: "1",
   };
   await runProductionGuardStep("API build", () =>
-    runCommand(
-      "pnpm",
-      ["--filter", "@workspace/api-server", "run", "build"],
-      { env: environment },
-    ),
-  );
-
-  const apiProcess = spawn(
-    "pnpm",
-    ["--filter", "@workspace/api-server", "run", "start"],
-    {
+    runCommand("pnpm", ["--filter", "@workspace/api-server", "run", "build"], {
       env: environment,
-      detached: true,
-      stdio: "ignore",
-    },
+    }),
   );
 
-  try {
+  await withProductionGuardResources(async ({ startProcess }) => {
+    startProcess(
+      "pnpm",
+      ["--filter", "@workspace/api-server", "run", "start"],
+      {
+        env: environment,
+        detached: true,
+        stdio: "ignore",
+      },
+    );
     const apiUrl = `http://127.0.0.1:${apiPort}`;
     await runProductionGuardStep("API server", () =>
       waitForHttp(`${apiUrl}/api/healthz`),
@@ -3085,7 +3209,8 @@ test("keeps provider fixture routes unavailable in a production API", async () =
       {
         operation: "parse-jd",
         body: {
-          jdText: "This parse fixture route must stay unavailable in production.",
+          jdText:
+            "This parse fixture route must stay unavailable in production.",
           fixtureMode: "success",
         },
       },
@@ -3135,9 +3260,7 @@ test("keeps provider fixture routes unavailable in a production API", async () =
         );
       });
     }
-  } finally {
-    await stopProcess(apiProcess);
-  }
+  });
 });
 
 test("does not render the provider fixture panel in a production frontend", async () => {
@@ -3157,62 +3280,51 @@ test("does not render the provider fixture panel in a production frontend", asyn
     ),
   );
 
-  const appProcess = spawn(
-    "pnpm",
-    ["--filter", "@workspace/resume-tailoring", "run", "serve"],
-    {
-      env: environment,
-      detached: true,
-      stdio: "ignore",
-    },
-  );
-  const browserProfile = await mkdtemp(join(tmpdir(), "production-fixture-browser-"));
-  let browser;
-  let client;
-  let sessionId;
-
-  try {
-    const appUrl = `http://127.0.0.1:${appPort}/`;
-    await runProductionGuardStep("frontend server", () =>
-      waitForHttp(appUrl),
-    );
-    await runProductionGuardStep(
-      "browser check",
-      async () => {
-        ({ browser, client, sessionId } = await launchBrowser(
-          appUrl,
-          browserProfile,
-        ));
-        await waitForTestId(client, sessionId, "textarea-resume");
+  await withProductionGuardResources(
+    async ({ startProcess, createBrowserProfile, registerBrowser }) => {
+      startProcess(
+        "pnpm",
+        ["--filter", "@workspace/resume-tailoring", "run", "serve"],
+        {
+          env: environment,
+          detached: true,
+          stdio: "ignore",
+        },
+      );
+      const browserProfile = await createBrowserProfile(
+        "production-fixture-browser",
+      );
+      const appUrl = `http://127.0.0.1:${appPort}/`;
+      await runProductionGuardStep("frontend server", () =>
+        waitForHttp(appUrl),
+      );
+      await runProductionGuardStep("browser check", async () => {
+        const browserSession = await launchBrowser(appUrl, browserProfile);
+        registerBrowser(browserSession);
+        await waitForTestId(
+          browserSession.client,
+          browserSession.sessionId,
+          "textarea-resume",
+        );
         assert.equal(
           await evaluate(
-            client,
-            sessionId,
+            browserSession.client,
+            browserSession.sessionId,
             `!document.querySelector('[data-testid="provider-fixture-panel"]')`,
           ),
           true,
         );
         assert.equal(
           await evaluate(
-            client,
-            sessionId,
+            browserSession.client,
+            browserSession.sessionId,
             `document.body.textContent.includes("Local provider fixture")`,
           ),
           false,
         );
-      },
-    );
-  } finally {
-    await client?.close();
-    await stopProcess(browser);
-    await stopProcess(appProcess);
-    await rm(browserProfile, {
-      recursive: true,
-      force: true,
-      maxRetries: 10,
-      retryDelay: 100,
-    });
-  }
+      });
+    },
+  );
 });
 
 test("connects a production frontend to the production API through its proxy", async () => {
@@ -3233,11 +3345,9 @@ test("connects a production frontend to the production API through its proxy", a
     VITE_DRAFTLINE_PROVIDER_FIXTURE: "1",
   };
   await runProductionGuardStep("API build", () =>
-    runCommand(
-      "pnpm",
-      ["--filter", "@workspace/api-server", "run", "build"],
-      { env: apiEnvironment },
-    ),
+    runCommand("pnpm", ["--filter", "@workspace/api-server", "run", "build"], {
+      env: apiEnvironment,
+    }),
   );
   await runProductionGuardStep("frontend build", () =>
     runCommand(
@@ -3247,55 +3357,51 @@ test("connects a production frontend to the production API through its proxy", a
     ),
   );
 
-  const apiProcess = spawn(
-    "pnpm",
-    ["--filter", "@workspace/api-server", "run", "start"],
-    {
-      env: apiEnvironment,
-      detached: true,
-      stdio: "ignore",
-    },
-  );
-  const appProcess = spawn(
-    "pnpm",
-    ["--filter", "@workspace/resume-tailoring", "run", "serve"],
-    {
-      env: appEnvironment,
-      detached: true,
-      stdio: "ignore",
-    },
-  );
-  const browserProfile = await mkdtemp(join(tmpdir(), "production-proxy-browser-"));
-  let browser;
-  let client;
-  let sessionId;
+  await withProductionGuardResources(
+    async ({ startProcess, createBrowserProfile, registerBrowser }) => {
+      startProcess(
+        "pnpm",
+        ["--filter", "@workspace/api-server", "run", "start"],
+        {
+          env: apiEnvironment,
+          detached: true,
+          stdio: "ignore",
+        },
+      );
+      startProcess(
+        "pnpm",
+        ["--filter", "@workspace/resume-tailoring", "run", "serve"],
+        {
+          env: appEnvironment,
+          detached: true,
+          stdio: "ignore",
+        },
+      );
+      const browserProfile = await createBrowserProfile(
+        "production-proxy-browser",
+      );
 
-  try {
-    const apiUrl = `http://127.0.0.1:${apiPort}`;
-    const appUrl = `http://127.0.0.1:${appPort}/`;
-    await runProductionGuardStep("API server", () =>
-      waitForHttp(`${apiUrl}/api/healthz`),
-    );
-    await runProductionGuardStep("frontend server", () =>
-      waitForHttp(appUrl),
-    );
-    await runProductionGuardStep(
-      "browser check",
-      async () => {
-        ({ browser, client, sessionId } = await launchBrowser(
-          appUrl,
-          browserProfile,
-        ));
+      const apiUrl = `http://127.0.0.1:${apiPort}`;
+      const appUrl = `http://127.0.0.1:${appPort}/`;
+      await runProductionGuardStep("API server", () =>
+        waitForHttp(`${apiUrl}/api/healthz`),
+      );
+      await runProductionGuardStep("frontend server", () =>
+        waitForHttp(appUrl),
+      );
+      await runProductionGuardStep("browser check", async () => {
+        const browserSession = await launchBrowser(appUrl, browserProfile);
+        registerBrowser(browserSession);
         await waitForTestIdText(
-          client,
-          sessionId,
+          browserSession.client,
+          browserSession.sessionId,
           "status-backend",
           "Backend Ready",
         );
 
         const proxiedResponses = await evaluate(
-          client,
-          sessionId,
+          browserSession.client,
+          browserSession.sessionId,
           `Promise.all([
           fetch("/api/healthz").then(async (response) => ({
             status: response.status,
@@ -3319,21 +3425,13 @@ test("connects a production frontend to the production API through its proxy", a
           body: { status: "ok" },
         });
         assert.equal(proxiedResponses[1].status, 404);
-        assert.doesNotMatch(proxiedResponses[1].body, /Fixture tailored resume/);
-      },
-    );
-  } finally {
-    await client?.close();
-    await stopProcess(browser);
-    await stopProcess(appProcess);
-    await stopProcess(apiProcess);
-    await rm(browserProfile, {
-      recursive: true,
-      force: true,
-      maxRetries: 10,
-      retryDelay: 100,
-    });
-  }
+        assert.doesNotMatch(
+          proxiedResponses[1].body,
+          /Fixture tailored resume/,
+        );
+      });
+    },
+  );
 });
 
 test("connects a mounted production frontend to the production API through its proxy", async () => {
@@ -3363,57 +3461,51 @@ test("connects a mounted production frontend to the production API through its p
     { env: appEnvironment },
   );
 
-  const apiProcess = spawn(
-    "pnpm",
-    ["--filter", "@workspace/api-server", "run", "start"],
-    {
-      env: apiEnvironment,
-      detached: true,
-      stdio: "ignore",
-    },
-  );
-  const appProcess = spawn(
-    "pnpm",
-    ["--filter", "@workspace/resume-tailoring", "run", "serve"],
-    {
-      env: appEnvironment,
-      detached: true,
-      stdio: "ignore",
-    },
-  );
-  const browserProfile = await mkdtemp(
-    join(tmpdir(), "mounted-production-proxy-browser-"),
-  );
-  let browser;
-  let client;
-  let sessionId;
+  await withProductionGuardResources(
+    async ({ startProcess, createBrowserProfile, registerBrowser }) => {
+      startProcess(
+        "pnpm",
+        ["--filter", "@workspace/api-server", "run", "start"],
+        {
+          env: apiEnvironment,
+          detached: true,
+          stdio: "ignore",
+        },
+      );
+      startProcess(
+        "pnpm",
+        ["--filter", "@workspace/resume-tailoring", "run", "serve"],
+        {
+          env: appEnvironment,
+          detached: true,
+          stdio: "ignore",
+        },
+      );
+      const browserProfile = await createBrowserProfile(
+        "mounted-production-proxy-browser",
+      );
 
-  try {
-    const apiUrl = `http://127.0.0.1:${apiPort}`;
-    const appUrl = `http://127.0.0.1:${appPort}${basePath}`;
-    await runProductionGuardStep("API server", () =>
-      waitForHttp(`${apiUrl}/api/healthz`),
-    );
-    await runProductionGuardStep("frontend server", () =>
-      waitForHttp(appUrl),
-    );
-    await runProductionGuardStep(
-      "browser check",
-      async () => {
-        ({ browser, client, sessionId } = await launchBrowser(
-          appUrl,
-          browserProfile,
-        ));
+      const apiUrl = `http://127.0.0.1:${apiPort}`;
+      const appUrl = `http://127.0.0.1:${appPort}${basePath}`;
+      await runProductionGuardStep("API server", () =>
+        waitForHttp(`${apiUrl}/api/healthz`),
+      );
+      await runProductionGuardStep("frontend server", () =>
+        waitForHttp(appUrl),
+      );
+      await runProductionGuardStep("browser check", async () => {
+        const browserSession = await launchBrowser(appUrl, browserProfile);
+        registerBrowser(browserSession);
         await waitForTestIdText(
-          client,
-          sessionId,
+          browserSession.client,
+          browserSession.sessionId,
           "status-backend",
           "Backend Ready",
         );
 
         const mountedHealth = await evaluate(
-          client,
-          sessionId,
+          browserSession.client,
+          browserSession.sessionId,
           `(async () => ({
             pathname: window.location.pathname,
             health: await fetch("/api/healthz").then(async (response) => ({
@@ -3427,20 +3519,9 @@ test("connects a mounted production frontend to the production API through its p
           status: 200,
           body: { status: "ok" },
         });
-      },
-    );
-  } finally {
-    await client?.close();
-    await stopProcess(browser);
-    await stopProcess(appProcess);
-    await stopProcess(apiProcess);
-    await rm(browserProfile, {
-      recursive: true,
-      force: true,
-      maxRetries: 10,
-      retryDelay: 100,
-    });
-  }
+      });
+    },
+  );
 });
 
 test("covers generation, ATS recovery, local association, and reload restoration", async () => {
@@ -3459,7 +3540,9 @@ test("covers generation, ATS recovery, local association, and reload restoration
       stdio: "ignore",
     },
   );
-  const browserProfile = await mkdtemp(join(tmpdir(), "generation-ats-browser-"));
+  const browserProfile = await mkdtemp(
+    join(tmpdir(), "generation-ats-browser-"),
+  );
   let browser;
   let client;
   let sessionId;
@@ -3554,17 +3637,19 @@ test("covers generation, ATS recovery, local association, and reload restoration
       `document.querySelector('[data-testid="select-active-profile"]')?.value`,
     );
     assert.equal(activeProfile, sourceRecords.profileId);
-    assert.deepEqual(
-      await readTextareas(client, sessionId),
-      {
-        resume: "Alex Candidate\nFrontend Engineer\nTypeScript and React",
-        jobDescription: "",
-      },
-    );
+    assert.deepEqual(await readTextareas(client, sessionId), {
+      resume: "Alex Candidate\nFrontend Engineer\nTypeScript and React",
+      jobDescription: "",
+    });
 
     const jobDescription =
       "Senior frontend engineer building reliable TypeScript and React products.";
-    await setTextarea(client, sessionId, "textarea-job-description", jobDescription);
+    await setTextarea(
+      client,
+      sessionId,
+      "textarea-job-description",
+      jobDescription,
+    );
     await clickTestId(client, sessionId, "button-parse-job-description");
     await waitForTestId(client, sessionId, "parsed-job-description");
     await waitForTestIdText(
@@ -3618,9 +3703,9 @@ test("covers generation, ATS recovery, local association, and reload restoration
       "Mock generation provider unavailable",
     );
     assert.equal(
-      (await evaluate(client, sessionId, "document.body.textContent"))?.includes(
-        RAW_UPSTREAM_PAYLOAD,
-      ),
+      (
+        await evaluate(client, sessionId, "document.body.textContent")
+      )?.includes(RAW_UPSTREAM_PAYLOAD),
       false,
     );
 
@@ -4079,7 +4164,11 @@ test("covers generation, ATS recovery, local association, and reload restoration
     );
     for (const format of exportFormats) {
       await clearDownloadedFiles(client, sessionId);
-      await clickTestId(client, sessionId, `button-export-coverLetter-${format}`);
+      await clickTestId(
+        client,
+        sessionId,
+        `button-export-coverLetter-${format}`,
+      );
       await waitForTestIdText(
         client,
         sessionId,
@@ -4264,9 +4353,15 @@ test("covers generation, ATS recovery, local association, and reload restoration
     await clickTestId(client, sessionId, "link-back-workspace");
     await waitForTestId(client, sessionId, "textarea-resume");
 
-    const workspaceBeforeGenerationDelete = await readTextareas(client, sessionId);
+    const workspaceBeforeGenerationDelete = await readTextareas(
+      client,
+      sessionId,
+    );
     assert.equal(workspaceBeforeGenerationDelete.resume, longContent);
-    assert.equal(workspaceBeforeGenerationDelete.jobDescription, jobDescription);
+    assert.equal(
+      workspaceBeforeGenerationDelete.jobDescription,
+      jobDescription,
+    );
 
     await clickTestId(client, sessionId, "link-library");
     await waitForTestId(client, sessionId, "button-new-profile");
@@ -4302,7 +4397,11 @@ test("covers generation, ATS recovery, local association, and reload restoration
     );
     await clickTestId(client, sessionId, "button-confirm-delete");
     await waitForMissingTestId(client, sessionId, "library-dialog");
-    await waitForMissingTestId(client, sessionId, generatedCoverLetterDeleteTestId);
+    await waitForMissingTestId(
+      client,
+      sessionId,
+      generatedCoverLetterDeleteTestId,
+    );
     await waitForTestId(
       client,
       sessionId,
@@ -4328,7 +4427,11 @@ test("covers generation, ATS recovery, local association, and reload restoration
     await waitForTestId(client, sessionId, "button-undo-generation-delete");
     await clickTestId(client, sessionId, "button-undo-generation-delete");
     await waitForTestId(client, sessionId, generatedResumeDeleteTestId);
-    await waitForMissingTestId(client, sessionId, "button-undo-generation-delete");
+    await waitForMissingTestId(
+      client,
+      sessionId,
+      "button-undo-generation-delete",
+    );
     assert.deepEqual(
       await evaluate(
         client,
@@ -4345,12 +4448,18 @@ test("covers generation, ATS recovery, local association, and reload restoration
 
     await clickTestId(client, sessionId, "link-back-workspace");
     await waitForTestId(client, sessionId, "textarea-resume");
-    assert.deepEqual(await readTextareas(client, sessionId), workspaceBeforeGenerationDelete);
+    assert.deepEqual(
+      await readTextareas(client, sessionId),
+      workspaceBeforeGenerationDelete,
+    );
     await reloadPage(client, sessionId, {
       resumeText: workspaceBeforeGenerationDelete.resume,
       jobDescriptionText: workspaceBeforeGenerationDelete.jobDescription,
     });
-    assert.deepEqual(await readTextareas(client, sessionId), workspaceBeforeGenerationDelete);
+    assert.deepEqual(
+      await readTextareas(client, sessionId),
+      workspaceBeforeGenerationDelete,
+    );
   } finally {
     await client?.close();
     await stopProcess(browser);
