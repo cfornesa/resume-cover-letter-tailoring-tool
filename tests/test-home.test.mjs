@@ -207,6 +207,27 @@ function extractProductionAssetUrls(documentHtml, documentUrl) {
   return [...new Set(assetUrls)];
 }
 
+function extractProductionCssAssetUrls(stylesheetCss, stylesheetUrl) {
+  const assetUrls = [];
+  const stylesheetOrigin = new URL(stylesheetUrl).origin;
+  const urlPattern =
+    /url\(\s*(?:"((?:\\.|[^"])*)"|'((?:\\.|[^'])*)'|([^)]*))\s*\)/gi;
+
+  for (const match of stylesheetCss.matchAll(urlPattern)) {
+    const value = (match[1] ?? match[2] ?? match[3] ?? "").trim();
+    if (!value || value.startsWith("#") || /^(?:blob|data):/i.test(value)) {
+      continue;
+    }
+
+    const assetUrl = new URL(value, stylesheetUrl);
+    if (assetUrl.origin === stylesheetOrigin) {
+      assetUrls.push(assetUrl.href);
+    }
+  }
+
+  return [...new Set(assetUrls)];
+}
+
 async function assertMountedProductionAssets(pageUrl, basePath) {
   let documentResponse;
   try {
@@ -239,6 +260,7 @@ async function assertMountedProductionAssets(pageUrl, basePath) {
     );
   }
 
+  const cssAssetUrls = [];
   for (const assetUrl of assetUrls) {
     let assetResponse;
     try {
@@ -256,6 +278,45 @@ async function assertMountedProductionAssets(pageUrl, basePath) {
       assetResponse.headers.get("content-type")?.split(";")[0],
       "text/html",
       `Mounted production asset ${assetUrl} returned the HTML fallback instead of its asset content.`,
+    );
+
+    if (
+      assetResponse.headers.get("content-type")?.split(";")[0].toLowerCase() ===
+      "text/css"
+    ) {
+      const stylesheetCss = await assetResponse.text();
+      cssAssetUrls.push(
+        ...extractProductionCssAssetUrls(stylesheetCss, assetUrl).map(
+          (cssAssetUrl) => ({ cssAssetUrl, stylesheetUrl: assetUrl }),
+        ),
+      );
+    }
+  }
+
+  for (const { cssAssetUrl, stylesheetUrl } of cssAssetUrls) {
+    assert.ok(
+      new URL(cssAssetUrl).pathname.startsWith(mountPrefix),
+      `Production CSS resource ${cssAssetUrl} referenced by ${stylesheetUrl} escapes the configured mount ${mountPrefix}.`,
+    );
+  }
+
+  for (const { cssAssetUrl, stylesheetUrl } of cssAssetUrls) {
+    let cssAssetResponse;
+    try {
+      cssAssetResponse = await fetch(cssAssetUrl);
+    } catch (error) {
+      throw new Error(
+        `Mounted CSS resource ${cssAssetUrl} referenced by ${stylesheetUrl} could not be requested: ${error.message}`,
+      );
+    }
+    assert.ok(
+      cssAssetResponse.ok,
+      `Mounted CSS resource ${cssAssetUrl} referenced by ${stylesheetUrl} returned HTTP ${cssAssetResponse.status}.`,
+    );
+    assert.notEqual(
+      cssAssetResponse.headers.get("content-type")?.split(";")[0],
+      "text/html",
+      `Mounted CSS resource ${cssAssetUrl} referenced by ${stylesheetUrl} returned the HTML fallback instead of its asset content.`,
     );
   }
 }

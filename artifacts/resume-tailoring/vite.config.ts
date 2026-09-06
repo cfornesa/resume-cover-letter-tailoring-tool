@@ -27,6 +27,8 @@ if (!basePath) {
   );
 }
 
+const base = basePath.endsWith('/') ? basePath : `${basePath}/`;
+
 const apiServerPort = process.env.API_SERVER_PORT;
 const apiProxy = apiServerPort
   ? {
@@ -37,7 +39,7 @@ const apiProxy = apiServerPort
   : undefined;
 
 export default defineConfig({
-  base: basePath,
+  base,
   plugins: [
     react(),
     tailwindcss(),
