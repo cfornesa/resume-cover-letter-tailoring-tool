@@ -3281,6 +3281,104 @@ test("connects a production frontend to the production API through its proxy", a
   }
 });
 
+test("connects a mounted production frontend to the production API through its proxy", async () => {
+  const apiPort = await getFreePort();
+  const appPort = await getFreePort();
+  const basePath = "/resume-tailoring/";
+  const apiEnvironment = {
+    ...process.env,
+    PORT: String(apiPort),
+    NODE_ENV: "production",
+  };
+  const appEnvironment = {
+    ...process.env,
+    BASE_PATH: basePath,
+    PORT: String(appPort),
+    API_SERVER_PORT: String(apiPort),
+    NODE_ENV: "production",
+  };
+  await runCommand(
+    "pnpm",
+    ["--filter", "@workspace/api-server", "run", "build"],
+    { env: apiEnvironment },
+  );
+  await runCommand(
+    "pnpm",
+    ["--filter", "@workspace/resume-tailoring", "run", "build"],
+    { env: appEnvironment },
+  );
+
+  const apiProcess = spawn(
+    "pnpm",
+    ["--filter", "@workspace/api-server", "run", "start"],
+    {
+      env: apiEnvironment,
+      detached: true,
+      stdio: "ignore",
+    },
+  );
+  const appProcess = spawn(
+    "pnpm",
+    ["--filter", "@workspace/resume-tailoring", "run", "serve"],
+    {
+      env: appEnvironment,
+      detached: true,
+      stdio: "ignore",
+    },
+  );
+  const browserProfile = await mkdtemp(
+    join(tmpdir(), "mounted-production-proxy-browser-"),
+  );
+  let browser;
+  let client;
+  let sessionId;
+
+  try {
+    const apiUrl = `http://127.0.0.1:${apiPort}`;
+    const appUrl = `http://127.0.0.1:${appPort}${basePath}`;
+    await waitForHttp(`${apiUrl}/api/healthz`);
+    await waitForHttp(appUrl);
+    ({ browser, client, sessionId } = await launchBrowser(
+      appUrl,
+      browserProfile,
+    ));
+    await waitForTestIdText(
+      client,
+      sessionId,
+      "status-backend",
+      "Backend Ready",
+    );
+
+    const mountedHealth = await evaluate(
+      client,
+      sessionId,
+      `(async () => ({
+        pathname: window.location.pathname,
+        health: await fetch("/api/healthz").then(async (response) => ({
+          status: response.status,
+          body: await response.json(),
+        })),
+      }))()`,
+    );
+    assert.equal(mountedHealth.pathname, basePath);
+    assert.deepEqual(mountedHealth.health, {
+      status: 200,
+      body: { status: "ok" },
+    });
+  } finally {
+    await client?.close();
+    await stopProcess(browser);
+    await stopProcess(appProcess);
+    await stopProcess(apiProcess);
+    await rm(browserProfile, {
+      recursive: true,
+      force: true,
+      maxRetries: 10,
+      retryDelay: 100,
+    });
+  }
+});
+
 test("covers generation, ATS recovery, local association, and reload restoration", async () => {
   const appPort = await getFreePort();
   const appProcess = spawn(
