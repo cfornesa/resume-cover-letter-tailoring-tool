@@ -1187,6 +1187,160 @@ test("gives a safe recovery step when browser storage quota is exhausted", async
   });
 });
 
+test("recovers a generated library result after a quota-shaped save failure", async () => {
+  const appPort = await getFreePort();
+  const appProcess = spawn(
+    "pnpm",
+    ["--filter", "@workspace/resume-tailoring", "run", "dev"],
+    {
+      env: {
+        ...process.env,
+        BASE_PATH: "/",
+        PORT: String(appPort),
+        NODE_ENV: "test",
+      },
+      detached: true,
+      stdio: "ignore",
+    },
+  );
+  const browserProfile = await mkdtemp(
+    join(tmpdir(), "generated-library-recovery-browser-"),
+  );
+  let browser;
+  let client;
+  let sessionId;
+
+  try {
+    const appUrl = `http://127.0.0.1:${appPort}/`;
+    await waitForHttp(appUrl);
+    ({ browser, client, sessionId } = await launchBrowser(
+      appUrl,
+      browserProfile,
+      storageRetryControllerDocumentScript,
+    ));
+
+    const sourceRecords = await seedSourceRecords(client, sessionId);
+    await reloadPage(client, sessionId);
+    await waitForTestId(client, sessionId, "select-active-profile");
+    await installProviderMock(client, sessionId);
+
+    await clickTestId(client, sessionId, "link-settings");
+    await waitForTestId(client, sessionId, "input-api-key");
+    await setControlValue(client, sessionId, "input-api-key", TEST_API_KEY);
+    await clickTestId(client, sessionId, "button-save-settings");
+    await waitForPageText(client, sessionId, "Provider settings saved");
+    await clickTestId(client, sessionId, "link-back-workspace");
+    await waitForTestId(client, sessionId, "button-parse-job-description");
+
+    assert.equal(
+      await evaluate(
+        client,
+        sessionId,
+        `document.querySelector('[data-testid="select-active-profile"]')?.value`,
+      ),
+      sourceRecords.profileId,
+    );
+
+    await setTextarea(
+      client,
+      sessionId,
+      "textarea-job-description",
+      "Senior frontend engineer building reliable TypeScript and React products.",
+    );
+    await clickTestId(client, sessionId, "button-parse-job-description");
+    await waitForTestId(client, sessionId, "parsed-job-description");
+    await waitForTestIdText(
+      client,
+      sessionId,
+      "job-description-feedback",
+      "parsed and saved",
+    );
+
+    await setStorageRetryMode(client, sessionId, "fail");
+    await clickTestId(client, sessionId, "button-generate-resume");
+    await waitForTestId(client, sessionId, "storage-recovery-alert");
+    await waitForTestIdText(
+      client,
+      sessionId,
+      "storage-recovery-alert",
+      "Retry save tailored resume",
+    );
+
+    const alertText = await evaluate(
+      client,
+      sessionId,
+      `document.querySelector('[data-testid="storage-recovery-alert"]')?.textContent`,
+    );
+    assert.match(
+      alertText,
+      /Your latest changes could not be saved because this browser’s storage is full\. Free space without clearing this site’s data, then retry\./,
+    );
+    assert.doesNotMatch(alertText, /Retry test storage failure/i);
+    assert.equal(
+      await evaluate(
+        client,
+        sessionId,
+        `document.querySelector('[data-testid="generation-feedback-resume"]')?.textContent`,
+      ),
+      "This draft could not be saved in this browser.",
+    );
+
+    await setStorageRetryMode(client, sessionId, "success");
+    await clickTestId(client, sessionId, "button-retry-draft-save");
+    await waitForMissingTestId(client, sessionId, "storage-recovery-alert");
+    await waitForTestIdText(
+      client,
+      sessionId,
+      "generation-feedback-resume",
+      "saved in this browser",
+    );
+    await clickTestId(client, sessionId, "link-library");
+    await waitForTestId(client, sessionId, "button-new-profile");
+    await clickTestId(client, sessionId, "library-tab-generations");
+    await waitForTestIdText(
+      client,
+      sessionId,
+      "library-tab-generations",
+      "Generated results (1)",
+    );
+    assert.equal(
+      await evaluate(
+        client,
+        sessionId,
+        `document.querySelector('#library-panel-generations')?.textContent.includes("Generated resume")`,
+      ),
+      true,
+      "the recovered generation should be visible in the saved library",
+    );
+
+    const savedRecords = await evaluate(
+      client,
+      sessionId,
+      `import("/src/lib/indexed-db.ts").then(async ({ createLocalStore }) => {
+        const store = createLocalStore();
+        return {
+          jobs: await store.listJobDescriptions(),
+          generations: await store.listGenerations(),
+        };
+      })`,
+    );
+    assert.equal(savedRecords.jobs.length, 1);
+    assert.equal(savedRecords.generations.length, 1);
+    assert.equal(savedRecords.generations[0].type, "resume");
+    assert.equal(savedRecords.generations[0].content, "Generated resume for Alex");
+  } finally {
+    await client?.close();
+    await stopProcess(browser);
+    await stopProcess(appProcess);
+    await rm(browserProfile, {
+      recursive: true,
+      force: true,
+      maxRetries: 10,
+      retryDelay: 100,
+    });
+  }
+});
+
 test("does not duplicate a resume when recovery is clicked repeatedly", async () => {
   const appPort = await getFreePort();
   const appProcess = spawn(
