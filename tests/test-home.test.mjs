@@ -2529,6 +2529,35 @@ test("runs provider flows through the local fixture route without credentials", 
       "87",
     );
 
+    await clickTestId(client, sessionId, "button-generate-coverLetter");
+    await waitForTestId(client, sessionId, "textarea-generated-coverLetter");
+    assert.equal(
+      await readGeneratedValue(client, sessionId, "coverLetter"),
+      "Fixture cover letter for Alex Candidate",
+    );
+    await waitForTestIdText(
+      client,
+      sessionId,
+      "generation-feedback-coverLetter",
+      "saved in this browser",
+    );
+    await clickTestId(client, sessionId, "button-analyze-ats-coverLetter");
+    await waitForTestId(client, sessionId, "ats-report");
+    await waitForTestIdText(
+      client,
+      sessionId,
+      "ats-feedback-coverLetter",
+      "analysis saved",
+    );
+    assert.equal(
+      await evaluate(
+        client,
+        sessionId,
+        `document.querySelector('[data-testid="ats-panel-coverLetter"] [role="progressbar"]')?.getAttribute("aria-valuenow")`,
+      ),
+      "87",
+    );
+
     await setSelectValue(
       client,
       sessionId,
@@ -2578,6 +2607,26 @@ test("runs provider flows through the local fixture route without credentials", 
       "Parsing canceled.",
     );
 
+    // Generated cover letters and their ATS reports must survive a real page
+    // reload, proving the fixture response was persisted through the normal
+    // local-storage path rather than only rendered in transient React state.
+    await reloadPage(client, sessionId, {
+      resumeText: "Alex Candidate\nFrontend Engineer\nTypeScript and React",
+      jobDescriptionText: jobDescription,
+    });
+    await waitForTestId(client, sessionId, "textarea-generated-resume");
+    await waitForTestId(client, sessionId, "textarea-generated-coverLetter");
+    assert.equal(
+      await readGeneratedValue(client, sessionId, "coverLetter"),
+      "Fixture cover letter for Alex Candidate",
+    );
+    await waitForTestIdText(
+      client,
+      sessionId,
+      "ats-panel-coverLetter",
+      "Saved locally",
+    );
+
     const requests = fixtureRequests.map((request) => {
       assert.equal(request.method, "POST");
       assert.ok(request.postData, "fixture requests should include a JSON body");
@@ -2613,10 +2662,31 @@ test("runs provider flows through the local fixture route without credentials", 
     assert.ok(
       requests.some(
         (request) =>
+          request.operation === "generate" &&
+          request.body.type === "coverLetter" &&
+          request.body.fixtureMode === "success" &&
+          request.body.apiKey === undefined &&
+          request.body.provider === undefined,
+      ),
+      "cover-letter generation should use the credential-free fixture route",
+    );
+    assert.ok(
+      requests.some(
+        (request) =>
           request.operation === "ats-check" &&
           request.body.fixtureMode === "success",
       ),
       "ATS analysis should use the fixture route",
+    );
+    assert.ok(
+      requests.some(
+        (request) =>
+          request.operation === "ats-check" &&
+          request.body.generatedContent ===
+            "Fixture cover letter for Alex Candidate" &&
+          request.body.fixtureMode === "success",
+      ),
+      "cover-letter ATS analysis should use the fixture route",
     );
     assert.ok(
       requests.some(
