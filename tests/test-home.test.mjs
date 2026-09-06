@@ -430,10 +430,12 @@ async function withProductionGuardResources(
     sessionId: undefined,
     browserProfile: undefined,
   };
-  const startProcess = (command, args, options) => {
-    const processHandle = spawn(command, args, options);
+  const registerProcess = (processHandle) => {
     resources.processes.push(processHandle);
     return processHandle;
+  };
+  const startProcess = (command, args, options) => {
+    return registerProcess(spawn(command, args, options));
   };
   const createProfile = async (prefix) => {
     resources.browserProfile = await createBrowserProfile(prefix);
@@ -448,6 +450,7 @@ async function withProductionGuardResources(
   try {
     return await operation({
       startProcess,
+      registerProcess,
       createBrowserProfile: createProfile,
       registerBrowser,
     });
@@ -610,6 +613,35 @@ test("cleans non-listening production guard processes when profile setup fails",
     processHandle.exitCode ?? processHandle.signalCode,
     null,
     "a process that never listened must still be stopped",
+  );
+});
+
+test("does not re-terminate signal-stopped services or hide the guard failure", async () => {
+  let terminationAttempts = 0;
+  const signalStoppedService = {
+    exitCode: null,
+    signalCode: "SIGTERM",
+    kill() {
+      terminationAttempts += 1;
+      throw new Error("service was already terminated");
+    },
+  };
+
+  await assert.rejects(
+    () =>
+      withProductionGuardResources(async ({ registerProcess }) => {
+        registerProcess(signalStoppedService);
+        throw new Error("frontend setup failed");
+      }),
+    (error) => {
+      assert.equal(error.message, "frontend setup failed");
+      return true;
+    },
+  );
+  assert.equal(
+    terminationAttempts,
+    0,
+    "a service terminated by signal must not be terminated a second time",
   );
 });
 
