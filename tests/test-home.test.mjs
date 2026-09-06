@@ -1293,6 +1293,24 @@ test("does not duplicate a resume when recovery is clicked repeatedly", async ()
       true,
       "the recovery banner must remain until the retry succeeds",
     );
+    assert.equal(
+      await evaluate(
+        client,
+        sessionId,
+        `document.querySelector('[data-testid="button-retry-draft-save"]')?.textContent`,
+      ),
+      "Retrying…",
+      "the recovery action should show that the retry is in progress",
+    );
+    assert.equal(
+      await evaluate(
+        client,
+        sessionId,
+        `document.querySelector('[data-testid="button-retry-draft-save"]')?.disabled`,
+      ),
+      true,
+      "the recovery action should be disabled while retrying",
+    );
 
     await releaseStorageRetry(client, sessionId);
     await waitForMissingTestId(client, sessionId, "storage-recovery-alert");

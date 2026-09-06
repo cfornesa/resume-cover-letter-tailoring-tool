@@ -187,6 +187,7 @@ function Home() {
   const [storageError, setStorageError] =
     useState<LocalStorageErrorKind | false>(false);
   const [storageRetryLabel, setStorageRetryLabel] = useState<string>();
+  const [storageRetryPending, setStorageRetryPending] = useState(false);
   const [draftConflict, setDraftConflict] = useState<WorkspaceDraft>();
   const [resumeFeedback, setResumeFeedback] = useState<{
     kind: 'success' | 'error';
@@ -272,6 +273,7 @@ function Home() {
     const inFlightRetry = storageRetryInFlightRef.current;
     if (inFlightRetry) return inFlightRetry;
 
+    setStorageRetryPending(true);
     const retry = (async () => {
       const action = storageRecoveryRef.current;
       try {
@@ -287,6 +289,7 @@ function Home() {
       if (storageRetryInFlightRef.current === retry) {
         storageRetryInFlightRef.current = null;
       }
+      setStorageRetryPending(false);
     }
   };
 
@@ -1631,9 +1634,12 @@ function Home() {
                 type="button"
                 data-testid="button-retry-draft-save"
                 onClick={() => void retryStorageOperation()}
+                disabled={storageRetryPending}
                 className="font-semibold underline underline-offset-4 transition hover:text-destructive/75"
               >
-                {storageRetryLabel ?? 'Retry save'}
+                {storageRetryPending
+                  ? 'Retrying…'
+                  : (storageRetryLabel ?? 'Retry save')}
               </button>
             </div>
           )}
