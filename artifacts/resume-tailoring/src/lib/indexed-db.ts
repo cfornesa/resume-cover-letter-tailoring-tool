@@ -709,9 +709,9 @@ export function createLocalStore(options: LocalStoreOptions = {}): LocalStore {
         }
         if (
           options?.expectedRecord &&
-          !recordsMatch(existing, options.expectedRecord)
+          !recordsMatch(existing as LibraryRecord, options.expectedRecord)
         ) {
-          failure = new LibraryRecordConflictError(existing);
+          failure = new LibraryRecordConflictError(existing as LibraryRecord);
           return;
         }
         updated = build(existing);

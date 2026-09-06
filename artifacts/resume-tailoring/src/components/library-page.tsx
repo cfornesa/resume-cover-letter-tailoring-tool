@@ -67,6 +67,12 @@ type DeleteTarget =
   | undefined;
 
 const GENERATION_UNDO_TIMEOUT_MS = 10_000;
+const MAX_GENERATION_UNDO_ENTRIES = 5;
+
+type GenerationUndoEntry = {
+  generation: Generation;
+  expiresAt: number;
+};
 
 const emptyProfile: ProfileFormState = {
   name: '',
@@ -525,32 +531,47 @@ export function LibraryPage() {
   const [profileForm, setProfileForm] = useState<Profile | null | undefined>(undefined);
   const [resumeForm, setResumeForm] = useState<Resume | null | undefined>(undefined);
   const [deleteTarget, setDeleteTarget] = useState<DeleteTarget>();
-  const [undoGeneration, setUndoGeneration] = useState<Generation>();
-  const [undoingGeneration, setUndoingGeneration] = useState(false);
-  const undoTimeoutRef = useRef<ReturnType<typeof setTimeout>>();
+  const [undoGenerations, setUndoGenerations] = useState<GenerationUndoEntry[]>([]);
+  const [undoingGenerationId, setUndoingGenerationId] = useState<string>();
+  const undoTimeoutsRef = useRef(new Map<string, ReturnType<typeof setTimeout>>());
 
   const profileById = useMemo(() => new Map(profiles.map((profile) => [profile.id, profile])), [profiles]);
   const jobById = useMemo(() => new Map(jobs.map((job) => [job.id, job])), [jobs]);
 
   useEffect(() => () => {
-    if (undoTimeoutRef.current) clearTimeout(undoTimeoutRef.current);
+    for (const timeout of undoTimeoutsRef.current.values()) clearTimeout(timeout);
+    undoTimeoutsRef.current.clear();
   }, []);
 
-  const expireGenerationUndo = () => {
-    if (undoTimeoutRef.current) clearTimeout(undoTimeoutRef.current);
-    undoTimeoutRef.current = undefined;
-    setUndoGeneration(undefined);
-    setUndoingGeneration(false);
+  const expireGenerationUndo = (generationId: string) => {
+    const timeout = undoTimeoutsRef.current.get(generationId);
+    if (timeout) clearTimeout(timeout);
+    undoTimeoutsRef.current.delete(generationId);
+    setUndoGenerations((entries) =>
+      entries.filter((entry) => entry.generation.id !== generationId),
+    );
+    setUndoingGenerationId((currentId) =>
+      currentId === generationId ? undefined : currentId,
+    );
   };
 
   const offerGenerationUndo = (generation: Generation) => {
-    if (undoTimeoutRef.current) clearTimeout(undoTimeoutRef.current);
-    setUndoGeneration(generation);
-    setUndoingGeneration(false);
-    undoTimeoutRef.current = setTimeout(() => {
-      undoTimeoutRef.current = undefined;
-      setUndoGeneration(undefined);
+    expireGenerationUndo(generation.id);
+    const expiresAt = Date.now() + GENERATION_UNDO_TIMEOUT_MS;
+    setUndoGenerations((entries) => [
+      { generation, expiresAt },
+      ...entries.filter((entry) => entry.generation.id !== generation.id),
+    ].slice(0, MAX_GENERATION_UNDO_ENTRIES));
+    const timeout = setTimeout(() => {
+      undoTimeoutsRef.current.delete(generation.id);
+      setUndoGenerations((entries) =>
+        entries.filter(
+          (entry) =>
+            entry.generation.id !== generation.id || entry.expiresAt > Date.now(),
+        ),
+      );
     }, GENERATION_UNDO_TIMEOUT_MS);
+    undoTimeoutsRef.current.set(generation.id, timeout);
   };
 
   const refresh = useCallback(async () => {
@@ -669,16 +690,22 @@ export function LibraryPage() {
     }
   };
 
-  const undoDeletedGeneration = async () => {
-    if (!undoGeneration || undoingGeneration) return;
-    const generation = undoGeneration;
-    setUndoingGeneration(true);
+  const undoDeletedGeneration = async (generationId: string) => {
+    if (undoingGenerationId) return;
+    const entry = undoGenerations.find(
+      (candidate) => candidate.generation.id === generationId,
+    );
+    if (!entry || entry.expiresAt <= Date.now()) {
+      expireGenerationUndo(generationId);
+      return;
+    }
+    setUndoingGenerationId(generationId);
     try {
-      await restoreGeneration(generation);
-      expireGenerationUndo();
+      await restoreGeneration(entry.generation);
+      expireGenerationUndo(generationId);
       await refresh();
     } catch (caught) {
-      setUndoingGeneration(false);
+      setUndoingGenerationId(undefined);
       setError(caught instanceof Error ? caught.message : 'The generated result could not be restored.');
     }
   };
@@ -730,12 +757,22 @@ export function LibraryPage() {
         </section>
 
         {error && <div role="alert" className="mt-5 rounded-xl border border-destructive/20 bg-destructive/5 px-4 py-3 text-sm text-destructive">{error}</div>}
-        {undoGeneration && (
-          <div role="status" aria-live="polite" className="mt-5 flex flex-col gap-3 rounded-xl border border-primary/20 bg-primary/5 px-4 py-3 text-sm text-foreground sm:flex-row sm:items-center sm:justify-between">
-            <p>Generated result deleted. You can undo this for a few seconds.</p>
-            <button type="button" data-testid="button-undo-generation-delete" onClick={() => void undoDeletedGeneration()} disabled={undoingGeneration} className="library-button library-button-small self-start sm:self-auto">
-              {undoingGeneration ? 'Restoring…' : 'Undo deletion'}
-            </button>
+        {undoGenerations.length > 0 && (
+          <div role="status" aria-live="polite" className="mt-5 grid gap-3 rounded-xl border border-primary/20 bg-primary/5 px-4 py-3 text-sm text-foreground">
+            <p>Generated results deleted recently. You can undo each deletion for a few seconds.</p>
+            <div className="grid gap-2">
+              {undoGenerations.map(({ generation }) => {
+                const isUndoing = undoingGenerationId === generation.id;
+                return (
+                  <div key={generation.id} className="flex flex-col gap-2 rounded-lg border border-primary/15 bg-background/50 px-3 py-2 sm:flex-row sm:items-center sm:justify-between">
+                    <span>{generation.type === 'coverLetter' ? 'Cover letter' : 'Tailored resume'} · {dateLabel(generation.createdAt)}</span>
+                    <button type="button" data-testid={undoGenerations.length === 1 ? 'button-undo-generation-delete' : `button-undo-generation-delete-${generation.id}`} onClick={() => void undoDeletedGeneration(generation.id)} disabled={Boolean(undoingGenerationId)} className="library-button library-button-small self-start sm:self-auto">
+                      {isUndoing ? 'Restoring…' : 'Undo deletion'}
+                    </button>
+                  </div>
+                );
+              })}
+            </div>
           </div>
         )}
 

@@ -2706,8 +2706,26 @@ test("covers generation, ATS recovery, local association, and reload restoration
       )`,
     );
     assert.ok(generatedResumeId);
+    const generatedCoverLetter = await evaluate(
+      client,
+      sessionId,
+      `import("/src/lib/indexed-db.ts").then(async ({ createLocalStore }) =>
+        (await createLocalStore().listGenerations()).find(({ type }) => type === "coverLetter")
+      )`,
+    );
+    assert.ok(generatedCoverLetter?.id);
+    const generatedRecordsBeforeDelete = await evaluate(
+      client,
+      sessionId,
+      `import("/src/lib/indexed-db.ts").then(async ({ createLocalStore }) =>
+        (await createLocalStore().listGenerations()).filter(({ id }) =>
+          [${JSON.stringify(generatedResumeId)}, ${JSON.stringify(generatedCoverLetter.id)}].includes(id)
+        ).sort((left, right) => left.id.localeCompare(right.id))
+      )`,
+    );
     const generatedResumeUseTestId = `button-use-generation-${generatedResumeId}`;
     const generatedResumeDeleteTestId = `button-delete-generation-${generatedResumeId}`;
+    const generatedCoverLetterDeleteTestId = `button-delete-generation-${generatedCoverLetter.id}`;
     await waitForTestId(client, sessionId, generatedResumeUseTestId);
     await clickTestId(client, sessionId, generatedResumeUseTestId);
     await waitForTestId(client, sessionId, "link-back-workspace");
@@ -2740,6 +2758,57 @@ test("covers generation, ATS recovery, local association, and reload restoration
       ),
       true,
       "deleting one generated result must keep the other saved result",
+    );
+
+    await waitForTestId(client, sessionId, generatedCoverLetterDeleteTestId);
+    await clickTestId(client, sessionId, generatedCoverLetterDeleteTestId);
+    await waitForTestIdText(
+      client,
+      sessionId,
+      "library-dialog",
+      "This removes only this generated result",
+    );
+    await clickTestId(client, sessionId, "button-confirm-delete");
+    await waitForMissingTestId(client, sessionId, "library-dialog");
+    await waitForMissingTestId(client, sessionId, generatedCoverLetterDeleteTestId);
+    await waitForTestId(
+      client,
+      sessionId,
+      `button-undo-generation-delete-${generatedResumeId}`,
+    );
+    await waitForTestId(
+      client,
+      sessionId,
+      `button-undo-generation-delete-${generatedCoverLetter.id}`,
+    );
+
+    await clickTestId(
+      client,
+      sessionId,
+      `button-undo-generation-delete-${generatedCoverLetter.id}`,
+    );
+    await waitForTestId(client, sessionId, generatedCoverLetterDeleteTestId);
+    await waitForMissingTestId(
+      client,
+      sessionId,
+      `button-undo-generation-delete-${generatedCoverLetter.id}`,
+    );
+    await waitForTestId(client, sessionId, "button-undo-generation-delete");
+    await clickTestId(client, sessionId, "button-undo-generation-delete");
+    await waitForTestId(client, sessionId, generatedResumeDeleteTestId);
+    await waitForMissingTestId(client, sessionId, "button-undo-generation-delete");
+    assert.deepEqual(
+      await evaluate(
+        client,
+        sessionId,
+        `import("/src/lib/indexed-db.ts").then(async ({ createLocalStore }) =>
+          (await createLocalStore().listGenerations()).filter(({ id }) =>
+            [${JSON.stringify(generatedResumeId)}, ${JSON.stringify(generatedCoverLetter.id)}].includes(id)
+          ).sort((left, right) => left.id.localeCompare(right.id))
+        )`,
+      ),
+      generatedRecordsBeforeDelete,
+      "undo must restore both generated records with their original metadata",
     );
 
     await clickTestId(client, sessionId, "link-back-workspace");
