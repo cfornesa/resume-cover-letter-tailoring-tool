@@ -97,6 +97,100 @@ async function waitForHttp(url, timeout = 15_000) {
   throw lastError ?? new Error(`Timed out waiting for ${url}.`);
 }
 
+function extractProductionAssetUrls(documentHtml, documentUrl) {
+  const assetUrls = [];
+  const resourceTagPattern =
+    /<(script|link|img|source|video|audio|track)\b[^>]*>/gi;
+  const attributePattern =
+    /\b(?:src|href|poster|srcset)\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s>]+))/gi;
+  const documentOrigin = new URL(documentUrl).origin;
+
+  for (const tagMatch of documentHtml.matchAll(resourceTagPattern)) {
+    const tag = tagMatch[0];
+    for (const attributeMatch of tag.matchAll(attributePattern)) {
+      const rawValue =
+        attributeMatch[1] ?? attributeMatch[2] ?? attributeMatch[3] ?? "";
+      const values =
+        attributeMatch[0].toLowerCase().startsWith("srcset")
+          ? rawValue
+              .split(",")
+              .map((candidate) => candidate.trim().split(/\s+/)[0])
+              .filter(Boolean)
+          : [rawValue.trim()];
+
+      for (const value of values) {
+        if (
+          !value ||
+          value.startsWith("#") ||
+          value.startsWith("data:") ||
+          value.startsWith("blob:")
+        ) {
+          continue;
+        }
+        const assetUrl = new URL(value, documentUrl);
+        if (assetUrl.origin === documentOrigin) {
+          assetUrls.push(assetUrl.href);
+        }
+      }
+    }
+  }
+
+  return [...new Set(assetUrls)];
+}
+
+async function assertMountedProductionAssets(pageUrl, basePath) {
+  let documentResponse;
+  try {
+    documentResponse = await fetch(pageUrl);
+  } catch (error) {
+    throw new Error(
+      `Could not fetch mounted production HTML at ${pageUrl}: ${error.message}`,
+    );
+  }
+  assert.ok(
+    documentResponse.ok,
+    `Mounted production HTML at ${pageUrl} returned HTTP ${documentResponse.status}.`,
+  );
+
+  const documentHtml = await documentResponse.text();
+  const assetUrls = extractProductionAssetUrls(documentHtml, pageUrl);
+  assert.ok(
+    assetUrls.length > 0,
+    `No local production assets were found in the HTML served at ${pageUrl}.`,
+  );
+
+  const mountPrefix = new URL(
+    basePath.endsWith("/") ? basePath : `${basePath}/`,
+    pageUrl,
+  ).pathname;
+  for (const assetUrl of assetUrls) {
+    assert.ok(
+      new URL(assetUrl).pathname.startsWith(mountPrefix),
+      `Production asset ${assetUrl} escapes the configured mount ${mountPrefix}.`,
+    );
+  }
+
+  for (const assetUrl of assetUrls) {
+    let assetResponse;
+    try {
+      assetResponse = await fetch(assetUrl);
+    } catch (error) {
+      throw new Error(
+        `Mounted production asset ${assetUrl} could not be requested: ${error.message}`,
+      );
+    }
+    assert.ok(
+      assetResponse.ok,
+      `Mounted production asset ${assetUrl} returned HTTP ${assetResponse.status}.`,
+    );
+    assert.notEqual(
+      assetResponse.headers.get("content-type")?.split(";")[0],
+      "text/html",
+      `Mounted production asset ${assetUrl} returned the HTML fallback instead of its asset content.`,
+    );
+  }
+}
+
 async function stopProcess(processHandle) {
   if (
     !processHandle ||
@@ -3434,7 +3528,7 @@ test("connects a production frontend to the production API through its proxy", a
   );
 });
 
-test("keeps mounted nested routes working after a production browser refresh", async () => {
+test("keeps mounted routes and every production asset working after a refresh", async () => {
   const apiPort = await getFreePort();
   const appPort = await getFreePort();
   const basePath = "/resume-tailoring/";
@@ -3494,6 +3588,7 @@ test("keeps mounted nested routes working after a production browser refresh", a
       await runProductionGuardStep("frontend server", () =>
         waitForHttp(appUrl),
       );
+      await assertMountedProductionAssets(appUrl, basePath);
       await runProductionGuardStep("browser check", async () => {
         // Open the supported route directly so this covers the server fallback
         // as well as client-side routing below a non-root Vite base.
