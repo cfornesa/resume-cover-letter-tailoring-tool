@@ -56,16 +56,30 @@ async function handleParse(
   adapter: ProviderFixtureAdapter,
 ): Promise<void> {
   const requestId = requestIdFor(request);
-  const parsedRequest = ProviderFixtureParseRequestSchema.safeParse(request.body);
+  const parsedRequest = ProviderFixtureParseRequestSchema.safeParse(
+    request.body,
+  );
   if (!parsedRequest.success) {
-    sendSafeError(response, 400, "validation_error", SAFE_MESSAGES.invalidRequest, requestId);
+    sendSafeError(
+      response,
+      400,
+      "validation_error",
+      SAFE_MESSAGES.invalidRequest,
+      requestId,
+    );
     return;
   }
   try {
     const result = await adapter.parseJobDescription(parsedRequest.data);
     const parsedResponse = ParseJobDescriptionResponseSchema.safeParse(result);
     if (!parsedResponse.success) {
-      sendSafeError(response, 502, "provider_error", SAFE_MESSAGES.invalidProviderResponse, requestId);
+      sendSafeError(
+        response,
+        502,
+        "provider_error",
+        SAFE_MESSAGES.invalidProviderResponse,
+        requestId,
+      );
       return;
     }
     response.json(parsedResponse.data);
@@ -80,16 +94,30 @@ async function handleGenerate(
   adapter: ProviderFixtureAdapter,
 ): Promise<void> {
   const requestId = requestIdFor(request);
-  const parsedRequest = ProviderFixtureGenerateRequestSchema.safeParse(request.body);
+  const parsedRequest = ProviderFixtureGenerateRequestSchema.safeParse(
+    request.body,
+  );
   if (!parsedRequest.success) {
-    sendSafeError(response, 400, "validation_error", SAFE_MESSAGES.invalidRequest, requestId);
+    sendSafeError(
+      response,
+      400,
+      "validation_error",
+      SAFE_MESSAGES.invalidRequest,
+      requestId,
+    );
     return;
   }
   try {
     const result = await adapter.generate(parsedRequest.data);
     const parsedResponse = GenerateResponseSchema.safeParse(result);
     if (!parsedResponse.success) {
-      sendSafeError(response, 502, "provider_error", SAFE_MESSAGES.invalidProviderResponse, requestId);
+      sendSafeError(
+        response,
+        502,
+        "provider_error",
+        SAFE_MESSAGES.invalidProviderResponse,
+        requestId,
+      );
       return;
     }
     response.json(parsedResponse.data);
@@ -104,16 +132,30 @@ async function handleAts(
   adapter: ProviderFixtureAdapter,
 ): Promise<void> {
   const requestId = requestIdFor(request);
-  const parsedRequest = ProviderFixtureAtsCheckRequestSchema.safeParse(request.body);
+  const parsedRequest = ProviderFixtureAtsCheckRequestSchema.safeParse(
+    request.body,
+  );
   if (!parsedRequest.success) {
-    sendSafeError(response, 400, "validation_error", SAFE_MESSAGES.invalidRequest, requestId);
+    sendSafeError(
+      response,
+      400,
+      "validation_error",
+      SAFE_MESSAGES.invalidRequest,
+      requestId,
+    );
     return;
   }
   try {
     const result = await adapter.checkAts(parsedRequest.data);
     const parsedResponse = AtsCheckResponseSchema.safeParse(result);
     if (!parsedResponse.success) {
-      sendSafeError(response, 502, "provider_error", SAFE_MESSAGES.invalidProviderResponse, requestId);
+      sendSafeError(
+        response,
+        502,
+        "provider_error",
+        SAFE_MESSAGES.invalidProviderResponse,
+        requestId,
+      );
       return;
     }
     response.json(parsedResponse.data);
@@ -140,6 +182,8 @@ const PROVIDER_FIXTURE_ROUTES = [
   { operation: "ats-check", handler: handleAts },
 ] as const;
 
-export const PROVIDER_FIXTURE_OPERATIONS = PROVIDER_FIXTURE_ROUTES.map(
-  ({ operation }) => operation,
-);
+export type ProviderFixtureOperation =
+  (typeof PROVIDER_FIXTURE_ROUTES)[number]["operation"];
+
+export const PROVIDER_FIXTURE_OPERATIONS: ProviderFixtureOperation[] =
+  PROVIDER_FIXTURE_ROUTES.map(({ operation }) => operation);

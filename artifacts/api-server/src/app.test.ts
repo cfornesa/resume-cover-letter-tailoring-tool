@@ -1,13 +1,13 @@
 import assert from "node:assert/strict";
-import {
-  createServer,
-  type IncomingMessage,
-  type Server,
-} from "node:http";
+import { createServer, type IncomingMessage, type Server } from "node:http";
 import test from "node:test";
 import { createApp } from "./app";
 import { createProductRouter } from "./routes/product";
-import { createProviderFixtureRouter } from "./routes/provider-fixture";
+import {
+  createProviderFixtureRouter,
+  PROVIDER_FIXTURE_OPERATIONS,
+  type ProviderFixtureOperation,
+} from "./routes/provider-fixture";
 import {
   createDeterministicTestAdapter,
   createProviderFixtureAdapter,
@@ -77,91 +77,104 @@ test("keeps health behavior and correlates requests", async () => {
   });
 });
 
-test("runs the opt-in provider fixture without credentials and keeps failures safe", async () => {
+type ProviderFixtureTestCase = {
+  request: Record<string, unknown>;
+  expectedResponse: Record<string, unknown>;
+};
+
+const fixtureProfile = {
+  id: "fixture-profile",
+  name: "Fixture Candidate",
+  skills: ["TypeScript"],
+  workHistory: [],
+  achievements: [],
+  education: [],
+  createdAt: "2026-09-05T12:00:00.000Z",
+  updatedAt: "2026-09-05T12:00:00.000Z",
+};
+
+const fixtureParsedJobDescription = {
+  requiredKeywords: ["TypeScript", "React", "Kubernetes"],
+  preferredKeywords: ["GraphQL"],
+  industry: "Technology",
+  seniorityLevel: "Senior",
+};
+
+const providerFixtureTestCases: Record<
+  ProviderFixtureOperation,
+  ProviderFixtureTestCase
+> = {
+  "parse-jd": {
+    request: {
+      jdText: "Private fixture job description.",
+    },
+    expectedResponse: fixtureParsedJobDescription,
+  },
+  generate: {
+    request: {
+      type: "resume",
+      profile: fixtureProfile,
+      resumeText: "Private fixture resume source.",
+      parsedJD: fixtureParsedJobDescription,
+    },
+    expectedResponse: {
+      type: "resume",
+      content: "Fixture tailored resume for Alex Candidate",
+    },
+  },
+  "ats-check": {
+    request: {
+      generatedContent: "Private fixture generated content.",
+      parsedJD: fixtureParsedJobDescription,
+    },
+    expectedResponse: {
+      matchScore: 87,
+      missingCritical: ["Kubernetes"],
+      missingPreferred: ["GraphQL"],
+      inferredIndustryGaps: ["Fintech"],
+    },
+  },
+};
+
+test("runs every opt-in provider fixture operation without credentials and keeps failures safe", async () => {
   const adapter = createProviderFixtureAdapter();
   await withServer(
     createServer(createApp(createProviderFixtureRouter(adapter))),
     async (baseUrl) => {
-      const success = await post(
-        baseUrl,
-        "/api/provider-fixture/parse-jd",
-        JSON.stringify({
-          jdText: "Build reliable systems.",
-          fixtureMode: "success",
-        }),
-      );
-      assert.equal(success.status, 200);
-      assert.deepEqual(JSON.parse(success.body), {
-        requiredKeywords: ["TypeScript", "React", "Kubernetes"],
-        preferredKeywords: ["GraphQL"],
-        industry: "Technology",
-        seniorityLevel: "Senior",
-      });
-      assert.doesNotMatch(success.body, /apiKey|credential/);
-
-      const profile = {
-        id: "fixture-profile",
-        name: "Fixture Candidate",
-        skills: ["TypeScript"],
-        workHistory: [],
-        achievements: [],
-        education: [],
-        createdAt: "2026-09-05T12:00:00.000Z",
-        updatedAt: "2026-09-05T12:00:00.000Z",
-      };
-      const generated = await post(
-        baseUrl,
-        "/api/provider-fixture/generate",
-        JSON.stringify({
-          type: "resume",
-          profile,
-          resumeText: "Fixture resume source.",
-          parsedJD: JSON.parse(success.body),
-          fixtureMode: "success",
-        }),
-      );
-      assert.equal(generated.status, 200);
-      assert.deepEqual(JSON.parse(generated.body), {
-        type: "resume",
-        content: "Fixture tailored resume for Alex Candidate",
-      });
-
-      const ats = await post(
-        baseUrl,
-        "/api/provider-fixture/ats-check",
-        JSON.stringify({
-          generatedContent: "Fixture tailored resume for Alex Candidate",
-          parsedJD: JSON.parse(success.body),
-          fixtureMode: "success",
-        }),
-      );
-      assert.equal(ats.status, 200);
-      assert.deepEqual(JSON.parse(ats.body), {
-        matchScore: 87,
-        missingCritical: ["Kubernetes"],
-        missingPreferred: ["GraphQL"],
-        inferredIndustryGaps: ["Fintech"],
-      });
-
-      for (const fixtureMode of ["retryable-error", "malformed-response"] as const) {
-        const failure = await post(
+      for (const operation of PROVIDER_FIXTURE_OPERATIONS) {
+        const testCase = providerFixtureTestCases[operation];
+        const success = await post(
           baseUrl,
-          "/api/provider-fixture/parse-jd",
-          JSON.stringify({
-            jdText: "Private job description text.",
-            fixtureMode,
-          }),
+          `/api/provider-fixture/${operation}`,
+          JSON.stringify({ ...testCase.request, fixtureMode: "success" }),
         );
-        assert.equal(failure.status, 502);
-        const failureError = JSON.parse(failure.body).error;
-        assert.equal(failureError.code, "provider_error");
-        assert.equal(
-          failureError.message,
-          fixtureMode === "malformed-response"
-            ? "The provider returned an invalid response."
-            : "The provider request failed.",
-        );
-        assert.doesNotMatch(failure.body, /Private job description text|apiKey|credential/);
+        assert.equal(success.status, 200);
+        assert.deepEqual(JSON.parse(success.body), testCase.expectedResponse);
+        assert.doesNotMatch(success.body, /apiKey|credential/);
+
+        for (const fixtureMode of [
+          "retryable-error",
+          "malformed-response",
+        ] as const) {
+          const failure = await post(
+            baseUrl,
+            `/api/provider-fixture/${operation}`,
+            JSON.stringify({ ...testCase.request, fixtureMode }),
+          );
+          assert.equal(failure.status, 502);
+          const failureError = JSON.parse(failure.body).error;
+          assert.equal(failureError.code, "provider_error");
+          assert.equal(
+            failureError.message,
+            fixtureMode === "malformed-response"
+              ? "The provider returned an invalid response."
+              : "The provider request failed.",
+          );
+          assert.doesNotMatch(
+            failure.body,
+            /Private fixture job description|Private fixture resume|Private fixture generated|apiKey|credential/,
+          );
+        }
       }
 
       const credentialAttempt = await post(
@@ -422,7 +435,10 @@ test("maps invalid ATS provider output and provider failures to safe errors", as
         JSON.stringify(request),
       );
       assert.equal(invalidResponse.status, 502);
-      assert.doesNotMatch(invalidResponse.body, /101|secret-request-credential/);
+      assert.doesNotMatch(
+        invalidResponse.body,
+        /101|secret-request-credential/,
+      );
     },
   );
 
