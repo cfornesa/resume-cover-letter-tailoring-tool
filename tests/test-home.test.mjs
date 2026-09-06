@@ -544,6 +544,46 @@ async function waitForProcessExit(processHandle) {
 }
 
 describe("production guard privacy", () => {
+test("publishes safe category summaries for production guard matrix jobs", async () => {
+  const workflow = await readFile(
+    new URL("../.github/workflows/github-parity.yml", import.meta.url),
+    "utf8",
+  );
+  const categories = [
+    ...workflow.matchAll(
+      /^\s+- suite: .+\n\s+category: (.+)\n\s+pattern:/gm,
+    ),
+  ].map((match) => match[1]);
+
+  assert.deepEqual(categories, [
+    "privacy/safety",
+    "stage behavior",
+    "stage behavior",
+    "stage behavior",
+    "stage behavior",
+  ]);
+  assert.match(
+    workflow,
+    /name: Production guard \(\$\{\{ matrix\.category \}\}: \$\{\{ matrix\.suite \}\}\)/,
+  );
+
+  const summaryStart = workflow.indexOf(
+    "      - name: Publish production guard summary",
+  );
+  assert.notEqual(summaryStart, -1);
+  const summary = workflow.slice(summaryStart, workflow.indexOf("\n\n  parity:", summaryStart));
+
+  assert.match(summary, /if: always\(\)/);
+  assert.match(summary, /GUARD_CATEGORY: \$\{\{ matrix\.category \}\}/);
+  assert.match(summary, /GUARD_SUITE: \$\{\{ matrix\.suite \}\}/);
+  assert.match(summary, /GUARD_RESULT: \$\{\{ job\.status \}\}/);
+  assert.match(summary, /\*\*Category:\*\* %s/);
+  assert.match(summary, /\*\*Suite:\*\* %s/);
+  assert.match(summary, /\*\*Result:\*\* %s/);
+  assert.doesNotMatch(summary, /\$\{\{\s*(?:steps|runner|github\.event)\./);
+  assert.doesNotMatch(summary, /(?:stdout|stderr|diagnostic|error output)/i);
+});
+
 test("cleans non-listening production guard processes when profile setup fails", async () => {
   let processHandle;
   await assert.rejects(

@@ -14,7 +14,7 @@ permissions:
 
 jobs:
   production-guard:
-    name: Production guard (${{ matrix.suite }})
+    name: Production guard (${{ matrix.category }}: ${{ matrix.suite }})
     runs-on: ubuntu-latest
     timeout-minutes: 15
     strategy:
@@ -22,14 +22,19 @@ jobs:
       matrix:
         include:
           - suite: privacy
+            category: privacy/safety
             pattern: "^production guard privacy$"
           - suite: API fixture isolation
+            category: stage behavior
             pattern: "^production guard stages keeps provider fixture routes unavailable in a production API$"
           - suite: frontend fixture isolation
+            category: stage behavior
             pattern: "^production guard stages does not render the provider fixture panel in a production frontend$"
           - suite: frontend proxy
+            category: stage behavior
             pattern: "^production guard stages connects a production frontend to the production API through its proxy$"
           - suite: mounted routes and assets
+            category: stage behavior
             pattern: "^production guard stages keeps mounted routes and every production asset working after a refresh$"
     steps:
       - name: Check out the revision being validated
@@ -53,6 +58,16 @@ jobs:
 
       - name: Verify production guard ${{ matrix.suite }}
         run: pnpm --filter @workspace/resume-tailoring exec tsx --test --test-reporter=spec --test-name-pattern="${{ matrix.pattern }}" ../../tests/test-home.test.mjs
+
+      - name: Publish production guard summary
+        if: always()
+        env:
+          GUARD_CATEGORY: ${{ matrix.category }}
+          GUARD_SUITE: ${{ matrix.suite }}
+          GUARD_RESULT: ${{ job.status }}
+        run: |
+          printf '## Production guard\n\n- **Category:** %s\n- **Suite:** %s\n- **Result:** %s\n' \
+            "$GUARD_CATEGORY" "$GUARD_SUITE" "$GUARD_RESULT" >> "$GITHUB_STEP_SUMMARY"
 
   parity:
     name: GitHub parity
