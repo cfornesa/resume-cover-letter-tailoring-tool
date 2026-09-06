@@ -7,3 +7,4 @@
 - [Cross-tab draft safety](cross-tab-drafts.md) — local draft sync needs change notifications plus compare-and-swap writes to prevent stale tabs from overwriting newer text.
 - [Browser storage recovery](storage-recovery.md) — discard failed IndexedDB opens so a later retry can recover after browser policy changes.
 - [Parity CLI fixture tests](parity-cli-tests.md) — preserve a temporary repository cwd by invoking the scripts package's local tsx binary directly.
+- [Desktop viewer verification](desktop-viewer-verification.md) — temporary viewer installs update `.replit`; restore validated project config after manual export checks.

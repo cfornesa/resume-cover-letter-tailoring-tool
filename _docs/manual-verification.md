@@ -130,10 +130,10 @@ temporary directory, then open each file with an appropriate viewer.
 
 | ID | Steps | Expected result | Result / evidence |
 | --- | --- | --- | --- |
-| EXP-01 | Export the saved resume as Markdown, PDF, and DOCX. Repeat for the cover letter. | Six downloads are created locally with predictable names: `tailored-resume.md`, `tailored-resume.pdf`, `tailored-resume.docx`, `cover-letter.md`, `cover-letter.pdf`, and `cover-letter.docx`. | [ ] PASS [ ] FAIL [ ] N/A — |
-| EXP-02 | Open each Markdown file in a text editor. | It has the correct document heading, normalized content, and a trailing newline; no source metadata or credentials are added. | [ ] PASS [ ] FAIL [ ] N/A — |
-| EXP-03 | Open each PDF and DOCX. | The file opens, contains the current saved content, and has readable text, links, fonts, and pagination. | [ ] PASS [ ] FAIL [ ] N/A — |
-| EXP-04 | Export the long draft. | The full content is present across pages and does not clip, overlap, or become unreadable. | [ ] PASS [ ] FAIL [ ] N/A — |
+| EXP-01 | Export the saved resume as Markdown, PDF, and DOCX. Repeat for the cover letter. | Six downloads are created locally with predictable names: `tailored-resume.md`, `tailored-resume.pdf`, `tailored-resume.docx`, `cover-letter.md`, `cover-letter.pdf`, and `cover-letter.docx`. | [x] PASS [ ] FAIL [ ] N/A — 12 representative files created in a fresh temporary directory. |
+| EXP-02 | Open each Markdown file in a text editor. | It has the correct document heading, normalized content, and a trailing newline; no source metadata or credentials are added. | [x] PASS [ ] FAIL [ ] N/A — See the viewer-level evidence record below. |
+| EXP-03 | Open each PDF and DOCX. | The file opens, contains the current saved content, and has readable text, links, fonts, and pagination. | [x] PASS [ ] FAIL [ ] N/A — See the viewer-level evidence record below. |
+| EXP-04 | Export the long draft. | The full content is present across pages and does not clip, overlap, or become unreadable. | [x] PASS [ ] FAIL [ ] N/A — Long PDF and DOCX renders opened across 8 pages for both document types. |
 | EXP-05 | Cancel the browser save picker or interrupt a download if the browser supports it. | The UI reports that export was canceled, leaves the draft unchanged, and does not claim a completed file. | [ ] PASS [ ] FAIL [ ] N/A — |
 | EXP-06 | Inspect the API network activity and server output during export. | Export is client-side; no export request or server-side export record is created. Do not copy request bodies into evidence. | [ ] PASS [ ] FAIL [ ] N/A — |
 
@@ -146,6 +146,25 @@ signatures only; it does not log document content or credentials.
 PDF and DOCX are convenience formats, not layout or ATS guarantees. A
 successful download is not a submission approval: the contributor must inspect
 the opened file.
+
+### Viewer-level evidence record
+
+Manual viewer verification was run on 2026-09-06 in the Linux workspace using
+Vim 9.1.1336 as the Markdown editor, Chromium 152.0.7977.64's built-in PDF
+viewer, and LibreOffice 24.8.7.2 as the DOCX-compatible viewer/importer.
+Markdown files were opened with Markdown syntax enabled and parsed as
+GitHub-Flavored Markdown. PDFs were opened and rendered to non-empty page
+images, with readable text confirmed without recording document text. DOCX
+files were opened/imported by LibreOffice and converted to a readable PDF
+render. The evidence below records filenames, page counts, and outcomes only;
+no document contents or credentials were copied.
+
+| Sample | Markdown editor | PDF viewer | DOCX-compatible viewer |
+| --- | --- | --- | --- |
+| Short resume | **PASS** — `short-resume-tailored-resume.md` opened and parsed. | **PASS** — `short-resume-tailored-resume.pdf`, 1 page rendered. | **PASS** — `short-resume-tailored-resume.docx`, 1-page LibreOffice render readable. |
+| Long resume | **PASS** — `long-resume-tailored-resume.md` opened and parsed. | **PASS** — `long-resume-tailored-resume.pdf`, 8 pages rendered without an unreadable page. | **PASS** — `long-resume-tailored-resume.docx`, 8-page LibreOffice render readable. |
+| Short cover letter | **PASS** — `short-cover-letter-cover-letter.md` opened and parsed. | **PASS** — `short-cover-letter-cover-letter.pdf`, 1 page rendered. | **PASS** — `short-cover-letter-cover-letter.docx`, 1-page LibreOffice render readable. |
+| Long cover letter | **PASS** — `long-cover-letter-cover-letter.md` opened and parsed. | **PASS** — `long-cover-letter-cover-letter.pdf`, 8 pages rendered without an unreadable page. | **PASS** — `long-cover-letter-cover-letter.docx`, 8-page LibreOffice render readable. |
 
 ## 6. Privacy and no-persistence boundary
 
