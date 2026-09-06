@@ -2607,12 +2607,70 @@ test("runs provider flows through the local fixture route without credentials", 
       "Parsing canceled.",
     );
 
+    const laterJobDescription =
+      "Staff platform engineer improving resilient TypeScript services.";
+    await setSelectValue(
+      client,
+      sessionId,
+      "select-provider-fixture-mode",
+      "success",
+    );
+    await setTextarea(
+      client,
+      sessionId,
+      "textarea-job-description",
+      laterJobDescription,
+    );
+    await clickTestId(client, sessionId, "button-parse-job-description");
+    await waitForTestId(client, sessionId, "parsed-job-description");
+    await waitForTestIdText(
+      client,
+      sessionId,
+      "job-description-feedback",
+      "parsed and saved",
+    );
+    assert.equal(
+      await evaluate(
+        client,
+        sessionId,
+        `document.querySelector('[data-testid="input-jd-industry"]')?.value`,
+      ),
+      "Technology",
+      "the later successful parse should remain visible",
+    );
+
+    // Let the canceled slow fixture response reach the server before checking
+    // that it cannot replace either the later parse or its saved job text.
+    await new Promise((resolve) => setTimeout(resolve, 10_500));
+    assert.deepEqual(await readTextareas(client, sessionId), {
+      resume: "Alex Candidate\nFrontend Engineer\nTypeScript and React",
+      jobDescription: laterJobDescription,
+    });
+    assert.equal(
+      await evaluate(
+        client,
+        sessionId,
+        `document.querySelector('[data-testid="job-description-feedback"]')?.textContent`,
+      ),
+      "Job description parsed and saved in this browser.",
+    );
+    const savedJobsAfterParseRace = await evaluate(
+      client,
+      sessionId,
+      `import("/src/lib/indexed-db.ts").then(async ({ createLocalStore }) =>
+        createLocalStore().listJobDescriptions()
+      )`,
+    );
+    assert.equal(savedJobsAfterParseRace.length, 1);
+    assert.equal(savedJobsAfterParseRace[0].jdText, laterJobDescription);
+    assert.equal(savedJobsAfterParseRace[0].parsedResult.industry, "Technology");
+
     // Generated cover letters and their ATS reports must survive a real page
     // reload, proving the fixture response was persisted through the normal
     // local-storage path rather than only rendered in transient React state.
     await reloadPage(client, sessionId, {
       resumeText: "Alex Candidate\nFrontend Engineer\nTypeScript and React",
-      jobDescriptionText: jobDescription,
+      jobDescriptionText: laterJobDescription,
     });
     await waitForTestId(client, sessionId, "textarea-generated-resume");
     await waitForTestId(client, sessionId, "textarea-generated-coverLetter");

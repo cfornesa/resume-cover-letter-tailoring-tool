@@ -28,6 +28,13 @@ const parsedJobDescription: ParsedJobDescription = {
   seniorityLevel: "Senior",
 };
 
+const slowParsedJobDescription: ParsedJobDescription = {
+  requiredKeywords: ["stale slow response"],
+  preferredKeywords: ["should not win"],
+  industry: "Stale fixture response",
+  seniorityLevel: "Outdated",
+};
+
 const atsReport: AtsReport = {
   matchScore: 87,
   missingCritical: ["Kubernetes"],
@@ -45,7 +52,10 @@ export function createProviderFixtureAdapter() {
     async parseJobDescription(
       request: ProviderFixtureParseRequest,
     ): Promise<unknown> {
-      if (request.fixtureMode === "slow") await fixtureDelay(10_000);
+      if (request.fixtureMode === "slow") {
+        await fixtureDelay(10_000);
+        return slowParsedJobDescription;
+      }
       if (request.fixtureMode === "retryable-error" || request.fixtureMode === "malformed-response") {
         fixtureFailure(request.fixtureMode);
       }

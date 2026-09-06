@@ -804,10 +804,12 @@ function Home() {
         ),
       });
     } finally {
-      if (fixtureParseAbortRef.current === fixtureAbortController) {
-        fixtureParseAbortRef.current = undefined;
+      if (parseAttemptRef.current === attempt) {
+        if (fixtureParseAbortRef.current === fixtureAbortController) {
+          fixtureParseAbortRef.current = undefined;
+        }
+        setFixtureParsePending(false);
       }
-      setFixtureParsePending(false);
     }
   };
 
@@ -1200,6 +1202,7 @@ function Home() {
     fixtureParseAbortRef.current?.abort();
     fixtureParseAbortRef.current = undefined;
     parseJobDescriptionMutation.reset();
+    setFixtureParsePending(false);
     setJobDescriptionFeedback({
       kind: 'success',
       message: 'Parsing canceled. Your job description is still here to retry.',
