@@ -145,6 +145,14 @@ async function runCommand(command, args, options = {}) {
   });
 }
 
+async function runProductionGuardStep(label, operation) {
+  try {
+    return await operation();
+  } catch {
+    throw new Error(`[production fixture guard] ${label} failed.`);
+  }
+}
+
 async function evaluate(client, sessionId, expression) {
   const result = await client.send(
     "Runtime.evaluate",
@@ -2990,10 +2998,12 @@ test("keeps provider fixture routes unavailable in a production API", async () =
     NODE_ENV: "production",
     DRAFTLINE_PROVIDER_FIXTURE: "1",
   };
-  await runCommand(
-    "pnpm",
-    ["--filter", "@workspace/api-server", "run", "build"],
-    { env: environment },
+  await runProductionGuardStep("API build", () =>
+    runCommand(
+      "pnpm",
+      ["--filter", "@workspace/api-server", "run", "build"],
+      { env: environment },
+    ),
   );
 
   const apiProcess = spawn(
@@ -3008,7 +3018,9 @@ test("keeps provider fixture routes unavailable in a production API", async () =
 
   try {
     const apiUrl = `http://127.0.0.1:${apiPort}`;
-    await waitForHttp(`${apiUrl}/api/healthz`);
+    await runProductionGuardStep("API server", () =>
+      waitForHttp(`${apiUrl}/api/healthz`),
+    );
     const parsedJD = {
       requiredKeywords: ["TypeScript", "React"],
       preferredKeywords: ["GraphQL"],
@@ -3054,24 +3066,25 @@ test("keeps provider fixture routes unavailable in a production API", async () =
     ];
 
     for (const { operation, body } of fixtureRequests) {
-      const response = await fetch(
-        `${apiUrl}/api/provider-fixture/${operation}`,
-        {
+      const response = await runProductionGuardStep("API fixture check", () =>
+        fetch(`${apiUrl}/api/provider-fixture/${operation}`, {
           method: "POST",
           headers: { "content-type": "application/json" },
           body: JSON.stringify(body),
-        },
+        }),
       );
-      assert.equal(
-        response.status,
-        404,
-        `production fixture route ${operation} should be unavailable`,
-      );
-      assert.doesNotMatch(
-        await response.text(),
-        /Fixture tailored resume|Fixture cover letter|Kubernetes|GraphQL|Alex Candidate/,
-        `production fixture route ${operation} must not expose fixture payloads`,
-      );
+      await runProductionGuardStep("API fixture check", async () => {
+        assert.equal(
+          response.status,
+          404,
+          `production fixture route ${operation} should be unavailable`,
+        );
+        assert.doesNotMatch(
+          await response.text(),
+          /Fixture tailored resume|Fixture cover letter|Kubernetes|GraphQL|Alex Candidate/,
+          `production fixture route ${operation} must not expose fixture payloads`,
+        );
+      });
     }
   } finally {
     await stopProcess(apiProcess);
@@ -3087,10 +3100,12 @@ test("does not render the provider fixture panel in a production frontend", asyn
     NODE_ENV: "production",
     VITE_DRAFTLINE_PROVIDER_FIXTURE: "1",
   };
-  await runCommand(
-    "pnpm",
-    ["--filter", "@workspace/resume-tailoring", "run", "build"],
-    { env: environment },
+  await runProductionGuardStep("frontend build", () =>
+    runCommand(
+      "pnpm",
+      ["--filter", "@workspace/resume-tailoring", "run", "build"],
+      { env: environment },
+    ),
   );
 
   const appProcess = spawn(
@@ -3109,28 +3124,32 @@ test("does not render the provider fixture panel in a production frontend", asyn
 
   try {
     const appUrl = `http://127.0.0.1:${appPort}/`;
-    await waitForHttp(appUrl);
-    ({ browser, client, sessionId } = await launchBrowser(
-      appUrl,
-      browserProfile,
-    ));
-    await waitForTestId(client, sessionId, "textarea-resume");
-    assert.equal(
-      await evaluate(
-        client,
-        sessionId,
-        `!document.querySelector('[data-testid="provider-fixture-panel"]')`,
-      ),
-      true,
+    await runProductionGuardStep("frontend server", () =>
+      waitForHttp(appUrl),
     );
-    assert.equal(
-      await evaluate(
-        client,
-        sessionId,
-        `document.body.textContent.includes("Local provider fixture")`,
-      ),
-      false,
-    );
+    await runProductionGuardStep("browser check", async () => {
+      ({ browser, client, sessionId } = await launchBrowser(
+        appUrl,
+        browserProfile,
+      ));
+      await waitForTestId(client, sessionId, "textarea-resume");
+      assert.equal(
+        await evaluate(
+          client,
+          sessionId,
+          `!document.querySelector('[data-testid="provider-fixture-panel"]')`,
+        ),
+        true,
+      );
+      assert.equal(
+        await evaluate(
+          client,
+          sessionId,
+          `document.body.textContent.includes("Local provider fixture")`,
+        ),
+        false,
+      );
+    });
   } finally {
     await client?.close();
     await stopProcess(browser);
@@ -3161,15 +3180,19 @@ test("connects a production frontend to the production API through its proxy", a
     NODE_ENV: "production",
     VITE_DRAFTLINE_PROVIDER_FIXTURE: "1",
   };
-  await runCommand(
-    "pnpm",
-    ["--filter", "@workspace/api-server", "run", "build"],
-    { env: apiEnvironment },
+  await runProductionGuardStep("API build", () =>
+    runCommand(
+      "pnpm",
+      ["--filter", "@workspace/api-server", "run", "build"],
+      { env: apiEnvironment },
+    ),
   );
-  await runCommand(
-    "pnpm",
-    ["--filter", "@workspace/resume-tailoring", "run", "build"],
-    { env: appEnvironment },
+  await runProductionGuardStep("frontend build", () =>
+    runCommand(
+      "pnpm",
+      ["--filter", "@workspace/resume-tailoring", "run", "build"],
+      { env: appEnvironment },
+    ),
   );
 
   const apiProcess = spawn(
@@ -3198,46 +3221,52 @@ test("connects a production frontend to the production API through its proxy", a
   try {
     const apiUrl = `http://127.0.0.1:${apiPort}`;
     const appUrl = `http://127.0.0.1:${appPort}/`;
-    await waitForHttp(`${apiUrl}/api/healthz`);
-    await waitForHttp(appUrl);
-    ({ browser, client, sessionId } = await launchBrowser(
-      appUrl,
-      browserProfile,
-    ));
-    await waitForTestIdText(
-      client,
-      sessionId,
-      "status-backend",
-      "Backend Ready",
+    await runProductionGuardStep("API server", () =>
+      waitForHttp(`${apiUrl}/api/healthz`),
     );
+    await runProductionGuardStep("frontend server", () =>
+      waitForHttp(appUrl),
+    );
+    await runProductionGuardStep("browser check", async () => {
+      ({ browser, client, sessionId } = await launchBrowser(
+        appUrl,
+        browserProfile,
+      ));
+      await waitForTestIdText(
+        client,
+        sessionId,
+        "status-backend",
+        "Backend Ready",
+      );
 
-    const proxiedResponses = await evaluate(
-      client,
-      sessionId,
-      `Promise.all([
-        fetch("/api/healthz").then(async (response) => ({
-          status: response.status,
-          body: await response.json(),
-        })),
-        fetch("/api/provider-fixture/parse-jd", {
-          method: "POST",
-          headers: { "content-type": "application/json" },
-          body: JSON.stringify({
-            jdText: "This fixture route must stay unavailable in production.",
-            fixtureMode: "success",
-          }),
-        }).then(async (response) => ({
-          status: response.status,
-          body: await response.text(),
-        })),
-      ])`,
-    );
-    assert.deepEqual(proxiedResponses[0], {
-      status: 200,
-      body: { status: "ok" },
+      const proxiedResponses = await evaluate(
+        client,
+        sessionId,
+        `Promise.all([
+          fetch("/api/healthz").then(async (response) => ({
+            status: response.status,
+            body: await response.json(),
+          })),
+          fetch("/api/provider-fixture/parse-jd", {
+            method: "POST",
+            headers: { "content-type": "application/json" },
+            body: JSON.stringify({
+              jdText: "This fixture route must stay unavailable in production.",
+              fixtureMode: "success",
+            }),
+          }).then(async (response) => ({
+            status: response.status,
+            body: await response.text(),
+          })),
+        ])`,
+      );
+      assert.deepEqual(proxiedResponses[0], {
+        status: 200,
+        body: { status: "ok" },
+      });
+      assert.equal(proxiedResponses[1].status, 404);
+      assert.doesNotMatch(proxiedResponses[1].body, /Fixture tailored resume/);
     });
-    assert.equal(proxiedResponses[1].status, 404);
-    assert.doesNotMatch(proxiedResponses[1].body, /Fixture tailored resume/);
   } finally {
     await client?.close();
     await stopProcess(browser);
