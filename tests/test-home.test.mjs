@@ -3009,16 +3009,70 @@ test("keeps provider fixture routes unavailable in a production API", async () =
   try {
     const apiUrl = `http://127.0.0.1:${apiPort}`;
     await waitForHttp(`${apiUrl}/api/healthz`);
-    const response = await fetch(`${apiUrl}/api/provider-fixture/parse-jd`, {
-      method: "POST",
-      headers: { "content-type": "application/json" },
-      body: JSON.stringify({
-        jdText: "This fixture route must stay unavailable in production.",
-        fixtureMode: "success",
-      }),
-    });
-    assert.equal(response.status, 404);
-    assert.doesNotMatch(await response.text(), /Fixture tailored resume/);
+    const parsedJD = {
+      requiredKeywords: ["TypeScript", "React"],
+      preferredKeywords: ["GraphQL"],
+      industry: "Technology",
+      seniorityLevel: "Senior",
+    };
+    const profile = {
+      id: "production-fixture-profile",
+      name: "Production Fixture Candidate",
+      skills: ["TypeScript"],
+      workHistory: [],
+      achievements: [],
+      education: [],
+      createdAt: "2026-09-05T12:00:00.000Z",
+      updatedAt: "2026-09-05T12:00:00.000Z",
+    };
+    const fixtureRequests = [
+      {
+        operation: "parse-jd",
+        body: {
+          jdText: "This parse fixture route must stay unavailable in production.",
+          fixtureMode: "success",
+        },
+      },
+      {
+        operation: "generate",
+        body: {
+          type: "resume",
+          profile,
+          resumeText: "Production fixture resume source.",
+          parsedJD,
+          fixtureMode: "success",
+        },
+      },
+      {
+        operation: "ats-check",
+        body: {
+          generatedContent: "Production fixture generated content.",
+          parsedJD,
+          fixtureMode: "success",
+        },
+      },
+    ];
+
+    for (const { operation, body } of fixtureRequests) {
+      const response = await fetch(
+        `${apiUrl}/api/provider-fixture/${operation}`,
+        {
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify(body),
+        },
+      );
+      assert.equal(
+        response.status,
+        404,
+        `production fixture route ${operation} should be unavailable`,
+      );
+      assert.doesNotMatch(
+        await response.text(),
+        /Fixture tailored resume|Fixture cover letter|Kubernetes|GraphQL|Alex Candidate/,
+        `production fixture route ${operation} must not expose fixture payloads`,
+      );
+    }
   } finally {
     await stopProcess(apiProcess);
   }
