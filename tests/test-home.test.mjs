@@ -457,6 +457,45 @@ test("cleans non-listening production guard processes when profile setup fails",
   );
 });
 
+test("keeps the original setup failure when browser cleanup also fails", async () => {
+  await assert.rejects(
+    () =>
+      withProductionGuardResources(
+        async ({ createBrowserProfile, registerBrowser }) => {
+          await createBrowserProfile("cleanup-failure");
+          registerBrowser({
+            browser: {
+              exitCode: null,
+              signalCode: null,
+              once() {
+                return this;
+              },
+              kill() {
+                throw new Error("browser cleanup failed");
+              },
+            },
+            client: {
+              async close() {
+                throw new Error("browser client cleanup failed");
+              },
+            },
+            sessionId: "cleanup-failure-session",
+          });
+          throw new Error("frontend setup failed");
+        },
+        {
+          createBrowserProfile: async () => ({ invalid: true }),
+        },
+      ),
+    (error) => {
+      assert.equal(error.message, "frontend setup failed");
+      assert.doesNotMatch(error.stack, /browser cleanup failed/);
+      assert.doesNotMatch(error.stack, /browser client cleanup failed/);
+      return true;
+    },
+  );
+});
+
 test("production API, frontend, and browser guard failures stay concise", async () => {
   const stages = [
     "API build",
