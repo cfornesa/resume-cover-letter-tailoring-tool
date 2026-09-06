@@ -521,11 +521,15 @@ async function runProductionGuardStep(label, operation, getDiagnostics) {
       throw new Error(`[production fixture guard] ${label} failed.`);
     }
 
-    const reason = redactProductionOutput(
-      error instanceof Error ? error.message : String(error),
-    );
+    const reason =
+      error instanceof Error ? redactProductionOutput(error.message) : "";
     throw new Error(
-      [`[production fixture guard] ${label} failed: ${reason}`, diagnostics]
+      [
+        reason
+          ? `[production fixture guard] ${label} failed: ${reason}`
+          : `[production fixture guard] ${label} failed.`,
+        diagnostics,
+      ]
         .filter(Boolean)
         .join("\n"),
     );
@@ -826,6 +830,65 @@ test("production guard hides non-Error failures and nested error causes", async 
           /raw-upstream-provider-payload|PRIVATE_SOURCE_TEXT/,
           description,
         );
+        return true;
+      },
+    );
+  }
+});
+
+test("production guard keeps non-Error failures private with bounded diagnostics", async () => {
+  const sensitivePayload = `${RAW_UPSTREAM_PAYLOAD} PRIVATE_SOURCE_TEXT`;
+  const failures = [
+    {
+      description: "a rejected string",
+      value: `provider response: ${sensitivePayload}`,
+    },
+    {
+      description: "a rejected plain object with nested source text",
+      value: {
+        providerResponse: RAW_UPSTREAM_PAYLOAD,
+        details: {
+          sourceText: "PRIVATE_SOURCE_TEXT",
+        },
+      },
+    },
+  ];
+  const diagnostics = formatProductionOutput(
+    `${"safe process diagnostic ".repeat(2_000)}\nSAFE_PROCESS_DIAGNOSTIC\n`,
+    "browser check",
+    "exited with code 1",
+    true,
+  );
+
+  for (const { description, value } of failures) {
+    await assert.rejects(
+      () =>
+        runProductionGuardStep(
+          "browser check",
+          async () => {
+            throw value;
+          },
+          () => diagnostics,
+        ),
+      (error) => {
+        assert.match(
+          error.message,
+          /\[production fixture guard\] browser check failed\.\n/,
+          description,
+        );
+        assert.match(error.message, /\[browser check output\]/, description);
+        assert.match(error.message, /SAFE_PROCESS_DIAGNOSTIC/, description);
+        assert.match(error.message, /\[output truncated\]/, description);
+        assert.ok(
+          error.message.length <= MAX_PRODUCTION_OUTPUT_LENGTH + 512,
+          "non-Error diagnostics must remain bounded",
+        );
+        assert.doesNotMatch(
+          error.message,
+          /raw-upstream-provider-payload|PRIVATE_SOURCE_TEXT/,
+          description,
+        );
+        assert.equal(error.cause, undefined, description);
         return true;
       },
     );
