@@ -42,6 +42,30 @@ test('creates readable, multi-page PDF output without network access', async () 
   assert.ok(text.includes('Experience 130'));
 });
 
+test(
+  'preserves accented Latin characters in short and long PDF drafts',
+  async () => {
+    const content = [
+      'José García — ingénieur logiciel à Montréal',
+      ...Array.from(
+        { length: 120 },
+        (_, index) => `Experience ${index + 1}: supported Zoë and her team`,
+      ),
+      'São Paulo résumé review for François',
+    ].join('\n');
+    const file = createExportFile('coverLetter', 'pdf', content);
+    const text = new TextDecoder().decode(await file.blob.arrayBuffer());
+
+    assert.match(text, /\/Encoding \/WinAnsiEncoding/);
+    assert.ok(text.includes('Jos\\351 Garc\\355a'));
+    assert.ok(text.includes('ing\\351nieur logiciel \\340 Montr\\351al'));
+    assert.ok(text.includes('Zo\\353'));
+    assert.ok(
+      text.includes('S\\343o Paulo r\\351sum\\351 review for Fran\\347ois'),
+    );
+  },
+);
+
 test('creates a DOCX zip with escaped long-document content', async () => {
   const file = createExportFile(
     'coverLetter',

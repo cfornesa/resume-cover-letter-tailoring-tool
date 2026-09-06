@@ -2124,10 +2124,12 @@ test("covers generation, ATS recovery, local association, and reload restoration
 
     // A long document is inspected in every format, including PDF pagination
     // and the final DOCX/Markdown content marker.
-    const longContent = Array.from(
-      { length: 180 },
-      (_, index) =>
-        `Long experience entry ${index + 1}: delivered durable systems for customers`,
+    const longContent = Array.from({ length: 180 }, (_, index) =>
+      index === 0
+        ? "Long experience entry 1: José García built durable systems for customers"
+        : index === 179
+          ? "Long experience entry 180: François led Zoë's international team"
+          : `Long experience entry ${index + 1}: delivered durable systems for customers`,
     ).join("\n");
     await setControlValue(
       client,
@@ -2158,6 +2160,8 @@ test("covers generation, ATS recovery, local association, and reload restoration
       assert.match(body, /Long experience entry 180/);
       if (format === "pdf") {
         assert.ok((body.match(/\/Type \/Page\b/g) ?? []).length >= 4);
+        assert.match(body, /Jos\\351 Garc\\355a/);
+        assert.match(body, /Fran\\347ois led Zo\\353/);
         assert.match(body, /\/Type \/Catalog/);
         assert.match(body, /xref/);
         assert.match(body, /startxref/);
@@ -2207,6 +2211,8 @@ test("covers generation, ATS recovery, local association, and reload restoration
       } else if (format === "pdf") {
         assert.equal(body.startsWith("%PDF-1.4"), true);
         assert.ok((body.match(/\/Type \/Page\b/g) ?? []).length >= 4);
+        assert.match(body, /Jos\\351 Garc\\355a/);
+        assert.match(body, /Fran\\347ois led Zo\\353/);
         assert.match(body, /\/Type \/Catalog/);
         assert.match(body, /xref/);
         assert.match(body, /startxref/);
@@ -2246,6 +2252,8 @@ test("covers generation, ATS recovery, local association, and reload restoration
           assert.equal(file.mimeType, "application/pdf");
           assert.equal(body.startsWith("%PDF-1.4"), true);
           assert.ok((body.match(/\/Type \/Page\b/g) ?? []).length >= 4);
+          assert.match(body, /Jos\\351 Garc\\355a/);
+          assert.match(body, /Fran\\347ois led Zo\\353/);
           assert.match(body, /\/Type \/Catalog/);
           assert.match(body, /xref/);
           assert.match(body, /startxref/);

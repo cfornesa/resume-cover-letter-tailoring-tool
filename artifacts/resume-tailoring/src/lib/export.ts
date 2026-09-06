@@ -191,12 +191,59 @@ function wrapText(line: string, maxCharacters: number): string[] {
   return wrapped;
 }
 
+const PDF_WIN_ANSI_SPECIAL_CHARACTERS: Record<string, number> = {
+  '€': 0x80,
+  '‚': 0x82,
+  'ƒ': 0x83,
+  '„': 0x84,
+  '…': 0x85,
+  '†': 0x86,
+  '‡': 0x87,
+  'ˆ': 0x88,
+  '‰': 0x89,
+  'Š': 0x8a,
+  '‹': 0x8b,
+  'Œ': 0x8c,
+  'Ž': 0x8e,
+  '‘': 0x91,
+  '’': 0x92,
+  '“': 0x93,
+  '”': 0x94,
+  '•': 0x95,
+  '–': 0x96,
+  '—': 0x97,
+  '™': 0x99,
+  'š': 0x9a,
+  '›': 0x9b,
+  'œ': 0x9c,
+  'ž': 0x9e,
+  'Ÿ': 0x9f,
+};
+
+/**
+ * Encode text for a standard PDF Type1 font. Helvetica has the WinAnsi glyph
+ * set, so Latin-1 characters can be retained without shipping a font file.
+ * Non-ASCII bytes are written as PDF octal escapes because the surrounding
+ * PDF objects are assembled as UTF-8 strings.
+ */
 function pdfSafeText(value: string): string {
-  return value
-    .replace(/[^\x20-\x7e]/g, '?')
-    .replace(/\\/g, '\\\\')
-    .replace(/\(/g, '\\(')
-    .replace(/\)/g, '\\)');
+  return Array.from(value, (character) => {
+    const codePoint = character.codePointAt(0) ?? 0;
+    const byte =
+      codePoint >= 0xa0 && codePoint <= 0xff
+        ? codePoint
+        : PDF_WIN_ANSI_SPECIAL_CHARACTERS[character];
+
+    if (byte === undefined) {
+      return codePoint >= 0x20 && codePoint <= 0x7e
+        ? character
+            .replace(/\\/g, '\\\\')
+            .replace(/\(/g, '\\(')
+            .replace(/\)/g, '\\)')
+        : '?';
+    }
+    return `\\${byte.toString(8).padStart(3, '0')}`;
+  }).join('');
 }
 
 function createPdfBlob(title: string, content: string): Blob {
@@ -219,7 +266,7 @@ function createPdfBlob(title: string, content: string): Blob {
     `<< /Type /Pages /Kids [${pages
       .map((_, index) => `${4 + index * 2} 0 R`)
       .join(' ')}] /Count ${pages.length} >>`,
-    '<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>',
+    '<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica /Encoding /WinAnsiEncoding >>',
   ];
 
   for (const page of pages) {
