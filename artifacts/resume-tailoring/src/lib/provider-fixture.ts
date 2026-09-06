@@ -14,8 +14,8 @@ import {
  * mode on through a query string or persisted browser setting.
  */
 export const providerFixtureAvailable =
-  import.meta.env.DEV &&
-  import.meta.env.VITE_DRAFTLINE_PROVIDER_FIXTURE === "1";
+  import.meta.env?.DEV &&
+  import.meta.env?.VITE_DRAFTLINE_PROVIDER_FIXTURE === "1";
 
 let enabled = false;
 let mode: ProviderFixtureMode = "success";

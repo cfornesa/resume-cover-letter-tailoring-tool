@@ -1,0 +1,99 @@
+import assert from "node:assert/strict";
+import test from "node:test";
+import type { ProviderFixtureOperation } from "@workspace/api-zod";
+import { requestProviderFixture } from "./provider-fixture";
+
+const fixtureProfile = {
+  id: "fixture-profile",
+  name: "Fixture Candidate",
+  skills: ["TypeScript"],
+  workHistory: [],
+  achievements: [],
+  education: [],
+  createdAt: "2026-09-05T12:00:00.000Z",
+  updatedAt: "2026-09-05T12:00:00.000Z",
+};
+
+const fixtureParsedJobDescription = {
+  requiredKeywords: ["TypeScript"],
+  preferredKeywords: ["React"],
+  industry: "Technology",
+  seniorityLevel: "Senior",
+};
+
+const operationRequests: Record<ProviderFixtureOperation, object> = {
+  "parse-jd": {
+    jdText: "Build reliable systems.",
+    fixtureMode: "success",
+  },
+  generate: {
+    type: "resume",
+    profile: fixtureProfile,
+    resumeText: "Experienced software engineer.",
+    parsedJD: fixtureParsedJobDescription,
+    fixtureMode: "success",
+  },
+  "ats-check": {
+    generatedContent: "Tailored resume content.",
+    parsedJD: fixtureParsedJobDescription,
+    fixtureMode: "success",
+  },
+};
+
+test("maps every fixture operation to its request schema and endpoint", async () => {
+  const originalFetch = globalThis.fetch;
+  const requests: Array<{ input: RequestInfo | URL; init?: RequestInit }> = [];
+  globalThis.fetch = async (input, init) => {
+    requests.push({ input, init });
+    return new Response(JSON.stringify({ fixture: "response" }), {
+      status: 200,
+      headers: { "content-type": "application/json" },
+    });
+  };
+
+  try {
+    for (const [operation, body] of Object.entries(operationRequests) as Array<
+      [ProviderFixtureOperation, object]
+    >) {
+      const response = await requestProviderFixture(operation, body);
+
+      assert.deepEqual(response, { fixture: "response" });
+      const request = requests.at(-1);
+      assert.ok(request);
+      assert.equal(request.input, `/api/provider-fixture/${operation}`);
+      assert.equal(request.init?.method, "POST");
+      assert.deepEqual(request.init?.headers, {
+        "content-type": "application/json",
+      });
+      assert.deepEqual(JSON.parse(String(request.init?.body)), body);
+    }
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+
+  assert.equal(requests.length, Object.keys(operationRequests).length);
+});
+
+test("rejects unsupported fixture operations before attempting fetch", async () => {
+  const originalFetch = globalThis.fetch;
+  let fetchAttempts = 0;
+  globalThis.fetch = async () => {
+    fetchAttempts += 1;
+    return new Response();
+  };
+
+  try {
+    await assert.rejects(
+      () =>
+        requestProviderFixture(
+          "unsupported" as ProviderFixtureOperation,
+          {},
+        ),
+      /Unsupported provider fixture operation: unsupported/,
+    );
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+
+  assert.equal(fetchAttempts, 0);
+});
