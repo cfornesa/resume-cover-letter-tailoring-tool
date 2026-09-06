@@ -1,5 +1,12 @@
 import assert from "node:assert/strict";
-import { access, mkdtemp, rm } from "node:fs/promises";
+import {
+  access,
+  chmod,
+  mkdtemp,
+  readFile,
+  rm,
+  writeFile,
+} from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { spawn } from "node:child_process";
 import { createServer } from "node:net";
@@ -455,6 +462,112 @@ test("cleans non-listening production guard processes when profile setup fails",
     null,
     "a process that never listened must still be stopped",
   );
+});
+
+test("cleans services, browser, and profile when browser startup fails", async () => {
+  const fixtureDirectory = await mkdtemp(
+    join(tmpdir(), "browser-startup-failure-"),
+  );
+  const browserExecutable = join(fixtureDirectory, "fake-chromium.mjs");
+  const browserStopMarker = join(fixtureDirectory, "browser-stop-marker");
+  const browserScript = `#!/usr/bin/env node
+import { createServer } from "node:http";
+import { writeFileSync } from "node:fs";
+
+const portArgument = process.argv.find((argument) =>
+  argument.startsWith("--remote-debugging-port="),
+);
+const port = Number(portArgument?.split("=")[1]);
+const marker = process.env.BROWSER_STOP_MARKER;
+const server = createServer((request, response) => {
+  if (request.url !== "/json/version") {
+    response.statusCode = 404;
+    response.end();
+    return;
+  }
+  response.setHeader("content-type", "application/json");
+  response.end(
+    JSON.stringify({
+      webSocketDebuggerUrl: \`ws://127.0.0.1:\${port}/devtools/browser/fake\`,
+    }),
+  );
+});
+server.listen(port, "127.0.0.1");
+process.once("SIGTERM", () => {
+  writeFileSync(marker, "stopped");
+  server.close(() => process.exit(0));
+});
+setInterval(() => {}, 1_000);
+`;
+  await writeFile(browserExecutable, browserScript);
+  await chmod(browserExecutable, 0o755);
+
+  const previousChromiumPath = process.env.CHROMIUM_PATH;
+  const previousStopMarker = process.env.BROWSER_STOP_MARKER;
+  process.env.CHROMIUM_PATH = browserExecutable;
+  process.env.BROWSER_STOP_MARKER = browserStopMarker;
+
+  let apiProcess;
+  let frontendProcess;
+  let browserProfile;
+  try {
+    await assert.rejects(
+      () =>
+        withProductionGuardResources(
+          async ({ startProcess, createBrowserProfile }) => {
+            apiProcess = startProcess(
+              process.execPath,
+              ["-e", "setInterval(() => {}, 1000)"],
+              { detached: true, stdio: "ignore" },
+            );
+            frontendProcess = startProcess(
+              process.execPath,
+              ["-e", "setInterval(() => {}, 1000)"],
+              { detached: true, stdio: "ignore" },
+            );
+            browserProfile = await createBrowserProfile(
+              "browser-startup-failure",
+            );
+            await launchBrowser(
+              "http://127.0.0.1:1/",
+              browserProfile,
+            );
+          },
+        ),
+      "browser startup should fail after services and the profile are registered",
+    );
+
+    await waitForProcessExit(apiProcess);
+    await waitForProcessExit(frontendProcess);
+    assert.notEqual(
+      apiProcess.exitCode ?? apiProcess.signalCode,
+      null,
+      "the API process must be stopped after browser startup fails",
+    );
+    assert.notEqual(
+      frontendProcess.exitCode ?? frontendProcess.signalCode,
+      null,
+      "the frontend process must be stopped after browser startup fails",
+    );
+    await access(browserStopMarker);
+    assert.equal(await readFile(browserStopMarker, "utf8"), "stopped");
+    await assert.rejects(
+      () => access(browserProfile),
+      "the temporary browser profile must be removed",
+    );
+  } finally {
+    if (previousChromiumPath === undefined) {
+      delete process.env.CHROMIUM_PATH;
+    } else {
+      process.env.CHROMIUM_PATH = previousChromiumPath;
+    }
+    if (previousStopMarker === undefined) {
+      delete process.env.BROWSER_STOP_MARKER;
+    } else {
+      process.env.BROWSER_STOP_MARKER = previousStopMarker;
+    }
+    await rm(fixtureDirectory, { recursive: true, force: true });
+  }
 });
 
 test("keeps the original setup failure when browser cleanup also fails", async () => {
