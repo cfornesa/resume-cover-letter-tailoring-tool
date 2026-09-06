@@ -112,6 +112,26 @@ function redactProductionOutput(output) {
     .replace(/(https?:\/\/)([^/\s:@]+):([^@\s]+)@/gi, "$1[REDACTED]@");
 }
 
+function formatProductionOutput(output, label, status, outputTruncated = false) {
+  const safeOutput = redactProductionOutput(output).trim();
+  const suffix = outputTruncated ? "\n[output truncated]" : "";
+  const outputBudget = Math.max(
+    0,
+    MAX_PRODUCTION_OUTPUT_LENGTH - suffix.length,
+  );
+  const boundedOutput =
+    safeOutput.length > outputBudget
+      ? safeOutput.slice(-outputBudget)
+      : safeOutput;
+
+  return [
+    `[${label}] process ${status}.`,
+    boundedOutput ? `[${label} output]\n${boundedOutput}${suffix}` : "",
+  ]
+    .filter(Boolean)
+    .join("\n");
+}
+
 function captureProductionOutput(processHandle, label) {
   let output = "";
   let outputTruncated = false;
@@ -135,25 +155,8 @@ function captureProductionOutput(processHandle, label) {
       signal === null ? `exited with code ${code}` : `terminated by ${signal}`;
   });
 
-  return () => {
-    const safeOutput = redactProductionOutput(output).trim();
-    const suffix = outputTruncated ? "\n[output truncated]" : "";
-    const outputBudget = Math.max(
-      0,
-      MAX_PRODUCTION_OUTPUT_LENGTH - suffix.length,
-    );
-    const boundedOutput =
-      safeOutput.length > outputBudget
-        ? safeOutput.slice(-outputBudget)
-        : safeOutput;
-
-    return [
-      `[${label}] process ${status}.`,
-      boundedOutput ? `[${label} output]\n${boundedOutput}${suffix}` : "",
-    ]
-      .filter(Boolean)
-      .join("\n");
-  };
+  return () =>
+    formatProductionOutput(output, label, status, outputTruncated);
 }
 
 function extractProductionAssetUrls(documentHtml, documentUrl) {
@@ -346,30 +349,51 @@ async function withProductionGuardResources(
   }
 }
 
-async function runCommand(command, args, options = {}) {
+async function runCommand(
+  command,
+  args,
+  options = {},
+  outputLabel = `${command} ${args.join(" ")}`,
+) {
   return new Promise((resolve, reject) => {
     const child = spawn(command, args, {
       ...options,
       stdio: ["ignore", "pipe", "pipe"],
     });
     let output = "";
-    child.stdout.on("data", (chunk) => {
-      output += chunk;
-    });
-    child.stderr.on("data", (chunk) => {
-      output += chunk;
-    });
+    let diagnosticOutput = "";
+    let outputTruncated = false;
+    const append = (chunk) => {
+      const text = chunk.toString();
+      output += text;
+      diagnosticOutput += text;
+      if (diagnosticOutput.length > MAX_PRODUCTION_OUTPUT_LENGTH) {
+        outputTruncated = true;
+        diagnosticOutput = diagnosticOutput.slice(-MAX_PRODUCTION_OUTPUT_LENGTH);
+      }
+    };
+    child.stdout.on("data", append);
+    child.stderr.on("data", append);
     child.once("error", reject);
     child.once("close", (code, signal) => {
       if (code === 0) {
         resolve(output);
         return;
       }
-      reject(
-        new Error(
-          `${command} ${args.join(" ")} exited with ${signal ?? `code ${code}`}.`,
-        ),
+      const status =
+        signal === null
+          ? `exited with code ${code}`
+          : `terminated by ${signal}`;
+      const commandError = new Error(
+        `${command} ${args.join(" ")} exited with ${signal ?? `code ${code}`}.`,
       );
+      commandError.productionDiagnostics = formatProductionOutput(
+        diagnosticOutput,
+        outputLabel,
+        status,
+        outputTruncated,
+      );
+      reject(commandError);
     });
   });
 }
@@ -378,7 +402,9 @@ async function runProductionGuardStep(label, operation, getDiagnostics) {
   try {
     return await operation();
   } catch (error) {
-    const diagnostics = getDiagnostics?.();
+    const diagnostics =
+      getDiagnostics?.() ??
+      (error instanceof Error ? error.productionDiagnostics : undefined);
     if (!diagnostics) {
       throw new Error(`[production fixture guard] ${label} failed.`);
     }
@@ -460,6 +486,62 @@ test("production API, frontend, and browser guard failures stay concise", async 
         assert.doesNotMatch(
           error.stack,
           /raw-upstream-provider-payload|Fixture tailored resume/,
+        );
+        return true;
+      },
+    );
+  }
+});
+
+test("production build failures include bounded safe diagnostics", async () => {
+  const failures = [
+    {
+      label: "API build",
+      marker: "SAFE_API_BUILD_DIAGNOSTIC",
+      sensitiveOutput:
+        "apiKey=api-build-secret Authorization: Bearer api-build-bearer-secret",
+    },
+    {
+      label: "frontend build",
+      marker: "SAFE_FRONTEND_BUILD_DIAGNOSTIC",
+      sensitiveOutput:
+        "session=frontend-build-session-secret password=frontend-build-password",
+    },
+  ];
+
+  for (const { label, marker, sensitiveOutput } of failures) {
+    await assert.rejects(
+      () =>
+        runProductionGuardStep(label, () =>
+          runCommand(
+            process.execPath,
+            [
+              "-e",
+              `process.stderr.write(${JSON.stringify(
+                "build noise ",
+              )}.repeat(2000)+${JSON.stringify(
+                `\n${marker} ${sensitiveOutput}\n`,
+              )}); process.exit(1);`,
+            ],
+            {},
+            label,
+          ),
+        ),
+      (error) => {
+        assert.match(
+          error.message,
+          new RegExp(`\\[production fixture guard\\] ${label} failed:`),
+        );
+        assert.match(error.message, new RegExp(`\\[${label} output\\]`));
+        assert.match(error.message, new RegExp(marker));
+        assert.match(error.message, /\[output truncated\]/);
+        assert.ok(
+          error.message.length <= MAX_PRODUCTION_OUTPUT_LENGTH + 512,
+          "build diagnostics must remain bounded",
+        );
+        assert.doesNotMatch(
+          error.message,
+          /api-build-secret|api-build-bearer-secret|frontend-build-session-secret|frontend-build-password/,
         );
         return true;
       },
@@ -3408,7 +3490,7 @@ test("keeps provider fixture routes unavailable in a production API", async () =
   await runProductionGuardStep("API build", () =>
     runCommand("pnpm", ["--filter", "@workspace/api-server", "run", "build"], {
       env: environment,
-    }),
+    }, "API build"),
   );
 
   await withProductionGuardResources(async ({ startProcess }) => {
@@ -3516,6 +3598,7 @@ test("does not render the provider fixture panel in a production frontend", asyn
       "pnpm",
       ["--filter", "@workspace/resume-tailoring", "run", "build"],
       { env: environment },
+      "frontend build",
     ),
   );
 
@@ -3596,13 +3679,14 @@ test("connects a production frontend to the production API through its proxy", a
   await runProductionGuardStep("API build", () =>
     runCommand("pnpm", ["--filter", "@workspace/api-server", "run", "build"], {
       env: apiEnvironment,
-    }),
+    }, "API build"),
   );
   await runProductionGuardStep("frontend build", () =>
     runCommand(
       "pnpm",
       ["--filter", "@workspace/resume-tailoring", "run", "build"],
       { env: appEnvironment },
+      "frontend build",
     ),
   );
 
@@ -3715,11 +3799,13 @@ test("keeps mounted routes and every production asset working after a refresh", 
     "pnpm",
     ["--filter", "@workspace/api-server", "run", "build"],
     { env: apiEnvironment },
+    "API build",
   );
   await runCommand(
     "pnpm",
     ["--filter", "@workspace/resume-tailoring", "run", "build"],
     { env: appEnvironment },
+    "frontend build",
   );
 
   await withProductionGuardResources(
