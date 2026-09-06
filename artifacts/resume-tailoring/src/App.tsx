@@ -313,7 +313,6 @@ function Home() {
           : undefined;
         if (savedJobDescription && !jobDescriptionInteractionRef.current) {
           setJobDescriptionId(savedJobDescription.id);
-          setJobDescription(savedJobDescription.jdText);
           setParsedJobDescription(savedJobDescription.parsedResult);
         }
         const restoredGenerations = nextGenerations.filter(
@@ -436,7 +435,7 @@ function Home() {
     setSavedResumeText(savedResume?.rawText ?? '');
     setResume(draft.resumeText);
     setJobDescriptionId(savedJobDescription?.id);
-    setJobDescription(savedJobDescription?.jdText ?? draft.jobDescriptionText);
+    setJobDescription(draft.jobDescriptionText);
     setParsedJobDescription(savedJobDescription?.parsedResult);
     setDraftConflict(undefined);
     clearStorageRecovery('draft');

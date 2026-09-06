@@ -542,6 +542,33 @@ async function seedSourceRecords(client, sessionId) {
   );
 }
 
+async function seedGeneratedResume(client, sessionId, profileId) {
+  const encodedProfileId = JSON.stringify(profileId);
+  return evaluate(
+    client,
+    sessionId,
+    `import("/src/lib/indexed-db.ts").then(async ({ createLocalStore }) => {
+      const store = createLocalStore();
+      const job = await store.createJobDescription({
+        jdText: "Senior frontend engineer for a reliable web platform",
+        parsedResult: {
+          requiredKeywords: ["TypeScript", "React"],
+          preferredKeywords: ["GraphQL"],
+          industry: "Technology",
+          seniorityLevel: "Senior",
+        },
+      });
+      const generation = await store.createGeneration({
+        profileId: ${encodedProfileId},
+        jdId: job.id,
+        type: "resume",
+        content: "Generated resume copied from the saved library",
+      });
+      return { jobId: job.id, generationId: generation.id };
+    })`,
+  );
+}
+
 async function installProviderMock(client, sessionId) {
   await evaluate(
     client,
@@ -1176,6 +1203,112 @@ test("preserves unsaved edits while resolving a newer draft from another live ta
     const finalDraft = await readWorkspaceDraft(client, firstSessionId);
     assert.equal(finalDraft?.resumeText, localEditsToKeep.resume);
     assert.equal(finalDraft?.jobDescriptionText, localEditsToKeep.jobDescription);
+  } finally {
+    await client?.close();
+    await stopProcess(browser);
+    await stopProcess(appProcess);
+    await rm(browserProfile, {
+      recursive: true,
+      force: true,
+      maxRetries: 10,
+      retryDelay: 100,
+    });
+  }
+});
+
+test("preserves unsaved workspace edits while deleting a copied generated result", async () => {
+  const appPort = await getFreePort();
+  const appProcess = spawn(
+    "pnpm",
+    ["--filter", "@workspace/resume-tailoring", "run", "dev"],
+    {
+      env: {
+        ...process.env,
+        BASE_PATH: "/",
+        PORT: String(appPort),
+        NODE_ENV: "test",
+      },
+      detached: true,
+      stdio: "ignore",
+    },
+  );
+  const browserProfile = await mkdtemp(
+    join(tmpdir(), "unsaved-generation-delete-browser-"),
+  );
+  let browser;
+  let client;
+  let sessionId;
+
+  try {
+    const appUrl = `http://127.0.0.1:${appPort}/`;
+    await waitForHttp(appUrl);
+    ({ browser, client, sessionId } = await launchBrowser(
+      appUrl,
+      browserProfile,
+    ));
+
+    const sourceRecords = await seedSourceRecords(client, sessionId);
+    const generatedRecord = await seedGeneratedResume(
+      client,
+      sessionId,
+      sourceRecords.profileId,
+    );
+    await reloadPage(client, sessionId);
+    await waitForTestId(client, sessionId, "textarea-resume");
+
+    await clickTestId(client, sessionId, "link-library");
+    await waitForTestId(client, sessionId, "button-new-profile");
+    await clickTestId(client, sessionId, "library-tab-generations");
+
+    const useTestId = `button-use-generation-${generatedRecord.generationId}`;
+    const deleteTestId = `button-delete-generation-${generatedRecord.generationId}`;
+    await waitForTestId(client, sessionId, useTestId);
+    await clickTestId(client, sessionId, useTestId);
+    await waitForTestId(client, sessionId, "link-back-workspace");
+    await clickTestId(client, sessionId, "link-back-workspace");
+    await waitForTextareas(client, sessionId, {
+      resume: "Generated resume copied from the saved library",
+      jobDescription: "Senior frontend engineer for a reliable web platform",
+    });
+
+    const unsavedWorkspace = {
+      resume: "Unsaved resume edits must survive generated-result deletion",
+      jobDescription:
+        "Unsaved job-description edits must survive generated-result deletion",
+    };
+    await setTextarea(client, sessionId, "textarea-resume", unsavedWorkspace.resume);
+    await setTextarea(
+      client,
+      sessionId,
+      "textarea-job-description",
+      unsavedWorkspace.jobDescription,
+    );
+    assert.deepEqual(await readTextareas(client, sessionId), unsavedWorkspace);
+
+    // Leave the workspace with the edited text and delete only the copied
+    // generated result through the library confirmation flow.
+    await clickTestId(client, sessionId, "link-library");
+    await waitForTestId(client, sessionId, "button-new-profile");
+    await clickTestId(client, sessionId, "library-tab-generations");
+    await waitForTestId(client, sessionId, deleteTestId);
+    await clickTestId(client, sessionId, deleteTestId);
+    await waitForTestIdText(
+      client,
+      sessionId,
+      "library-dialog",
+      "This removes only this generated result",
+    );
+    await clickTestId(client, sessionId, "button-confirm-delete");
+    await waitForMissingTestId(client, sessionId, "library-dialog");
+    await waitForMissingTestId(client, sessionId, deleteTestId);
+
+    await clickTestId(client, sessionId, "link-back-workspace");
+    await waitForTextareas(client, sessionId, unsavedWorkspace);
+    await reloadPage(client, sessionId, {
+      resumeText: unsavedWorkspace.resume,
+      jobDescriptionText: unsavedWorkspace.jobDescription,
+    });
+    await waitForTextareas(client, sessionId, unsavedWorkspace);
   } finally {
     await client?.close();
     await stopProcess(browser);
