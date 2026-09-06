@@ -2,7 +2,9 @@ import {
   ProviderFixtureAtsCheckRequestSchema,
   ProviderFixtureGenerateRequestSchema,
   ProviderFixtureModeSchema,
+  ProviderFixtureOperationSchema,
   ProviderFixtureParseRequestSchema,
+  type ProviderFixtureOperation,
   type ProviderFixtureMode,
 } from "@workspace/api-zod";
 
@@ -36,19 +38,28 @@ export function getProviderFixtureMode(): ProviderFixtureMode {
   return mode;
 }
 
-type FixtureOperation = "parse-jd" | "generate" | "ats-check";
-
 export async function requestProviderFixture(
-  operation: FixtureOperation,
+  operation: ProviderFixtureOperation,
   body: unknown,
   signal?: AbortSignal,
 ): Promise<unknown> {
-  const schema =
-    operation === "parse-jd"
-      ? ProviderFixtureParseRequestSchema
-      : operation === "generate"
-        ? ProviderFixtureGenerateRequestSchema
-        : ProviderFixtureAtsCheckRequestSchema;
+  const schema = (() => {
+    switch (operation) {
+      case "parse-jd":
+        return ProviderFixtureParseRequestSchema;
+      case "generate":
+        return ProviderFixtureGenerateRequestSchema;
+      case "ats-check":
+        return ProviderFixtureAtsCheckRequestSchema;
+      default: {
+        const unsupportedOperation: never = operation;
+        throw new Error(
+          `Unsupported provider fixture operation: ${unsupportedOperation}`,
+        );
+      }
+    }
+  })();
+  ProviderFixtureOperationSchema.parse(operation);
   const parsed = schema.parse(body);
   const response = await fetch(`/api/provider-fixture/${operation}`, {
     method: "POST",

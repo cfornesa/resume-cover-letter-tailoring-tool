@@ -7,6 +7,7 @@ import {
   GenerateResponseSchema,
   ParseJobDescriptionResponseSchema,
   ProviderErrorSchema,
+  type ProviderFixtureOperation,
 } from "@workspace/api-zod";
 import {
   createProviderFixtureAdapter,
@@ -180,10 +181,16 @@ const PROVIDER_FIXTURE_ROUTES = [
   { operation: "parse-jd", handler: handleParse },
   { operation: "generate", handler: handleGenerate },
   { operation: "ats-check", handler: handleAts },
-] as const;
+] as const satisfies ReadonlyArray<{
+  operation: ProviderFixtureOperation;
+  handler: (
+    request: Request,
+    response: Response,
+    adapter: ProviderFixtureAdapter,
+  ) => Promise<void>;
+}>;
 
-export type ProviderFixtureOperation =
-  (typeof PROVIDER_FIXTURE_ROUTES)[number]["operation"];
+export type { ProviderFixtureOperation };
 
 export const PROVIDER_FIXTURE_OPERATIONS: ProviderFixtureOperation[] =
   PROVIDER_FIXTURE_ROUTES.map(({ operation }) => operation);

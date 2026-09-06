@@ -26,6 +26,7 @@ import {
   ProviderFixtureAtsCheckRequestSchema,
   ProviderFixtureGenerateRequestSchema,
   ProviderFixtureParseRequestSchema,
+  ProviderFixtureOperationSchema,
   ParseJobDescriptionRequestSchema,
   ResumePasteInputSchema,
   type AtsReport,
@@ -83,6 +84,7 @@ import {
   setProviderFixtureEnabled,
   setProviderFixtureMode,
 } from '@/lib/provider-fixture';
+
 import {
   ArrowUpRight,
   BriefcaseBusiness,
@@ -103,6 +105,7 @@ import {
   Target,
   X,
 } from 'lucide-react';
+
 import {
   Link,
   Route,
@@ -110,6 +113,8 @@ import {
   useLocation,
   Router as WouterRouter,
 } from 'wouter';
+
+const providerFixtureOperation = ProviderFixtureOperationSchema.enum;
 
 const queryClient = new QueryClient();
 
@@ -731,7 +736,7 @@ function Home() {
     try {
       const response: unknown = fixtureSettings
         ? await requestProviderFixture(
-            'parse-jd',
+            providerFixtureOperation['parse-jd'],
             parsedRequest.data,
             parseAbortController.signal,
           )
@@ -907,7 +912,10 @@ function Home() {
     let localSaveRetry: StorageRecoveryAction | undefined;
     try {
       const response: unknown = fixtureSettings
-        ? await requestProviderFixture('generate', parsedRequest.data)
+        ? await requestProviderFixture(
+            providerFixtureOperation.generate,
+            parsedRequest.data,
+          )
         : await mutation.mutateAsync({
             data: parsedRequest.data as GenerateRequest,
           });
@@ -1070,7 +1078,10 @@ function Home() {
     let localSaveRetry: StorageRecoveryAction | undefined;
     try {
       const response: unknown = fixtureSettings
-        ? await requestProviderFixture('ats-check', parsedRequest.data)
+        ? await requestProviderFixture(
+            providerFixtureOperation['ats-check'],
+            parsedRequest.data,
+          )
         : await mutation.mutateAsync({
             data: parsedRequest.data as AtsCheckRequest,
           });

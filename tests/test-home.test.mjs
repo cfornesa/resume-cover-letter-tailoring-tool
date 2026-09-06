@@ -3237,6 +3237,24 @@ test("runs provider flows through the local fixture route without credentials", 
         body,
       };
     });
+    const observedOperations = [
+      ...new Set(requests.map((request) => request.operation)),
+    ].sort();
+    assert.deepEqual(
+      observedOperations,
+      [...PROVIDER_FIXTURE_OPERATIONS].sort(),
+      "local browser fixture flow must exercise exactly every server-registered operation",
+    );
+    for (const operation of PROVIDER_FIXTURE_OPERATIONS) {
+      assert.ok(
+        requests.some(
+          (request) =>
+            request.operation === operation &&
+            request.body.fixtureMode === "success",
+        ),
+        `local browser fixture flow must assert a successful ${operation} operation`,
+      );
+    }
     assert.ok(
       requests.some(
         (request) =>

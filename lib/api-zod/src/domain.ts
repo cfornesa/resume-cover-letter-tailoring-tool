@@ -224,6 +224,19 @@ export const ProviderFixtureModeSchema = z.enum([
 ]);
 export type ProviderFixtureMode = z.infer<typeof ProviderFixtureModeSchema>;
 
+/**
+ * Keep fixture operation names in the shared runtime contract so browser
+ * callers and the API route table cannot quietly drift to different paths.
+ */
+export const ProviderFixtureOperationSchema = z.enum([
+  "parse-jd",
+  "generate",
+  "ats-check",
+]);
+export type ProviderFixtureOperation = z.infer<
+  typeof ProviderFixtureOperationSchema
+>;
+
 export const ProviderFixtureParseRequestSchema = z
   .object({
     jdText: NonEmptyTextSchema.max(100_000),
