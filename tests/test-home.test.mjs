@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { spawn } from "node:child_process";
 import { createServer } from "node:net";
 import { join } from "node:path";
-import test from "node:test";
+import { describe, test } from "node:test";
 import { PROVIDER_FIXTURE_OPERATIONS } from "../artifacts/api-server/src/routes/provider-fixture.ts";
 
 const TEST_API_KEY = "test-provider-key";
@@ -427,6 +427,7 @@ async function waitForProcessExit(processHandle) {
   await new Promise((resolve) => processHandle.once("exit", resolve));
 }
 
+describe("production guard privacy", () => {
 test("cleans non-listening production guard processes when profile setup fails", async () => {
   let processHandle;
   await assert.rejects(
@@ -663,6 +664,7 @@ test("production startup failures identify the service with bounded safe diagnos
       );
     }
   });
+});
 });
 
 async function evaluate(client, sessionId, expression) {
@@ -3543,6 +3545,7 @@ test("ignores a delayed real-provider parse after cancellation and retry", async
   }
 });
 
+describe("production guard stages", () => {
 test("keeps provider fixture routes unavailable in a production API", async () => {
   const apiPort = await getFreePort();
   const environment = {
@@ -4019,6 +4022,7 @@ test("keeps mounted routes and every production asset working after a refresh", 
       });
     },
   );
+});
 });
 
 test("covers generation, ATS recovery, local association, and reload restoration", async () => {
