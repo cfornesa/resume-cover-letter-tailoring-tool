@@ -569,6 +569,53 @@ async function seedGeneratedResume(client, sessionId, profileId) {
   );
 }
 
+async function seedJobDescriptionScenario(client, sessionId, profileId) {
+  const encodedProfileId = JSON.stringify(profileId);
+  return evaluate(
+    client,
+    sessionId,
+    `import("/src/lib/indexed-db.ts").then(async ({ createLocalStore }) => {
+      const store = createLocalStore();
+      const targetJob = await store.createJobDescription({
+        jdText: "Senior frontend engineer for a reliable web platform",
+        parsedResult: {
+          requiredKeywords: ["TypeScript", "React"],
+          preferredKeywords: ["GraphQL"],
+          industry: "Technology",
+          seniorityLevel: "Senior",
+        },
+      });
+      const unrelatedJob = await store.createJobDescription({
+        jdText: "Product designer improving a collaborative workspace",
+        parsedResult: {
+          requiredKeywords: ["Figma"],
+          preferredKeywords: ["Research"],
+          industry: "Design",
+          seniorityLevel: "Mid",
+        },
+      });
+      const targetGeneration = await store.createGeneration({
+        profileId: ${encodedProfileId},
+        jdId: targetJob.id,
+        type: "resume",
+        content: "Generated resume tied to the saved frontend job",
+      });
+      const unrelatedGeneration = await store.createGeneration({
+        profileId: ${encodedProfileId},
+        jdId: unrelatedJob.id,
+        type: "coverLetter",
+        content: "Unrelated generated cover letter must remain available",
+      });
+      return {
+        targetJobId: targetJob.id,
+        targetGenerationId: targetGeneration.id,
+        unrelatedJobId: unrelatedJob.id,
+        unrelatedGenerationId: unrelatedGeneration.id,
+      };
+    })`,
+  );
+}
+
 async function installProviderMock(client, sessionId) {
   await evaluate(
     client,
@@ -1309,6 +1356,178 @@ test("preserves unsaved workspace edits while deleting a copied generated result
       jobDescriptionText: unsavedWorkspace.jobDescription,
     });
     await waitForTextareas(client, sessionId, unsavedWorkspace);
+  } finally {
+    await client?.close();
+    await stopProcess(browser);
+    await stopProcess(appProcess);
+    await rm(browserProfile, {
+      recursive: true,
+      force: true,
+      maxRetries: 10,
+      retryDelay: 100,
+    });
+  }
+});
+
+test("preserves unrelated workspace content while deleting a restored saved job description", async () => {
+  const appPort = await getFreePort();
+  const appProcess = spawn(
+    "pnpm",
+    ["--filter", "@workspace/resume-tailoring", "run", "dev"],
+    {
+      env: {
+        ...process.env,
+        BASE_PATH: "/",
+        PORT: String(appPort),
+        NODE_ENV: "test",
+      },
+      detached: true,
+      stdio: "ignore",
+    },
+  );
+  const browserProfile = await mkdtemp(
+    join(tmpdir(), "saved-job-delete-browser-"),
+  );
+  let browser;
+  let client;
+  let sessionId;
+
+  try {
+    const appUrl = `http://127.0.0.1:${appPort}/`;
+    await waitForHttp(appUrl);
+    ({ browser, client, sessionId } = await launchBrowser(
+      appUrl,
+      browserProfile,
+    ));
+
+    const sourceRecords = await seedSourceRecords(client, sessionId);
+    const savedRecords = await seedJobDescriptionScenario(
+      client,
+      sessionId,
+      sourceRecords.profileId,
+    );
+    await reloadPage(client, sessionId);
+    await waitForTestId(client, sessionId, "textarea-resume");
+
+    await clickTestId(client, sessionId, "link-library");
+    await waitForTestId(client, sessionId, "button-new-profile");
+    await clickTestId(client, sessionId, "library-tab-jobs");
+
+    const useJobTestId = `button-use-job-${savedRecords.targetJobId}`;
+    const deleteJobTestId = `button-delete-job-${savedRecords.targetJobId}`;
+    await waitForTestId(client, sessionId, useJobTestId);
+    await clickTestId(client, sessionId, useJobTestId);
+    await clickTestId(client, sessionId, "link-back-workspace");
+    await waitForTestId(client, sessionId, "textarea-resume");
+    await waitForTextareas(client, sessionId, {
+      resume: "Alex Candidate\nFrontend Engineer\nTypeScript and React",
+      jobDescription: "Senior frontend engineer for a reliable web platform",
+    });
+    await waitForTestId(client, sessionId, "textarea-generated-resume");
+
+    const workspaceBeforeDelete = await readTextareas(client, sessionId);
+    const generatedBeforeDelete = await readGeneratedValue(
+      client,
+      sessionId,
+      "resume",
+    );
+    assert.equal(
+      workspaceBeforeDelete.resume,
+      "Alex Candidate\nFrontend Engineer\nTypeScript and React",
+    );
+    assert.equal(
+      generatedBeforeDelete,
+      "Generated resume tied to the saved frontend job",
+    );
+
+    // Delete only the restored job description through the library confirmation
+    // flow. Its linked generation and active JD fields are intentionally removed.
+    await clickTestId(client, sessionId, "link-library");
+    await waitForTestId(client, sessionId, "button-new-profile");
+    await clickTestId(client, sessionId, "library-tab-jobs");
+    await waitForTestId(client, sessionId, deleteJobTestId);
+    await clickTestId(client, sessionId, deleteJobTestId);
+    await waitForTestIdText(
+      client,
+      sessionId,
+      "library-dialog",
+      "Your profile, saved resume, other job descriptions, and unrelated generated results stay available.",
+    );
+    await clickTestId(client, sessionId, "button-confirm-delete");
+    await waitForMissingTestId(client, sessionId, "library-dialog");
+    await waitForMissingTestId(client, sessionId, deleteJobTestId);
+
+    const recordsAfterDelete = await evaluate(
+      client,
+      sessionId,
+      `import("/src/lib/indexed-db.ts").then(async ({ createLocalStore }) => {
+        const store = createLocalStore();
+        return {
+          jobs: await store.listJobDescriptions(),
+          generations: await store.listGenerations(),
+        };
+      })`,
+    );
+    assert.equal(
+      recordsAfterDelete.jobs.some(({ id }) => id === savedRecords.targetJobId),
+      false,
+    );
+    assert.equal(
+      recordsAfterDelete.jobs.some(({ id }) => id === savedRecords.unrelatedJobId),
+      true,
+    );
+    assert.equal(
+      recordsAfterDelete.generations.some(
+        ({ id }) => id === savedRecords.targetGenerationId,
+      ),
+      false,
+    );
+    assert.equal(
+      recordsAfterDelete.generations.some(
+        ({ id }) => id === savedRecords.unrelatedGenerationId,
+      ),
+      true,
+    );
+
+    await clickTestId(client, sessionId, "link-back-workspace");
+    await waitForTestId(client, sessionId, "textarea-resume");
+    await waitForTextareas(client, sessionId, {
+      resume: workspaceBeforeDelete.resume,
+      jobDescription: "",
+    });
+    await waitForMissingTestId(client, sessionId, "textarea-generated-resume");
+
+    const draftAfterDelete = await readWorkspaceDraft(client, sessionId);
+    assert.equal(draftAfterDelete.resumeText, workspaceBeforeDelete.resume);
+    assert.equal(draftAfterDelete.jobDescriptionText, "");
+    assert.equal(draftAfterDelete.jdId, undefined);
+
+    await reloadPage(client, sessionId, {
+      resumeText: workspaceBeforeDelete.resume,
+      jobDescriptionText: "",
+    });
+    await waitForTextareas(client, sessionId, {
+      resume: workspaceBeforeDelete.resume,
+      jobDescription: "",
+    });
+    await waitForMissingTestId(client, sessionId, "textarea-generated-resume");
+
+    const recordsAfterReload = await evaluate(
+      client,
+      sessionId,
+      `import("/src/lib/indexed-db.ts").then(async ({ createLocalStore }) => ({
+        jobs: await createLocalStore().listJobDescriptions(),
+        generations: await createLocalStore().listGenerations(),
+      }))`,
+    );
+    assert.deepEqual(
+      recordsAfterReload.jobs.map(({ id }) => id),
+      [savedRecords.unrelatedJobId],
+    );
+    assert.deepEqual(
+      recordsAfterReload.generations.map(({ id }) => id),
+      [savedRecords.unrelatedGenerationId],
+    );
   } finally {
     await client?.close();
     await stopProcess(browser);
