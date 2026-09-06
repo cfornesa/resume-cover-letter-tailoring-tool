@@ -952,6 +952,19 @@ function storageFailureDocumentScript(kind) {
   return `(() => {
     const realFactory = window.indexedDB;
     window.__storageFailureMode = ${JSON.stringify(kind)};
+    window.__restoreIndexedDB = () => {
+      Object.defineProperty(window, "indexedDB", {
+        configurable: true,
+        value: realFactory,
+      });
+    };
+    if (${JSON.stringify(kind)} === "unavailable") {
+      Object.defineProperty(window, "indexedDB", {
+        configurable: true,
+        value: undefined,
+      });
+      return;
+    }
     const factory = Object.create(realFactory);
     factory.open = (...args) => {
       if (window.__storageFailureMode === "success") {
@@ -1055,7 +1068,14 @@ async function setStorageFailureMode(client, sessionId, mode) {
   await evaluate(
     client,
     sessionId,
-    `window.__storageFailureMode = ${JSON.stringify(mode)}; true`,
+    `(() => {
+      const mode = ${JSON.stringify(mode)};
+      if (mode === "success") {
+        window.__restoreIndexedDB?.();
+      }
+      window.__storageFailureMode = mode;
+      return true;
+    })()`,
   );
 }
 
@@ -1184,6 +1204,15 @@ test("gives a safe recovery step when browser storage quota is exhausted", async
     expectedGuidance: /Free space without clearing this site’s data, then retry/,
     rawDetail: "Low quota diagnostic detail",
     profilePrefix: "quota-storage-browser",
+  });
+});
+
+test("gives a safe recovery step when IndexedDB is unavailable", async () => {
+  await runStorageRecoveryScenario({
+    kind: "unavailable",
+    expectedGuidance: /Enable site storage or use another browser, then retry/,
+    rawDetail: "IndexedDB unsupported implementation detail",
+    profilePrefix: "unavailable-storage-browser",
   });
 });
 
