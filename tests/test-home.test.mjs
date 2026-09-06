@@ -105,6 +105,7 @@ async function waitForHttp(url, timeout = 15_000) {
 }
 
 const MAX_PRODUCTION_OUTPUT_LENGTH = 8_000;
+const MAX_PRODUCTION_FAILURE_CONTEXT_LENGTH = 2_048;
 
 function redactProductionOutput(output) {
   return output
@@ -119,17 +120,40 @@ function redactProductionOutput(output) {
     .replace(/(https?:\/\/)([^/\s:@]+):([^@\s]+)@/gi, "$1[REDACTED]@");
 }
 
-function formatProductionOutput(output, label, status, outputTruncated = false) {
+function formatProductionOutput(
+  output,
+  label,
+  status,
+  outputTruncated = false,
+  leadingOutput = "",
+) {
   const safeOutput = redactProductionOutput(output).trim();
+  const safeLeadingOutput = redactProductionOutput(leadingOutput).trim();
   const suffix = outputTruncated ? "\n[output truncated]" : "";
   const outputBudget = Math.max(
     0,
     MAX_PRODUCTION_OUTPUT_LENGTH - suffix.length,
   );
-  const boundedOutput =
-    safeOutput.length > outputBudget
-      ? safeOutput.slice(-outputBudget)
-      : safeOutput;
+  const omittedOutputMarker = "\n[earlier output omitted]\n";
+  let boundedOutput = safeOutput;
+
+  if (outputTruncated && safeLeadingOutput) {
+    const leadingBudget = Math.min(
+      safeLeadingOutput.length,
+      Math.floor((outputBudget - omittedOutputMarker.length) / 3),
+    );
+    const trailingBudget = Math.max(
+      0,
+      outputBudget - omittedOutputMarker.length - leadingBudget,
+    );
+    const boundedTail =
+      trailingBudget > 0 ? safeOutput.slice(-trailingBudget) : "";
+    boundedOutput = [safeLeadingOutput.slice(0, leadingBudget), boundedTail]
+      .filter(Boolean)
+      .join(omittedOutputMarker);
+  } else if (safeOutput.length > outputBudget) {
+    boundedOutput = safeOutput.slice(-outputBudget);
+  }
 
   return [
     `[${label}] process ${status}.`,
@@ -141,11 +165,19 @@ function formatProductionOutput(output, label, status, outputTruncated = false) 
 
 function captureProductionOutput(processHandle, label) {
   let output = "";
+  let leadingOutput = "";
   let outputTruncated = false;
   let status = "running";
 
   const append = (chunk) => {
-    output += chunk.toString();
+    const text = chunk.toString();
+    if (leadingOutput.length < MAX_PRODUCTION_FAILURE_CONTEXT_LENGTH) {
+      leadingOutput += text.slice(
+        0,
+        MAX_PRODUCTION_FAILURE_CONTEXT_LENGTH - leadingOutput.length,
+      );
+    }
+    output += text;
     if (output.length > MAX_PRODUCTION_OUTPUT_LENGTH) {
       outputTruncated = true;
       output = output.slice(-MAX_PRODUCTION_OUTPUT_LENGTH);
@@ -163,7 +195,13 @@ function captureProductionOutput(processHandle, label) {
   });
 
   return () =>
-    formatProductionOutput(output, label, status, outputTruncated);
+    formatProductionOutput(
+      output,
+      label,
+      status,
+      outputTruncated,
+      leadingOutput,
+    );
 }
 
 function extractProductionAssetUrls(documentHtml, documentUrl) {
@@ -815,25 +853,29 @@ test("production startup failures identify the service with bounded safe diagnos
     {
       label: "API server",
       marker: "SAFE_API_STARTUP_DIAGNOSTIC",
+      tailMarker: "SAFE_API_STARTUP_TAIL",
       sensitiveOutput:
         "apiKey=api-startup-secret Authorization: Bearer api-bearer-secret DATABASE_URL=https://api-user:api-password@example.test/db",
     },
     {
       label: "frontend server",
       marker: "SAFE_FRONTEND_STARTUP_DIAGNOSTIC",
+      tailMarker: "SAFE_FRONTEND_STARTUP_TAIL",
       sensitiveOutput:
         "session=frontend-session-secret password=frontend-password https://frontend-user:frontend-url-secret@example.test/app",
     },
   ];
 
   await withProductionGuardResources(async ({ startProcess }) => {
-    for (const { label, marker, sensitiveOutput } of failures) {
+    for (const { label, marker, tailMarker, sensitiveOutput } of failures) {
       const processHandle = startProcess(
         process.execPath,
         [
           "-e",
           `process.stderr.write(${JSON.stringify(
-            `${"startup noise ".repeat(2_000)}\n${marker} ${sensitiveOutput}\n`,
+            `${marker} ${sensitiveOutput}\n${"startup noise ".repeat(
+              2_000,
+            )}\n${tailMarker}\n`,
           )}); process.exit(1);`,
         ],
         {
@@ -860,6 +902,7 @@ test("production startup failures identify the service with bounded safe diagnos
           );
           assert.match(error.message, new RegExp(`\\[${label} output\\]`));
           assert.match(error.message, new RegExp(marker));
+          assert.match(error.message, new RegExp(tailMarker));
           assert.match(error.message, /\[output truncated\]/);
           assert.ok(
             error.message.length <= MAX_PRODUCTION_OUTPUT_LENGTH + 256,
