@@ -287,6 +287,13 @@ function Home() {
       .then(async ([draft, nextProfiles, nextJobDescriptions, nextGenerations]) => {
         if (!mounted) return;
         persistedDraftRef.current = draft;
+        if (draft && requestedDraftVersionRef.current === 0) {
+          // The hydrated snapshot is already the committed baseline. Mark it
+          // before enabling the save effect so opening a tab cannot turn the
+          // initial render into a stale, unsaved write.
+          persistedDraftVersionRef.current = 1;
+          requestedDraftVersionRef.current = 1;
+        }
         setProfiles(nextProfiles);
         setJobDescriptionHistory(nextJobDescriptions);
         setGenerations(nextGenerations);

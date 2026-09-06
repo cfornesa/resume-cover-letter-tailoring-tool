@@ -1097,9 +1097,13 @@ test("preserves unsaved edits while resolving a newer draft from another live ta
     ({ sessionId: secondSessionId } = await openBrowserTab(client, appUrl));
     await waitForTestId(client, secondSessionId, "select-active-profile");
     await waitForTextareas(client, secondSessionId, initialDraft);
-    // Hydration schedules the first local save, so let that baseline settle
-    // before the test treats a later edit as unsaved user work.
-    await new Promise((resolve) => setTimeout(resolve, 400));
+    // Hydration must establish the existing draft as the committed baseline,
+    // rather than scheduling a redundant save that could race another tab.
+    await waitForMissingTestId(
+      client,
+      secondSessionId,
+      "button-use-newer-draft",
+    );
     await evaluate(
       client,
       secondSessionId,
