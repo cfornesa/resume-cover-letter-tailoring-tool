@@ -449,6 +449,157 @@ test("notifies another tab when a library record changes", async () => {
   }
 });
 
+test("notifies another tab about every cascaded library deletion", async () => {
+  const indexedDB = new FakeIndexedDB();
+  const channels = new Map();
+  const previousWindow = globalThis.window;
+  const previousBroadcastChannel = globalThis.BroadcastChannel;
+
+  class TestBroadcastChannel {
+    constructor(name) {
+      this.name = name;
+      this.onmessage = null;
+      const peers = channels.get(name) ?? new Set();
+      peers.add(this);
+      channels.set(name, peers);
+    }
+
+    postMessage(data) {
+      for (const peer of channels.get(this.name) ?? []) {
+        if (peer === this) continue;
+        queueMicrotask(() => peer.onmessage?.({ data: clone(data) }));
+      }
+    }
+
+    close() {
+      channels.get(this.name)?.delete(this);
+    }
+  }
+
+  globalThis.BroadcastChannel = TestBroadcastChannel;
+  globalThis.window = {
+    addEventListener() {},
+    removeEventListener() {},
+  };
+
+  try {
+    const options = {
+      indexedDB,
+      databaseName: "shared-library-cascades",
+      idFactory: (() => {
+        let id = 0;
+        return () => `cascade-record-${++id}`;
+      })(),
+      now: () => "2026-09-05T12:25:00.000Z",
+    };
+    const firstTab = createLocalStore(options);
+    const secondTab = createLocalStore(options);
+    const changes = [];
+    const unsubscribe = firstTab.subscribeToLibrary((change) => {
+      changes.push(change);
+    });
+
+    const profile = await secondTab.createProfile({
+      name: "Cascade profile",
+      skills: [],
+      workHistory: [],
+      achievements: [],
+      education: [],
+    });
+    const resume = await secondTab.createResume({
+      profileId: profile.id,
+      rawText: "Cascade resume",
+      source: "paste",
+    });
+    const profileJob = await secondTab.createJobDescription({
+      jdText: "Cascade profile job",
+      parsedResult,
+    });
+    const profileGeneration = await secondTab.createGeneration({
+      profileId: profile.id,
+      jdId: profileJob.id,
+      type: "resume",
+      content: "Cascade profile result",
+    });
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    changes.length = 0;
+
+    await secondTab.deleteProfile(profile.id);
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    assert.deepEqual(
+      changes.map(({ recordType, operation, id }) => ({
+        recordType,
+        operation,
+        id,
+      })),
+      [
+        { recordType: "profile", operation: "deleted", id: profile.id },
+        { recordType: "resume", operation: "deleted", id: resume.id },
+        {
+          recordType: "generation",
+          operation: "deleted",
+          id: profileGeneration.id,
+        },
+      ],
+    );
+    assert.equal((await firstTab.listProfiles()).length, 0);
+    assert.equal((await firstTab.listResumes()).length, 0);
+    assert.equal((await firstTab.listGenerations()).length, 0);
+
+    const remainingProfile = await secondTab.createProfile({
+      name: "Remaining profile",
+      skills: [],
+      workHistory: [],
+      achievements: [],
+      education: [],
+    });
+    const job = await secondTab.createJobDescription({
+      jdText: "Cascade job",
+      parsedResult,
+    });
+    const generation = await secondTab.createGeneration({
+      profileId: remainingProfile.id,
+      jdId: job.id,
+      type: "coverLetter",
+      content: "Cascade job result",
+    });
+    const unrelatedJob = await secondTab.createJobDescription({
+      jdText: "Unrelated job",
+      parsedResult,
+    });
+    const unrelatedGeneration = await secondTab.createGeneration({
+      profileId: remainingProfile.id,
+      jdId: unrelatedJob.id,
+      type: "resume",
+      content: "Unrelated result",
+    });
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    changes.length = 0;
+
+    await secondTab.deleteJobDescription(job.id);
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    assert.deepEqual(
+      changes.map(({ recordType, operation, id }) => ({
+        recordType,
+        operation,
+        id,
+      })),
+      [
+        { recordType: "jobDescription", operation: "deleted", id: job.id },
+        { recordType: "generation", operation: "deleted", id: generation.id },
+      ],
+    );
+    assert.equal(await firstTab.getJobDescription(job.id), undefined);
+    assert.equal(await firstTab.getGeneration(generation.id), undefined);
+    assert.ok(await firstTab.getJobDescription(unrelatedJob.id));
+    assert.deepEqual(await firstTab.listGenerations(), [unrelatedGeneration]);
+    unsubscribe();
+  } finally {
+    globalThis.window = previousWindow;
+    globalThis.BroadcastChannel = previousBroadcastChannel;
+  }
+});
+
 test("deleting a generation does not change the active workspace draft", async () => {
   const store = makeStore();
   const profile = await store.createProfile({

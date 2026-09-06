@@ -1486,6 +1486,182 @@ test("warns before a stale saved-profile edit can replace another tab's version"
   }
 });
 
+test("removes profile and job-description cascades from every open library tab", async () => {
+  const appPort = await getFreePort();
+  const appProcess = spawn(
+    "pnpm",
+    ["--filter", "@workspace/resume-tailoring", "run", "dev"],
+    {
+      env: {
+        ...process.env,
+        BASE_PATH: "/",
+        PORT: String(appPort),
+        NODE_ENV: "test",
+      },
+      detached: true,
+      stdio: "ignore",
+    },
+  );
+  const browserProfile = await mkdtemp(
+    join(tmpdir(), "library-cascade-browser-"),
+  );
+  let browser;
+  let client;
+  let firstSessionId;
+  let secondSessionId;
+
+  try {
+    const appUrl = `http://127.0.0.1:${appPort}/`;
+    await waitForHttp(appUrl);
+    ({
+      browser,
+      client,
+      sessionId: firstSessionId,
+    } = await launchBrowser(appUrl, browserProfile));
+
+    const sourceRecords = await seedSourceRecords(client, firstSessionId);
+    await seedGeneratedResume(client, firstSessionId, sourceRecords.profileId);
+    await seedJobDescriptionScenario(
+      client,
+      firstSessionId,
+      sourceRecords.profileId,
+    );
+    await reloadPage(client, firstSessionId);
+    await waitForTestId(client, firstSessionId, "link-library");
+    await clickTestId(client, firstSessionId, "link-library");
+    await waitForTestId(client, firstSessionId, "button-new-profile");
+
+    ({ sessionId: secondSessionId } = await openBrowserTab(client, appUrl));
+    await waitForTestId(client, secondSessionId, "link-library");
+    await clickTestId(client, secondSessionId, "link-library");
+    await waitForTestId(client, secondSessionId, "button-new-profile");
+
+    await clickTestId(client, secondSessionId, "library-tab-profiles");
+    const profileDeleteTestId = `button-delete-profile-${sourceRecords.profileId}`;
+    await waitForTestId(client, secondSessionId, profileDeleteTestId);
+    await clickTestId(client, secondSessionId, profileDeleteTestId);
+    await waitForTestId(client, secondSessionId, "library-dialog");
+
+    await evaluate(
+      client,
+      firstSessionId,
+      `import("/src/lib/indexed-db.ts").then(({ createLocalStore }) =>
+        createLocalStore().deleteProfile(${JSON.stringify(sourceRecords.profileId)})
+      )`,
+    );
+    await waitForMissingTestId(client, secondSessionId, "library-dialog");
+    await waitForTestIdText(
+      client,
+      secondSessionId,
+      "library-tab-profiles",
+      "Profiles (0)",
+    );
+    await clickTestId(client, secondSessionId, "library-tab-resumes");
+    await waitForTestIdText(
+      client,
+      secondSessionId,
+      "library-tab-resumes",
+      "Resumes (0)",
+    );
+    await clickTestId(client, secondSessionId, "library-tab-generations");
+    await waitForTestIdText(
+      client,
+      secondSessionId,
+      "library-tab-generations",
+      "Generated results (0)",
+    );
+    await clickTestId(client, secondSessionId, "library-tab-jobs");
+    await waitForTestIdText(
+      client,
+      secondSessionId,
+      "library-tab-jobs",
+      "Job descriptions (3)",
+    );
+
+    const jobCascadeRecords = await evaluate(
+      client,
+      firstSessionId,
+      `import("/src/lib/indexed-db.ts").then(async ({ createLocalStore }) => {
+        const store = createLocalStore();
+        const profile = await store.createProfile({
+          name: "Job cascade profile",
+          skills: [],
+          workHistory: [],
+          achievements: [],
+          education: [],
+        });
+        const job = await store.createJobDescription({
+          jdText: "Job cascade description",
+          parsedResult: {
+            requiredKeywords: ["TypeScript"],
+            preferredKeywords: [],
+            industry: "Technology",
+            seniorityLevel: "Senior",
+          },
+        });
+        const generation = await store.createGeneration({
+          profileId: profile.id,
+          jdId: job.id,
+          type: "coverLetter",
+          content: "Job cascade generated result",
+        });
+        return { jobId: job.id, generationId: generation.id };
+      })`,
+    );
+    await waitForTestIdText(
+      client,
+      secondSessionId,
+      "library-tab-jobs",
+      "Job descriptions (4)",
+    );
+    const jobDeleteTestId = `button-delete-job-${jobCascadeRecords.jobId}`;
+    await waitForTestId(client, secondSessionId, jobDeleteTestId);
+    await clickTestId(client, secondSessionId, jobDeleteTestId);
+    await waitForTestId(client, secondSessionId, "library-dialog");
+
+    await evaluate(
+      client,
+      firstSessionId,
+      `import("/src/lib/indexed-db.ts").then(({ createLocalStore }) =>
+        createLocalStore().deleteJobDescription(${JSON.stringify(jobCascadeRecords.jobId)})
+      )`,
+    );
+    await waitForMissingTestId(client, secondSessionId, "library-dialog");
+    await waitForTestIdText(
+      client,
+      secondSessionId,
+      "library-tab-jobs",
+      "Job descriptions (3)",
+    );
+    await clickTestId(client, secondSessionId, "library-tab-generations");
+    await waitForTestIdText(
+      client,
+      secondSessionId,
+      "library-tab-generations",
+      "Generated results (0)",
+    );
+    assert.equal(
+      await evaluate(
+        client,
+        secondSessionId,
+        `Boolean(document.querySelector('[data-testid="button-delete-generation-${jobCascadeRecords.generationId}"]'))`,
+      ),
+      false,
+      "the generated result linked to the deleted job must disappear",
+    );
+  } finally {
+    await client?.close();
+    await stopProcess(browser);
+    await stopProcess(appProcess);
+    await rm(browserProfile, {
+      recursive: true,
+      force: true,
+      maxRetries: 10,
+      retryDelay: 100,
+    });
+  }
+});
+
 test("preserves unsaved workspace edits while deleting a copied generated result", async () => {
   const appPort = await getFreePort();
   const appProcess = spawn(

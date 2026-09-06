@@ -45,6 +45,7 @@ import {
   updateProfile,
   updateResume,
   type CreateProfileInput,
+  type LibraryChange,
 } from '@/lib/indexed-db';
 
 type LibraryTab = 'profiles' | 'resumes' | 'jobs' | 'generations';
@@ -66,6 +67,30 @@ type DeleteTarget =
   | { kind: 'job'; record: JobDescription }
   | { kind: 'generation'; record: Generation }
   | undefined;
+
+function deleteTargetMatchesChange(
+  target: Exclude<DeleteTarget, undefined>,
+  change: LibraryChange,
+) {
+  if (change.operation !== 'deleted') return false;
+  if (change.recordType === 'profile') {
+    return (
+      (target.kind === 'profile' && target.record.id === change.id) ||
+      (target.kind === 'resume' && target.record.profileId === change.id) ||
+      (target.kind === 'generation' && target.record.profileId === change.id)
+    );
+  }
+  if (change.recordType === 'resume') {
+    return target.kind === 'resume' && target.record.id === change.id;
+  }
+  if (change.recordType === 'jobDescription') {
+    return (
+      (target.kind === 'job' && target.record.id === change.id) ||
+      (target.kind === 'generation' && target.record.jdId === change.id)
+    );
+  }
+  return target.kind === 'generation' && target.record.id === change.id;
+}
 
 const GENERATION_UNDO_TIMEOUT_MS = 10_000;
 const MAX_GENERATION_UNDO_ENTRIES = 5;
@@ -617,9 +642,38 @@ export function LibraryPage() {
             : 'This saved item changed in another tab. Your unsaved edits are still here; close and reopen it to review the latest version before saving.',
         );
       }
+      if (change.operation === 'deleted') {
+        if (
+          deleteTarget &&
+          deleteTargetMatchesChange(deleteTarget, change)
+        ) {
+          setDeleteTarget(undefined);
+        }
+        if (change.recordType === 'generation') {
+          expireGenerationUndo(change.id);
+        }
+        if (change.recordType === 'profile') {
+          setProfiles((current) =>
+            current.filter((profile) => profile.id !== change.id),
+          );
+        } else if (change.recordType === 'resume') {
+          setResumes((current) =>
+            current.filter((resume) => resume.id !== change.id),
+          );
+        } else if (change.recordType === 'jobDescription') {
+          setJobs((current) =>
+            current.filter((job) => job.id !== change.id),
+          );
+        } else {
+          setGenerations((current) =>
+            current.filter((generation) => generation.id !== change.id),
+          );
+        }
+        return;
+      }
       void refresh();
     });
-  }, [profileForm?.id, refresh, resumeForm?.id]);
+  }, [deleteTarget, profileForm?.id, refresh, resumeForm?.id]);
 
   const openProfileForm = (profile: Profile | null) => {
     setLibraryConflict('');
@@ -797,7 +851,7 @@ export function LibraryPage() {
               {tab === 'profiles' && profiles.map((profile) => {
                 const resumeCount = resumes.filter((resume) => resume.profileId === profile.id).length;
                 const generationCount = generations.filter((generation) => generation.profileId === profile.id).length;
-                  return <LibraryRow key={profile.id} icon={<UserRound className="h-4 w-4" />} title={profile.name} meta={`Updated ${dateLabel(profile.updatedAt)} · ${profile.skills.length} skills · ${resumeCount} resume${resumeCount === 1 ? '' : 's'} · ${generationCount} result${generationCount === 1 ? '' : 's'}`} description={profile.achievements[0] ? excerpt(profile.achievements[0]) : 'Structured profile ready to reuse across applications.'} actions={<RecordActions itemLabel={`profile ${profile.name}`} onUse={() => void useProfile(profile)} onEdit={() => openProfileForm(profile)} editTestId={`button-edit-profile-${profile.id}`} onDelete={() => setDeleteTarget({ kind: 'profile', record: profile })} />} />;
+                  return <LibraryRow key={profile.id} icon={<UserRound className="h-4 w-4" />} title={profile.name} meta={`Updated ${dateLabel(profile.updatedAt)} · ${profile.skills.length} skills · ${resumeCount} resume${resumeCount === 1 ? '' : 's'} · ${generationCount} result${generationCount === 1 ? '' : 's'}`} description={profile.achievements[0] ? excerpt(profile.achievements[0]) : 'Structured profile ready to reuse across applications.'} actions={<RecordActions itemLabel={`profile ${profile.name}`} onUse={() => void useProfile(profile)} onEdit={() => openProfileForm(profile)} editTestId={`button-edit-profile-${profile.id}`} onDelete={() => setDeleteTarget({ kind: 'profile', record: profile })} deleteTestId={`button-delete-profile-${profile.id}`} />} />;
               })}
               {tab === 'resumes' && resumes.map((resume) => <LibraryRow key={resume.id} icon={<FileText className="h-4 w-4" />} title={`${profileById.get(resume.profileId)?.name ?? 'Unlinked profile'} resume`} meta={`Saved ${dateLabel(resume.createdAt)} · ${resume.source === 'paste' ? 'Pasted text' : 'Imported file'} · ${resume.rawText.length.toLocaleString()} characters`} description={excerpt(resume.rawText)} actions={<RecordActions itemLabel={`${profileById.get(resume.profileId)?.name ?? 'unlinked profile'} resume`} onUse={() => void useResume(resume)} onEdit={() => openResumeForm(resume)} editTestId={`button-edit-resume-${resume.id}`} onDelete={() => setDeleteTarget({ kind: 'resume', record: resume })} />} />)}
               {tab === 'jobs' && jobs.map((job) => {
