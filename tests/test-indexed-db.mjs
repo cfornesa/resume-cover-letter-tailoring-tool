@@ -6,7 +6,10 @@ import { createServer } from "node:net";
 import { join } from "node:path";
 import test from "node:test";
 
-import { createLocalStore } from "../artifacts/resume-tailoring/src/lib/indexed-db.ts";
+import {
+  createLocalStore,
+  GenerationSourceMissingError,
+} from "../artifacts/resume-tailoring/src/lib/indexed-db.ts";
 import { ResumePasteInputSchema } from "../lib/api-zod/src/domain.ts";
 
 function clone(value) {
@@ -476,6 +479,70 @@ test("deleting a generation does not change the active workspace draft", async (
   await store.deleteGeneration(generation.id);
 
   assert.equal(await store.getGeneration(generation.id), undefined);
+  const { revision: _revision, ...draftValues } = draft;
+  assert.deepEqual(await store.getWorkspaceDraft(), draftValues);
+});
+
+test("does not restore a deleted generation after either source is removed", async () => {
+  const store = makeStore();
+  const profile = await store.createProfile({
+    name: "Undo Profile",
+    skills: [],
+    workHistory: [],
+    achievements: [],
+    education: [],
+  });
+  const unrelatedProfile = await store.createProfile({
+    name: "Unrelated Profile",
+    skills: [],
+    workHistory: [],
+    achievements: [],
+    education: [],
+  });
+  const job = await store.createJobDescription({
+    jdText: "The role whose result is being undone",
+    parsedResult,
+  });
+  const unrelatedJob = await store.createJobDescription({
+    jdText: "An unrelated saved role",
+    parsedResult,
+  });
+  const generation = await store.createGeneration({
+    profileId: profile.id,
+    jdId: job.id,
+    type: "resume",
+    content: "Pending undo result",
+  });
+  const unrelatedGeneration = await store.createGeneration({
+    profileId: unrelatedProfile.id,
+    jdId: unrelatedJob.id,
+    type: "coverLetter",
+    content: "Unrelated saved result",
+  });
+  const draft = await store.saveWorkspaceDraft({
+    profileId: profile.id,
+    jdId: job.id,
+    resumeText: "Active workspace text",
+    jobDescriptionText: job.jdText,
+  });
+
+  await store.deleteGeneration(generation.id);
+  await store.deleteProfile(profile.id);
+  await store.deleteJobDescription(job.id);
+
+  await assert.rejects(
+    () => store.restoreGeneration(generation),
+    (error) => {
+      assert.ok(error instanceof GenerationSourceMissingError);
+      assert.deepEqual(error.missingSources, ["profile", "jobDescription"]);
+      assert.match(error.message, /profile and job description/);
+      return true;
+    },
+  );
+  assert.equal(await store.getGeneration(generation.id), undefined);
+  assert.deepEqual(await store.listGenerations(), [unrelatedGeneration]);
+  assert.equal(await store.getProfile(unrelatedProfile.id) !== undefined, true);
+  assert.equal(await store.getJobDescription(unrelatedJob.id) !== undefined, true);
   const { revision: _revision, ...draftValues } = draft;
   assert.deepEqual(await store.getWorkspaceDraft(), draftValues);
 });

@@ -33,6 +33,7 @@ import {
   deleteGeneration,
   deleteProfile,
   deleteResume,
+  GenerationSourceMissingError,
   getWorkspaceDraft,
   listGenerations,
   listJobDescriptions,
@@ -706,6 +707,9 @@ export function LibraryPage() {
       await refresh();
     } catch (caught) {
       setUndoingGenerationId(undefined);
+      if (caught instanceof GenerationSourceMissingError) {
+        expireGenerationUndo(generationId);
+      }
       setError(caught instanceof Error ? caught.message : 'The generated result could not be restored.');
     }
   };

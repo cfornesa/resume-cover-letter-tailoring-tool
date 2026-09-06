@@ -130,6 +130,26 @@ export class LibraryRecordConflictError extends Error {
   }
 }
 
+export type GenerationRestoreSource = "profile" | "jobDescription";
+
+export class GenerationSourceMissingError extends Error {
+  readonly missingSources: GenerationRestoreSource[];
+
+  constructor(missingSources: GenerationRestoreSource[]) {
+    const sourceLabel =
+      missingSources.length > 1
+        ? "profile and job description"
+        : missingSources[0] === "profile"
+          ? "profile"
+          : "job description";
+    super(
+      `The generated result could not be restored because its ${sourceLabel} no longer exists.`,
+    );
+    this.name = "GenerationSourceMissingError";
+    this.missingSources = missingSources;
+  }
+}
+
 export type LocalStorageErrorKind =
   | "quota"
   | "blocked"
@@ -1218,14 +1238,69 @@ export function createLocalStore(options: LocalStoreOptions = {}): LocalStore {
     generation: Generation,
     options?: LibraryRecordSaveOptions,
   ): Promise<Generation> => {
-    const existing = await getGeneration(generation.id);
-    if (
-      options?.expectedRecord &&
-      (!existing || !recordsMatch(existing, options.expectedRecord))
-    ) {
-      throw new LibraryRecordConflictError(existing);
-    }
-    await putRecord(LOCAL_STORE_NAMES.generations, generation);
+    const database = await getDatabase();
+    let existing: Generation | undefined;
+    let restored = false;
+    let failure: Error | undefined;
+    await runTransaction(
+      database,
+      [
+        LOCAL_STORE_NAMES.generations,
+        LOCAL_STORE_NAMES.profiles,
+        LOCAL_STORE_NAMES.jdHistory,
+      ],
+      "readwrite",
+      (transaction) => {
+        const generationStore = transaction.objectStore(
+          LOCAL_STORE_NAMES.generations,
+        );
+        const profileStore = transaction.objectStore(LOCAL_STORE_NAMES.profiles);
+        const jobDescriptionStore = transaction.objectStore(
+          LOCAL_STORE_NAMES.jdHistory,
+        );
+        const generationRequest = generationStore.get(generation.id);
+        const profileRequest = profileStore.get(generation.profileId);
+        const jobDescriptionRequest = jobDescriptionStore.get(generation.jdId);
+        let completedRequests = 0;
+        let currentProfile: Profile | undefined;
+        let currentJobDescription: JobDescription | undefined;
+
+        const finishRestore = () => {
+          completedRequests += 1;
+          if (completedRequests !== 3) return;
+
+          existing = generationRequest.result as Generation | undefined;
+          currentProfile = profileRequest.result as Profile | undefined;
+          currentJobDescription =
+            jobDescriptionRequest.result as JobDescription | undefined;
+
+          if (
+            options?.expectedRecord &&
+            (!existing || !recordsMatch(existing, options.expectedRecord))
+          ) {
+            failure = new LibraryRecordConflictError(existing);
+            return;
+          }
+
+          const missingSources: GenerationRestoreSource[] = [];
+          if (!currentProfile) missingSources.push("profile");
+          if (!currentJobDescription) missingSources.push("jobDescription");
+          if (missingSources.length > 0) {
+            failure = new GenerationSourceMissingError(missingSources);
+            return;
+          }
+
+          generationStore.put(generation);
+          restored = true;
+        };
+
+        generationRequest.onsuccess = finishRestore;
+        profileRequest.onsuccess = finishRestore;
+        jobDescriptionRequest.onsuccess = finishRestore;
+      },
+    );
+    if (failure) throw failure;
+    if (!restored) throw new LocalStorageError("temporary");
     publishLibraryChange({
       type: "library-record-changed",
       recordType: "generation",
