@@ -796,19 +796,21 @@ test("production build failures include bounded safe diagnostics", async () => {
   const failures = [
     {
       label: "API build",
+      outputStream: "stderr",
       marker: "SAFE_API_BUILD_DIAGNOSTIC",
       sensitiveOutput:
         "apiKey=api-build-secret Authorization: Bearer api-build-bearer-secret",
     },
     {
       label: "frontend build",
+      outputStream: "stdout",
       marker: "SAFE_FRONTEND_BUILD_DIAGNOSTIC",
       sensitiveOutput:
         "session=frontend-build-session-secret password=frontend-build-password",
     },
   ];
 
-  for (const { label, marker, sensitiveOutput } of failures) {
+  for (const { label, outputStream, marker, sensitiveOutput } of failures) {
     await assert.rejects(
       () =>
         runProductionGuardStep(label, () =>
@@ -816,7 +818,7 @@ test("production build failures include bounded safe diagnostics", async () => {
             process.execPath,
             [
               "-e",
-              `process.stderr.write(${JSON.stringify(
+              `process.${outputStream}.write(${JSON.stringify(
                 "build noise ",
               )}.repeat(2000)+${JSON.stringify(
                 `\n${marker} ${sensitiveOutput}\n`,
