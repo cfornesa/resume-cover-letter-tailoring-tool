@@ -97,74 +97,6 @@ async function waitForHttp(url, timeout = 15_000) {
   throw lastError ?? new Error(`Timed out waiting for ${url}.`);
 }
 
-const MAX_PRODUCTION_OUTPUT_LENGTH = 8_000;
-
-function redactProductionOutput(output) {
-  let safeOutput = output;
-  const sensitiveEnvironmentValues = Object.entries(process.env)
-    .filter(
-      ([name, value]) =>
-        value &&
-        value.length >= 4 &&
-        /(?:api[_-]?key|token|secret|password|credential|private[_-]?key|database[_-]?url)/i.test(
-          name,
-        ),
-    )
-    .map(([, value]) => value);
-
-  for (const value of sensitiveEnvironmentValues) {
-    safeOutput = safeOutput.split(value).join("[REDACTED]");
-  }
-
-  return safeOutput
-    .replace(
-      /(authorization\s*[:=]\s*bearer\s+|bearer\s+)[^\s]+/gi,
-      "$1[REDACTED]",
-    )
-    .replace(
-      /((?:api[_-]?key|access[_-]?token|refresh[_-]?token|password|passwd|secret|session|cookie|credential|private[_-]?key|database[_-]?url)\s*[:=]\s*)(["']?)[^\s"',;]+/gi,
-      "$1$2[REDACTED]",
-    )
-    .replace(/(https?:\/\/)([^/\s:@]+):([^@\s]+)@/gi, "$1[REDACTED]@");
-}
-
-function captureProductionOutput(processHandle, label) {
-  let output = "";
-  let outputTruncated = false;
-  let status = "running";
-
-  const append = (chunk) => {
-    output += chunk.toString();
-    if (output.length > MAX_PRODUCTION_OUTPUT_LENGTH) {
-      outputTruncated = true;
-      output = output.slice(-MAX_PRODUCTION_OUTPUT_LENGTH);
-    }
-  };
-
-  processHandle.stdout?.on("data", append);
-  processHandle.stderr?.on("data", append);
-  processHandle.once("error", (error) => {
-    append(`[process error] ${error.message}\n`);
-  });
-  processHandle.once("exit", (code, signal) => {
-    status =
-      signal === null
-        ? `exited with code ${code}`
-        : `terminated by ${signal}`;
-  });
-
-  return () => {
-    const outputText = redactProductionOutput(output).trim();
-    const suffix = outputTruncated ? "\n[output truncated]" : "";
-    return [
-      `[${label}] process ${status}.`,
-      outputText ? `[${label} output]\n${outputText}${suffix}` : "",
-    ]
-      .filter(Boolean)
-      .join("\n");
-  };
-}
-
 async function stopProcess(processHandle) {
   if (!processHandle || processHandle.exitCode !== null) return;
   const exited = new Promise((resolve) => processHandle.once("exit", resolve));
@@ -214,25 +146,56 @@ async function runCommand(command, args, options = {}) {
   });
 }
 
-async function runProductionGuardStep(label, operation, getDiagnostics) {
+async function runProductionGuardStep(label, operation) {
   try {
     return await operation();
-  } catch (error) {
-    const reason = redactProductionOutput(
-      error instanceof Error ? error.message : String(error),
-    );
-    const diagnostics = getDiagnostics?.();
-    throw new Error(
-      [
-        `[production fixture guard] ${label} failed: ${reason}`,
-        diagnostics,
-      ]
-        .filter(Boolean)
-        .join("\n"),
-      { cause: error },
-    );
+  } catch {
+    throw new Error(`[production fixture guard] ${label} failed.`);
   }
 }
+
+test("production API, frontend, and browser guard failures stay concise", async () => {
+  const stages = [
+    "API build",
+    "frontend build",
+    "API server",
+    "frontend server",
+    "browser check",
+  ];
+  const commandOutput =
+    "build log: source text PRIVATE_SOURCE_TEXT apiKey=test-provider-key";
+  const providerPayload =
+    "provider response: raw-upstream-provider-payload Fixture tailored resume";
+
+  for (const stage of stages) {
+    await assert.rejects(
+      () =>
+        runProductionGuardStep(
+          stage,
+          async () => {
+            throw new Error(commandOutput);
+          },
+          () => providerPayload,
+        ),
+      (error) => {
+        assert.equal(
+          error.message,
+          `[production fixture guard] ${stage} failed.`,
+        );
+        assert.equal(error.cause, undefined);
+        assert.doesNotMatch(
+          error.stack,
+          /PRIVATE_SOURCE_TEXT|test-provider-key/,
+        );
+        assert.doesNotMatch(
+          error.stack,
+          /raw-upstream-provider-payload|Fixture tailored resume/,
+        );
+        return true;
+      },
+    );
+  }
+});
 
 async function evaluate(client, sessionId, expression) {
   const result = await client.send(
@@ -3093,16 +3056,14 @@ test("keeps provider fixture routes unavailable in a production API", async () =
     {
       env: environment,
       detached: true,
-      stdio: ["ignore", "pipe", "pipe"],
+      stdio: "ignore",
     },
   );
-  const getApiDiagnostics = captureProductionOutput(apiProcess, "API server");
 
   try {
     const apiUrl = `http://127.0.0.1:${apiPort}`;
     await runProductionGuardStep("API server", () =>
       waitForHttp(`${apiUrl}/api/healthz`),
-      getApiDiagnostics,
     );
     const parsedJD = {
       requiredKeywords: ["TypeScript", "React"],
@@ -3202,12 +3163,8 @@ test("does not render the provider fixture panel in a production frontend", asyn
     {
       env: environment,
       detached: true,
-      stdio: ["ignore", "pipe", "pipe"],
+      stdio: "ignore",
     },
-  );
-  const getFrontendDiagnostics = captureProductionOutput(
-    appProcess,
-    "frontend server",
   );
   const browserProfile = await mkdtemp(join(tmpdir(), "production-fixture-browser-"));
   let browser;
@@ -3218,7 +3175,6 @@ test("does not render the provider fixture panel in a production frontend", asyn
     const appUrl = `http://127.0.0.1:${appPort}/`;
     await runProductionGuardStep("frontend server", () =>
       waitForHttp(appUrl),
-      getFrontendDiagnostics,
     );
     await runProductionGuardStep(
       "browser check",
@@ -3245,7 +3201,6 @@ test("does not render the provider fixture panel in a production frontend", asyn
           false,
         );
       },
-      getFrontendDiagnostics,
     );
   } finally {
     await client?.close();
@@ -3298,22 +3253,17 @@ test("connects a production frontend to the production API through its proxy", a
     {
       env: apiEnvironment,
       detached: true,
-      stdio: ["ignore", "pipe", "pipe"],
+      stdio: "ignore",
     },
   );
-  const getApiDiagnostics = captureProductionOutput(apiProcess, "API server");
   const appProcess = spawn(
     "pnpm",
     ["--filter", "@workspace/resume-tailoring", "run", "serve"],
     {
       env: appEnvironment,
       detached: true,
-      stdio: ["ignore", "pipe", "pipe"],
+      stdio: "ignore",
     },
-  );
-  const getFrontendDiagnostics = captureProductionOutput(
-    appProcess,
-    "frontend server",
   );
   const browserProfile = await mkdtemp(join(tmpdir(), "production-proxy-browser-"));
   let browser;
@@ -3325,11 +3275,9 @@ test("connects a production frontend to the production API through its proxy", a
     const appUrl = `http://127.0.0.1:${appPort}/`;
     await runProductionGuardStep("API server", () =>
       waitForHttp(`${apiUrl}/api/healthz`),
-      getApiDiagnostics,
     );
     await runProductionGuardStep("frontend server", () =>
       waitForHttp(appUrl),
-      getFrontendDiagnostics,
     );
     await runProductionGuardStep(
       "browser check",
@@ -3373,7 +3321,6 @@ test("connects a production frontend to the production API through its proxy", a
         assert.equal(proxiedResponses[1].status, 404);
         assert.doesNotMatch(proxiedResponses[1].body, /Fixture tailored resume/);
       },
-      () => `${getApiDiagnostics()}\n${getFrontendDiagnostics()}`,
     );
   } finally {
     await client?.close();
@@ -3422,22 +3369,17 @@ test("connects a mounted production frontend to the production API through its p
     {
       env: apiEnvironment,
       detached: true,
-      stdio: ["ignore", "pipe", "pipe"],
+      stdio: "ignore",
     },
   );
-  const getApiDiagnostics = captureProductionOutput(apiProcess, "API server");
   const appProcess = spawn(
     "pnpm",
     ["--filter", "@workspace/resume-tailoring", "run", "serve"],
     {
       env: appEnvironment,
       detached: true,
-      stdio: ["ignore", "pipe", "pipe"],
+      stdio: "ignore",
     },
-  );
-  const getFrontendDiagnostics = captureProductionOutput(
-    appProcess,
-    "frontend server",
   );
   const browserProfile = await mkdtemp(
     join(tmpdir(), "mounted-production-proxy-browser-"),
@@ -3451,11 +3393,9 @@ test("connects a mounted production frontend to the production API through its p
     const appUrl = `http://127.0.0.1:${appPort}${basePath}`;
     await runProductionGuardStep("API server", () =>
       waitForHttp(`${apiUrl}/api/healthz`),
-      getApiDiagnostics,
     );
     await runProductionGuardStep("frontend server", () =>
       waitForHttp(appUrl),
-      getFrontendDiagnostics,
     );
     await runProductionGuardStep(
       "browser check",
@@ -3488,7 +3428,6 @@ test("connects a mounted production frontend to the production API through its p
           body: { status: "ok" },
         });
       },
-      () => `${getApiDiagnostics()}\n${getFrontendDiagnostics()}`,
     );
   } finally {
     await client?.close();

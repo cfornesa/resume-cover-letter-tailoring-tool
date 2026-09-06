@@ -9,3 +9,4 @@
 - [Parity CLI fixture tests](parity-cli-tests.md) — preserve a temporary repository cwd by invoking the scripts package's local tsx binary directly.
 - [Desktop viewer verification](desktop-viewer-verification.md) — temporary viewer installs update `.replit`; restore validated project config after manual export checks.
 - [Related-record restoration](related-record-restoration.md) — restore generated records only after validating required parent records in one transaction.
+- [Production guard privacy](production-guard-privacy.md) — CI fixture checks should expose only safe stage labels, never build, source, or provider output.
