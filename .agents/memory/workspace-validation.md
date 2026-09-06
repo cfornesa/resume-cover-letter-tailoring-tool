@@ -18,4 +18,6 @@ environment issue separately. Browser tests stored at the workspace root must
 be invoked from the filtered package with paths relative to that package; pass
 multiple files as separate commands when pnpm exec collapses arguments. If the
 full long browser file fails after unrelated earlier cases, rerun the named
-case alone before attributing the failure to a focused UI change.
+case alone before attributing the failure to a focused UI change. When browser
+cases share local dev-server and Chromium resources, run the full file with
+test concurrency disabled to avoid cross-case timing noise.

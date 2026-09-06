@@ -542,6 +542,29 @@ async function seedSourceRecords(client, sessionId) {
   );
 }
 
+async function seedProfileOnly(client, sessionId) {
+  return evaluate(
+    client,
+    sessionId,
+    `import("/src/lib/indexed-db.ts").then(async ({ createLocalStore }) => {
+      const profile = await createLocalStore().createProfile({
+        name: "Alex Candidate",
+        skills: ["TypeScript", "React"],
+        workHistory: [{
+          company: "Example Labs",
+          title: "Frontend Engineer",
+          startDate: "2021",
+          current: true,
+          bullets: ["Built reliable web products"],
+        }],
+        achievements: ["Improved product reliability"],
+        education: [],
+      });
+      return { profileId: profile.id };
+    })`,
+  );
+}
+
 async function readProfile(client, sessionId, profileId) {
   const encodedProfileId = JSON.stringify(profileId);
   return evaluate(
@@ -956,11 +979,111 @@ function storageFailureDocumentScript(kind) {
   })()`;
 }
 
+const storageRetryControllerDocumentScript = `(() => {
+  const realTransaction = IDBDatabase.prototype.transaction;
+  window.__storageRetryTest = {
+    mode: "success",
+    writeAttempts: 0,
+    pendingTransactions: [],
+    released: false,
+    release() {
+      this.mode = "success";
+      this.released = true;
+      const pending = this.pendingTransactions.splice(0);
+      for (const callback of pending) callback();
+    },
+  };
+  IDBDatabase.prototype.transaction = function (...args) {
+    const mode = args[1] ?? "readonly";
+    if (mode !== "readwrite") {
+      return realTransaction.apply(this, args);
+    }
+    if (window.__storageRetryTest.mode === "fail") {
+      throw new DOMException("Retry test storage failure", "QuotaExceededError");
+    }
+    const transaction = realTransaction.apply(this, args);
+    if (window.__storageRetryTest.mode !== "delay") {
+      return transaction;
+    }
+    window.__storageRetryTest.writeAttempts += 1;
+
+    let oncomplete;
+    let onerror;
+    let onabort;
+    const proxy = new Proxy(transaction, {
+      get(target, property) {
+        if (property === "oncomplete") return oncomplete;
+        if (property === "onerror") return onerror;
+        if (property === "onabort") return onabort;
+        const value = Reflect.get(target, property, target);
+        return typeof value === "function" ? value.bind(target) : value;
+      },
+      set(target, property, value) {
+        if (property === "oncomplete") {
+          oncomplete = value;
+          target.oncomplete = (event) => {
+            const finish = () => value?.(event);
+            if (
+              window.__storageRetryTest.mode === "delay" &&
+              !window.__storageRetryTest.released
+            ) {
+              window.__storageRetryTest.pendingTransactions.push(finish);
+            } else {
+              finish();
+            }
+          };
+          return true;
+        }
+        if (property === "onerror") {
+          onerror = value;
+          target.onerror = value;
+          return true;
+        }
+        if (property === "onabort") {
+          onabort = value;
+          target.onabort = value;
+          return true;
+        }
+        return Reflect.set(target, property, value);
+      },
+    });
+    return proxy;
+  };
+})()`;
+
 async function setStorageFailureMode(client, sessionId, mode) {
   await evaluate(
     client,
     sessionId,
     `window.__storageFailureMode = ${JSON.stringify(mode)}; true`,
+  );
+}
+
+async function setStorageRetryMode(client, sessionId, mode) {
+  await evaluate(
+    client,
+    sessionId,
+    `(() => {
+      if (!window.__storageRetryTest) {
+        throw new Error("Storage retry controller is not installed.");
+      }
+      window.__storageRetryTest.mode = ${JSON.stringify(mode)};
+      return true;
+    })()`,
+  );
+}
+
+async function releaseStorageRetry(client, sessionId) {
+  await evaluate(
+    client,
+    sessionId,
+    `(() => {
+      if (!window.__storageRetryTest) {
+        throw new Error("Storage retry controller is not installed.");
+      }
+      window.__storageRetryTest.release();
+      return true;
+    })()`,
   );
 }
 
@@ -1062,6 +1185,146 @@ test("gives a safe recovery step when browser storage quota is exhausted", async
     rawDetail: "Low quota diagnostic detail",
     profilePrefix: "quota-storage-browser",
   });
+});
+
+test("does not duplicate a resume when recovery is clicked repeatedly", async () => {
+  const appPort = await getFreePort();
+  const appProcess = spawn(
+    "pnpm",
+    ["--filter", "@workspace/resume-tailoring", "run", "dev"],
+    {
+      env: {
+        ...process.env,
+        BASE_PATH: "/",
+        PORT: String(appPort),
+        NODE_ENV: "test",
+      },
+      detached: true,
+      stdio: "ignore",
+    },
+  );
+  const browserProfile = await mkdtemp(
+    join(tmpdir(), "duplicate-recovery-browser-"),
+  );
+  let browser;
+  let client;
+  let sessionId;
+
+  try {
+    const appUrl = `http://127.0.0.1:${appPort}/`;
+    await waitForHttp(appUrl);
+    ({
+      browser,
+      client,
+      sessionId,
+    } = await launchBrowser(
+      appUrl,
+      browserProfile,
+      storageRetryControllerDocumentScript,
+    ));
+    await waitForTestId(client, sessionId, "textarea-resume");
+
+    await seedProfileOnly(client, sessionId);
+    await reloadPage(client, sessionId);
+    await waitForTestId(client, sessionId, "select-active-profile");
+    const resumeText =
+      "Alex Candidate\nFrontend Engineer\nTypeScript and React";
+    await setTextarea(client, sessionId, "textarea-resume", resumeText);
+    await waitForWorkspaceDraft(client, sessionId, {
+      resumeText,
+      jobDescriptionText: "",
+    });
+    await setStorageRetryMode(client, sessionId, "fail");
+    await clickTestId(client, sessionId, "button-save-resume");
+    await waitForTestId(client, sessionId, "storage-recovery-alert");
+    await waitForTestIdText(
+      client,
+      sessionId,
+      "storage-recovery-alert",
+      "Retry resume save",
+    );
+
+    await setStorageRetryMode(client, sessionId, "delay");
+    await evaluate(
+      client,
+      sessionId,
+      `(() => {
+        const button = document.querySelector('[data-testid="button-retry-draft-save"]');
+        if (!button) throw new Error("Recovery button was not found.");
+        button.click();
+        button.click();
+        return true;
+      })()`,
+    );
+    await evaluate(
+      client,
+      sessionId,
+      `new Promise((resolve, reject) => {
+        const deadline = Date.now() + 5_000;
+        const check = () => {
+          if (window.__storageRetryTest?.pendingTransactions.length) {
+            resolve(true);
+            return;
+          }
+          if (Date.now() >= deadline) {
+            reject(new Error("Timed out waiting for the delayed recovery save."));
+            return;
+          }
+          setTimeout(check, 20);
+        };
+        check();
+      })`,
+    );
+    assert.equal(
+      await evaluate(
+        client,
+        sessionId,
+        `window.__storageRetryTest.writeAttempts`,
+      ),
+      1,
+      "repeated recovery clicks must share one write attempt",
+    );
+    assert.equal(
+      await evaluate(
+        client,
+        sessionId,
+        `Boolean(document.querySelector('[data-testid="storage-recovery-alert"]'))`,
+      ),
+      true,
+      "the recovery banner must remain until the retry succeeds",
+    );
+
+    await releaseStorageRetry(client, sessionId);
+    await waitForMissingTestId(client, sessionId, "storage-recovery-alert");
+    const records = await evaluate(
+      client,
+      sessionId,
+      `import("/src/lib/indexed-db.ts").then(async ({ createLocalStore }) => {
+        const store = createLocalStore();
+        return {
+          profiles: await store.listProfiles(),
+          resumes: await store.listResumes(),
+          jobs: await store.listJobDescriptions(),
+          generations: await store.listGenerations(),
+        };
+      })`,
+    );
+    assert.equal(records.profiles.length, 1);
+    assert.equal(records.resumes.length, 1);
+    assert.equal(records.jobs.length, 0);
+    assert.equal(records.generations.length, 0);
+    assert.equal(records.resumes[0].rawText, resumeText);
+  } finally {
+    await client?.close();
+    await stopProcess(browser);
+    await stopProcess(appProcess);
+    await rm(browserProfile, {
+      recursive: true,
+      force: true,
+      maxRetries: 10,
+      retryDelay: 100,
+    });
+  }
 });
 
 const disableBroadcastChannelDocumentScript = `(() => {

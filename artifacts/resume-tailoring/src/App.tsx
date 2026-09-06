@@ -229,6 +229,7 @@ function Home() {
   const storageRecoveryRef = useRef<StorageRecoveryAction | undefined>(
     undefined,
   );
+  const storageRetryInFlightRef = useRef<Promise<void> | null>(null);
   const retryDraftSaveRef = useRef<() => Promise<void>>(() =>
     Promise.resolve(),
   );
@@ -268,11 +269,24 @@ function Home() {
   };
 
   const retryStorageOperation = async () => {
-    const action = storageRecoveryRef.current;
+    const inFlightRetry = storageRetryInFlightRef.current;
+    if (inFlightRetry) return inFlightRetry;
+
+    const retry = (async () => {
+      const action = storageRecoveryRef.current;
+      try {
+        await (action?.retry ?? (() => retryDraftSaveRef.current()))();
+      } catch {
+        // The failed operation updates the recovery state with its latest error.
+      }
+    })();
+    storageRetryInFlightRef.current = retry;
     try {
-      await (action?.retry ?? (() => retryDraftSaveRef.current()))();
-    } catch {
-      // The failed operation updates the recovery state with its latest error.
+      await retry;
+    } finally {
+      if (storageRetryInFlightRef.current === retry) {
+        storageRetryInFlightRef.current = null;
+      }
     }
   };
 
