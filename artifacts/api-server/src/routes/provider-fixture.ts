@@ -126,14 +126,20 @@ export function createProviderFixtureRouter(
   adapter: ProviderFixtureAdapter = createProviderFixtureAdapter(),
 ): IRouter {
   const router: IRouter = Router();
-  router.post("/provider-fixture/parse-jd", (request, response, next) => {
-    void handleParse(request, response, adapter).catch(next);
-  });
-  router.post("/provider-fixture/generate", (request, response, next) => {
-    void handleGenerate(request, response, adapter).catch(next);
-  });
-  router.post("/provider-fixture/ats-check", (request, response, next) => {
-    void handleAts(request, response, adapter).catch(next);
-  });
+  for (const { operation, handler } of PROVIDER_FIXTURE_ROUTES) {
+    router.post(`/provider-fixture/${operation}`, (request, response, next) => {
+      void handler(request, response, adapter).catch(next);
+    });
+  }
   return router;
 }
+
+const PROVIDER_FIXTURE_ROUTES = [
+  { operation: "parse-jd", handler: handleParse },
+  { operation: "generate", handler: handleGenerate },
+  { operation: "ats-check", handler: handleAts },
+] as const;
+
+export const PROVIDER_FIXTURE_OPERATIONS = PROVIDER_FIXTURE_ROUTES.map(
+  ({ operation }) => operation,
+);

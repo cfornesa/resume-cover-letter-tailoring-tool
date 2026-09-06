@@ -5,6 +5,7 @@ import { spawn } from "node:child_process";
 import { createServer } from "node:net";
 import { join } from "node:path";
 import test from "node:test";
+import { PROVIDER_FIXTURE_OPERATIONS } from "../artifacts/api-server/src/routes/provider-fixture.ts";
 
 const TEST_API_KEY = "test-provider-key";
 const RAW_UPSTREAM_PAYLOAD = "raw-upstream-provider-payload";
@@ -3146,6 +3147,11 @@ test("keeps provider fixture routes unavailable in a production API", async () =
         },
       },
     ];
+    assert.deepEqual(
+      fixtureRequests.map(({ operation }) => operation).sort(),
+      [...PROVIDER_FIXTURE_OPERATIONS].sort(),
+      "production fixture guard must explicitly check every fixture operation",
+    );
 
     for (const { operation, body } of fixtureRequests) {
       const response = await runProductionGuardStep("API fixture check", () =>
