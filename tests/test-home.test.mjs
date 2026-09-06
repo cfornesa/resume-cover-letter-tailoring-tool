@@ -1052,7 +1052,16 @@ test("gives a safe recovery step when browser storage quota is exhausted", async
   });
 });
 
-test("preserves unsaved edits while resolving a newer draft from another live tab", async () => {
+const disableBroadcastChannelDocumentScript = `(() => {
+  Object.defineProperty(window, "BroadcastChannel", {
+    configurable: true,
+    value: undefined,
+  });
+})()`;
+
+async function runDraftConflictScenario({
+  disableBroadcastChannel = false,
+} = {}) {
   const appPort = await getFreePort();
   const appProcess = spawn(
     "pnpm",
@@ -1068,7 +1077,17 @@ test("preserves unsaved edits while resolving a newer draft from another live ta
       stdio: "ignore",
     },
   );
-  const browserProfile = await mkdtemp(join(tmpdir(), "draft-conflict-browser-"));
+  const browserProfile = await mkdtemp(
+    join(
+      tmpdir(),
+      disableBroadcastChannel
+        ? "draft-conflict-storage-browser-"
+        : "draft-conflict-browser-",
+    ),
+  );
+  const documentScript = disableBroadcastChannel
+    ? disableBroadcastChannelDocumentScript
+    : undefined;
   let browser;
   let client;
   let firstSessionId;
@@ -1081,7 +1100,11 @@ test("preserves unsaved edits while resolving a newer draft from another live ta
       browser,
       client,
       sessionId: firstSessionId,
-    } = await launchBrowser(appUrl, browserProfile));
+    } = await launchBrowser(appUrl, browserProfile, documentScript));
+    assert.equal(
+      await evaluate(client, firstSessionId, "typeof BroadcastChannel"),
+      disableBroadcastChannel ? "undefined" : "function",
+    );
 
     // Seed both the source record and the initial committed draft before the
     // second tab opens, so both tabs hydrate from the same browser-local base.
@@ -1094,9 +1117,17 @@ test("preserves unsaved edits while resolving a newer draft from another live ta
     };
     await waitForTextareas(client, firstSessionId, initialDraft);
 
-    ({ sessionId: secondSessionId } = await openBrowserTab(client, appUrl));
+    ({ sessionId: secondSessionId } = await openBrowserTab(
+      client,
+      appUrl,
+      documentScript,
+    ));
     await waitForTestId(client, secondSessionId, "select-active-profile");
     await waitForTextareas(client, secondSessionId, initialDraft);
+    assert.equal(
+      await evaluate(client, secondSessionId, "typeof BroadcastChannel"),
+      disableBroadcastChannel ? "undefined" : "function",
+    );
     // Hydration must establish the existing draft as the committed baseline,
     // rather than scheduling a redundant save that could race another tab.
     await waitForMissingTestId(
@@ -1104,22 +1135,43 @@ test("preserves unsaved edits while resolving a newer draft from another live ta
       secondSessionId,
       "button-use-newer-draft",
     );
-    await evaluate(
-      client,
-      secondSessionId,
-      `(() => {
-        window.__draftBroadcastMessages = [];
-        window.__draftBroadcastSpy = new BroadcastChannel("draftline-local:workspace-draft");
-        window.__draftBroadcastSpy.onmessage = (event) => {
-          window.__draftBroadcastMessages.push(event.data);
-        };
-        return typeof BroadcastChannel;
-      })()`,
-    );
+    if (disableBroadcastChannel) {
+      await evaluate(
+        client,
+        secondSessionId,
+        `(() => {
+          window.__draftStorageSignal = new Promise((resolve) => {
+            window.addEventListener("storage", (event) => {
+              if (
+                event.key === "draftline-local:workspace-draft:updated" &&
+                event.newValue
+              ) {
+                resolve(event.newValue);
+              }
+            });
+          });
+          return true;
+        })()`,
+      );
+    } else {
+      await evaluate(
+        client,
+        secondSessionId,
+        `(() => {
+          window.__draftBroadcastMessages = [];
+          window.__draftBroadcastSpy = new BroadcastChannel("draftline-local:workspace-draft");
+          window.__draftBroadcastSpy.onmessage = (event) => {
+            window.__draftBroadcastMessages.push(event.data);
+          };
+          return true;
+        })()`,
+      );
+    }
 
     // An edit in the first tab is committed through the same local-store API
     // used by the app and reaches the idle second tab through the real
-    // BroadcastChannel path.
+    // The preferred BroadcastChannel path is covered alongside the storage
+    // signal fallback when the channel is unavailable.
     const committedFromFirstTab = {
       resume: "Committed from the first workspace tab",
       jobDescription: "",
@@ -1138,19 +1190,23 @@ test("preserves unsaved edits while resolving a newer draft from another live ta
       resumeText: committedFromFirstTab.resume,
       jobDescriptionText: committedFromFirstTab.jobDescription,
     });
-    assert.ok(
+    if (disableBroadcastChannel) {
+      await evaluate(client, secondSessionId, "window.__draftStorageSignal");
+    } else {
+      assert.ok(
+        await evaluate(
+          client,
+          secondSessionId,
+          "window.__draftBroadcastMessages.length",
+        ),
+        "the second tab must receive the committed draft snapshot",
+      );
       await evaluate(
         client,
         secondSessionId,
-        "window.__draftBroadcastMessages.length",
-      ),
-      "the second tab must receive the committed draft snapshot",
-    );
-    await evaluate(
-      client,
-      secondSessionId,
-      "window.__draftBroadcastSpy.close(); true",
-    );
+        "window.__draftBroadcastSpy.close(); true",
+      );
+    }
     await waitForTextareas(client, secondSessionId, committedFromFirstTab);
 
     // Keep the second tab's edit inside its debounce window. The direct save
@@ -1265,6 +1321,14 @@ test("preserves unsaved edits while resolving a newer draft from another live ta
       retryDelay: 100,
     });
   }
+}
+
+test("preserves unsaved edits while resolving a newer draft from another live tab", async () => {
+  await runDraftConflictScenario();
+});
+
+test("preserves unsaved edits through the storage fallback when BroadcastChannel is unavailable", async () => {
+  await runDraftConflictScenario({ disableBroadcastChannel: true });
 });
 
 test("preserves unsaved workspace edits while deleting a copied generated result", async () => {
