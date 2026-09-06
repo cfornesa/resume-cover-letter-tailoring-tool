@@ -229,24 +229,25 @@ function extractProductionCssAssetUrls(stylesheetCss, stylesheetUrl) {
 }
 
 async function assertMountedProductionAssets(pageUrl, basePath) {
+  const mountDescription = `BASE_PATH "${basePath}"`;
   let documentResponse;
   try {
     documentResponse = await fetch(pageUrl);
   } catch (error) {
     throw new Error(
-      `Could not fetch mounted production HTML at ${pageUrl}: ${error.message}`,
+      `Could not fetch mounted production HTML for ${mountDescription} at ${pageUrl}: ${error.message}`,
     );
   }
   assert.ok(
     documentResponse.ok,
-    `Mounted production HTML at ${pageUrl} returned HTTP ${documentResponse.status}.`,
+    `Mounted production HTML for ${mountDescription} at ${pageUrl} returned HTTP ${documentResponse.status}.`,
   );
 
   const documentHtml = await documentResponse.text();
   const assetUrls = extractProductionAssetUrls(documentHtml, pageUrl);
   assert.ok(
     assetUrls.length > 0,
-    `No local production assets were found in the HTML served at ${pageUrl}.`,
+    `No local production assets were found for ${mountDescription} in the HTML served at ${pageUrl}.`,
   );
 
   const mountPrefix = new URL(
@@ -256,7 +257,7 @@ async function assertMountedProductionAssets(pageUrl, basePath) {
   for (const assetUrl of assetUrls) {
     assert.ok(
       new URL(assetUrl).pathname.startsWith(mountPrefix),
-      `Production asset ${assetUrl} escapes the configured mount ${mountPrefix}.`,
+      `Production asset ${assetUrl} for ${mountDescription} escapes the configured mount ${mountPrefix}.`,
     );
   }
 
@@ -267,17 +268,17 @@ async function assertMountedProductionAssets(pageUrl, basePath) {
       assetResponse = await fetch(assetUrl);
     } catch (error) {
       throw new Error(
-        `Mounted production asset ${assetUrl} could not be requested: ${error.message}`,
+        `Mounted production asset ${assetUrl} for ${mountDescription} could not be requested: ${error.message}`,
       );
     }
     assert.ok(
       assetResponse.ok,
-      `Mounted production asset ${assetUrl} returned HTTP ${assetResponse.status}.`,
+      `Mounted production asset ${assetUrl} for ${mountDescription} returned HTTP ${assetResponse.status}.`,
     );
     assert.notEqual(
       assetResponse.headers.get("content-type")?.split(";")[0],
       "text/html",
-      `Mounted production asset ${assetUrl} returned the HTML fallback instead of its asset content.`,
+      `Mounted production asset ${assetUrl} for ${mountDescription} returned the HTML fallback instead of its asset content.`,
     );
 
     if (
@@ -296,7 +297,7 @@ async function assertMountedProductionAssets(pageUrl, basePath) {
   for (const { cssAssetUrl, stylesheetUrl } of cssAssetUrls) {
     assert.ok(
       new URL(cssAssetUrl).pathname.startsWith(mountPrefix),
-      `Production CSS resource ${cssAssetUrl} referenced by ${stylesheetUrl} escapes the configured mount ${mountPrefix}.`,
+      `Production CSS resource ${cssAssetUrl} referenced by ${stylesheetUrl} for ${mountDescription} escapes the configured mount ${mountPrefix}.`,
     );
   }
 
@@ -306,17 +307,17 @@ async function assertMountedProductionAssets(pageUrl, basePath) {
       cssAssetResponse = await fetch(cssAssetUrl);
     } catch (error) {
       throw new Error(
-        `Mounted CSS resource ${cssAssetUrl} referenced by ${stylesheetUrl} could not be requested: ${error.message}`,
+        `Mounted CSS resource ${cssAssetUrl} referenced by ${stylesheetUrl} for ${mountDescription} could not be requested: ${error.message}`,
       );
     }
     assert.ok(
       cssAssetResponse.ok,
-      `Mounted CSS resource ${cssAssetUrl} referenced by ${stylesheetUrl} returned HTTP ${cssAssetResponse.status}.`,
+      `Mounted CSS resource ${cssAssetUrl} referenced by ${stylesheetUrl} for ${mountDescription} returned HTTP ${cssAssetResponse.status}.`,
     );
     assert.notEqual(
       cssAssetResponse.headers.get("content-type")?.split(";")[0],
       "text/html",
-      `Mounted CSS resource ${cssAssetUrl} referenced by ${stylesheetUrl} returned the HTML fallback instead of its asset content.`,
+      `Mounted CSS resource ${cssAssetUrl} referenced by ${stylesheetUrl} for ${mountDescription} returned the HTML fallback instead of its asset content.`,
     );
   }
 }
@@ -4083,35 +4084,45 @@ test("connects a production frontend to the production API through its proxy", a
 });
 
 test("keeps mounted routes and every production asset working after a refresh", async () => {
-  const apiPort = await getFreePort();
-  const appPort = await getFreePort();
-  const basePath = "/resume-tailoring/";
-  const apiEnvironment = {
-    ...process.env,
-    PORT: String(apiPort),
-    NODE_ENV: "production",
-  };
-  const appEnvironment = {
-    ...process.env,
-    BASE_PATH: basePath,
-    PORT: String(appPort),
-    API_SERVER_PORT: String(apiPort),
-    NODE_ENV: "production",
-  };
-  await runCommand(
-    "pnpm",
-    ["--filter", "@workspace/api-server", "run", "build"],
-    { env: apiEnvironment },
-    "API build",
-  );
-  await runCommand(
-    "pnpm",
-    ["--filter", "@workspace/resume-tailoring", "run", "build"],
-    { env: appEnvironment },
-    "frontend build",
-  );
+  const basePaths = ["/resume-tailoring/", "/candidate-review"];
+  for (const [runIndex, basePath] of basePaths.entries()) {
+    const apiPort = await getFreePort();
+    const appPort = await getFreePort();
+    const normalizedBasePath = basePath.endsWith("/")
+      ? basePath
+      : `${basePath}/`;
+    const buildOutputDir = await mkdtemp(
+      join(tmpdir(), `mounted-production-build-${runIndex}-`),
+    );
+    const apiEnvironment = {
+      ...process.env,
+      PORT: String(apiPort),
+      NODE_ENV: "production",
+    };
+    const appEnvironment = {
+      ...process.env,
+      BASE_PATH: basePath,
+      BUILD_OUTPUT_DIR: buildOutputDir,
+      PORT: String(appPort),
+      API_SERVER_PORT: String(apiPort),
+      NODE_ENV: "production",
+    };
 
-  await withProductionGuardResources(
+    try {
+      await runCommand(
+        "pnpm",
+        ["--filter", "@workspace/api-server", "run", "build"],
+        { env: apiEnvironment },
+        `API build for BASE_PATH "${basePath}"`,
+      );
+      await runCommand(
+        "pnpm",
+        ["--filter", "@workspace/resume-tailoring", "run", "build"],
+        { env: appEnvironment },
+        `frontend build for BASE_PATH "${basePath}"`,
+      );
+
+      await withProductionGuardResources(
     async ({ startProcess, createBrowserProfile, registerBrowser }) => {
       const apiProcess = startProcess(
         "pnpm",
@@ -4144,7 +4155,7 @@ test("keeps mounted routes and every production asset working after a refresh", 
       );
 
       const apiUrl = `http://127.0.0.1:${apiPort}`;
-      const appUrl = `http://127.0.0.1:${appPort}${basePath}`;
+      const appUrl = `http://127.0.0.1:${appPort}${normalizedBasePath}`;
       const nestedAppUrl = `${appUrl}settings`;
       await runProductionGuardStep(
         "API server",
@@ -4198,7 +4209,7 @@ test("keeps mounted routes and every production asset working after a refresh", 
           }))()`,
         );
         assert.deepEqual(mountedRoute, {
-          pathname: `${basePath}settings`,
+          pathname: `${normalizedBasePath}settings`,
           settingsVisible: true,
           backendReadyVisible: true,
           health: {
@@ -4251,7 +4262,7 @@ test("keeps mounted routes and every production asset working after a refresh", 
           }))()`,
         );
         assert.deepEqual(refreshedRoute, {
-          pathname: `${basePath}settings`,
+          pathname: `${normalizedBasePath}settings`,
           settingsVisible: true,
           backendReadyVisible: true,
         });
@@ -4293,7 +4304,7 @@ test("keeps mounted routes and every production asset working after a refresh", 
           }))()`,
         );
         assert.deepEqual(linkedWorkspace, {
-          pathname: basePath,
+          pathname: normalizedBasePath,
           workspaceVisible: true,
           backendReadyVisible: true,
         });
@@ -4335,7 +4346,7 @@ test("keeps mounted routes and every production asset working after a refresh", 
           }))()`,
         );
         assert.deepEqual(linkedSettings, {
-          pathname: `${basePath}settings`,
+          pathname: `${normalizedBasePath}settings`,
           settingsVisible: true,
           backendReadyVisible: true,
         });
@@ -4377,7 +4388,7 @@ test("keeps mounted routes and every production asset working after a refresh", 
           }))()`,
         );
         assert.deepEqual(historyBackWorkspace, {
-          pathname: basePath,
+          pathname: normalizedBasePath,
           workspaceVisible: true,
           backendReadyVisible: true,
         });
@@ -4419,13 +4430,22 @@ test("keeps mounted routes and every production asset working after a refresh", 
           }))()`,
         );
         assert.deepEqual(historyForwardSettings, {
-          pathname: `${basePath}settings`,
+          pathname: `${normalizedBasePath}settings`,
           settingsVisible: true,
           backendReadyVisible: true,
         });
+        });
+      },
+    );
+    } finally {
+      await rm(buildOutputDir, {
+        recursive: true,
+        force: true,
+        maxRetries: 10,
+        retryDelay: 100,
       });
-    },
-  );
+    }
+  }
 });
 });
 

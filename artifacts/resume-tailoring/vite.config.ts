@@ -38,6 +38,10 @@ const apiProxy = apiServerPort
     }
   : undefined;
 
+const buildOutputDir = process.env.BUILD_OUTPUT_DIR
+  ? path.resolve(process.env.BUILD_OUTPUT_DIR)
+  : path.resolve(import.meta.dirname, 'dist/public');
+
 export default defineConfig({
   base,
   plugins: [
@@ -72,7 +76,7 @@ export default defineConfig({
   },
   root: path.resolve(import.meta.dirname),
   build: {
-    outDir: path.resolve(import.meta.dirname, 'dist/public'),
+    outDir: buildOutputDir,
     emptyOutDir: true,
   },
   server: {
