@@ -192,6 +192,59 @@ test("runs every opt-in provider fixture operation without credentials and keeps
   );
 });
 
+test("keeps malformed fixture adapter responses out of the browser workflow", async () => {
+  const invalidResponseContents: Record<ProviderFixtureOperation, string> = {
+    "parse-jd": "private-invalid-parse-response",
+    generate: "private-invalid-generate-response",
+    "ats-check": "private-invalid-ats-response",
+  };
+  const adapter = {
+    parseJobDescription: async () => ({
+      invalidResponse: invalidResponseContents["parse-jd"],
+    }),
+    generate: async () => ({
+      invalidResponse: invalidResponseContents.generate,
+    }),
+    checkAts: async () => ({
+      invalidResponse: invalidResponseContents["ats-check"],
+    }),
+  };
+
+  await withServer(
+    createServer(createApp(createProviderFixtureRouter(adapter))),
+    async (baseUrl) => {
+      for (const operation of PROVIDER_FIXTURE_OPERATIONS) {
+        const testCase = providerFixtureTestCases[operation];
+        const requestId = `fixture-invalid-response-${operation}`;
+        const response = await post(
+          baseUrl,
+          `/api/provider-fixture/${operation}`,
+          JSON.stringify({ ...testCase.request, fixtureMode: "success" }),
+          { "x-request-id": requestId },
+        );
+
+        assert.equal(response.status, 502);
+        assert.deepEqual(JSON.parse(response.body), {
+          error: {
+            code: "provider_error",
+            message: "The provider returned an invalid response.",
+            requestId,
+          },
+        });
+        assert.equal(
+          response.body.includes(invalidResponseContents[operation]),
+          false,
+        );
+        for (const value of Object.values(testCase.request)) {
+          if (typeof value === "string") {
+            assert.equal(response.body.includes(value), false);
+          }
+        }
+      }
+    },
+  );
+});
+
 test("rejects malformed fixture requests before dispatching to the adapter", async () => {
   const dispatched: string[] = [];
   const adapter = {
