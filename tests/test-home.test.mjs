@@ -3434,7 +3434,7 @@ test("connects a production frontend to the production API through its proxy", a
   );
 });
 
-test("connects a mounted production frontend to the production API through its proxy", async () => {
+test("keeps mounted nested routes working after a production browser refresh", async () => {
   const apiPort = await getFreePort();
   const appPort = await getFreePort();
   const basePath = "/resume-tailoring/";
@@ -3487,6 +3487,7 @@ test("connects a mounted production frontend to the production API through its p
 
       const apiUrl = `http://127.0.0.1:${apiPort}`;
       const appUrl = `http://127.0.0.1:${appPort}${basePath}`;
+      const nestedAppUrl = `${appUrl}settings`;
       await runProductionGuardStep("API server", () =>
         waitForHttp(`${apiUrl}/api/healthz`),
       );
@@ -3494,7 +3495,12 @@ test("connects a mounted production frontend to the production API through its p
         waitForHttp(appUrl),
       );
       await runProductionGuardStep("browser check", async () => {
-        const browserSession = await launchBrowser(appUrl, browserProfile);
+        // Open the supported route directly so this covers the server fallback
+        // as well as client-side routing below a non-root Vite base.
+        const browserSession = await launchBrowser(
+          nestedAppUrl,
+          browserProfile,
+        );
         registerBrowser(browserSession);
         await waitForTestIdText(
           browserSession.client,
@@ -3502,22 +3508,89 @@ test("connects a mounted production frontend to the production API through its p
           "status-backend",
           "Backend Ready",
         );
+        await waitForPageText(
+          browserSession.client,
+          browserSession.sessionId,
+          "Keep the connection in your hands.",
+        );
 
-        const mountedHealth = await evaluate(
+        const mountedRoute = await evaluate(
           browserSession.client,
           browserSession.sessionId,
           `(async () => ({
             pathname: window.location.pathname,
+            settingsVisible: document.body.textContent.includes(
+              "Keep the connection in your hands.",
+            ),
+            backendReadyVisible: (() => {
+              const element = document.querySelector(
+                '[data-testid="status-backend"]',
+              );
+              return Boolean(element && element.getClientRects().length > 0);
+            })(),
             health: await fetch("/api/healthz").then(async (response) => ({
               status: response.status,
               body: await response.json(),
             })),
           }))()`,
         );
-        assert.equal(mountedHealth.pathname, basePath);
-        assert.deepEqual(mountedHealth.health, {
-          status: 200,
-          body: { status: "ok" },
+        assert.deepEqual(mountedRoute, {
+          pathname: `${basePath}settings`,
+          settingsVisible: true,
+          backendReadyVisible: true,
+          health: {
+            status: 200,
+            body: { status: "ok" },
+          },
+        });
+
+        const loaded = waitForEvent(
+          browserSession.client,
+          "Page.loadEventFired",
+          browserSession.sessionId,
+        );
+        await browserSession.client.send(
+          "Page.reload",
+          { ignoreCache: true },
+          browserSession.sessionId,
+        );
+        await loaded;
+        await waitForTestIdText(
+          browserSession.client,
+          browserSession.sessionId,
+          "status-backend",
+          "Backend Ready",
+        );
+        await waitForPageText(
+          browserSession.client,
+          browserSession.sessionId,
+          "Keep the connection in your hands.",
+        );
+
+        const refreshedRoute = await evaluate(
+          browserSession.client,
+          browserSession.sessionId,
+          `(() => ({
+            pathname: window.location.pathname,
+            settingsVisible: document.body.textContent.includes(
+              "Keep the connection in your hands.",
+            ),
+            backendReadyVisible: (() => {
+              const element = document.querySelector(
+                '[data-testid="status-backend"]',
+              );
+              return Boolean(
+                element &&
+                  element.textContent.includes("Backend Ready") &&
+                  element.getClientRects().length > 0,
+              );
+            })(),
+          }))()`,
+        );
+        assert.deepEqual(refreshedRoute, {
+          pathname: `${basePath}settings`,
+          settingsVisible: true,
+          backendReadyVisible: true,
         });
       });
     },
