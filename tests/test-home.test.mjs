@@ -493,6 +493,52 @@ test("production API, frontend, and browser guard failures stay concise", async 
   }
 });
 
+test("production guard hides non-Error failures and nested error causes", async () => {
+  const sensitivePayload = `${RAW_UPSTREAM_PAYLOAD} PRIVATE_SOURCE_TEXT`;
+  const failures = [
+    {
+      description: "a rejected string",
+      value: `provider response: ${sensitivePayload}`,
+    },
+    {
+      description: "a rejected plain object",
+      value: {
+        providerResponse: RAW_UPSTREAM_PAYLOAD,
+        sourceText: "PRIVATE_SOURCE_TEXT",
+      },
+    },
+    {
+      description: "an error with a sensitive cause",
+      value: new Error("production check failed", {
+        cause: new Error(sensitivePayload),
+      }),
+    },
+  ];
+
+  for (const { description, value } of failures) {
+    await assert.rejects(
+      () =>
+        runProductionGuardStep("browser check", async () => {
+          throw value;
+        }),
+      (error) => {
+        assert.equal(
+          error.message,
+          "[production fixture guard] browser check failed.",
+          description,
+        );
+        assert.equal(error.cause, undefined, description);
+        assert.doesNotMatch(
+          error.stack,
+          /raw-upstream-provider-payload|PRIVATE_SOURCE_TEXT/,
+          description,
+        );
+        return true;
+      },
+    );
+  }
+});
+
 test("production build failures include bounded safe diagnostics", async () => {
   const failures = [
     {
