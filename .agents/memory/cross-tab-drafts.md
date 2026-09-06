@@ -7,4 +7,4 @@ Browser-local draft persistence must pair a cross-tab change notification with a
 
 **Why:** IndexedDB updates do not produce a browser event, and independent tabs can otherwise read the same base draft and overwrite each other in either save order.
 
-**How to apply:** Keep the last committed draft revision with the tab, broadcast committed snapshots, and require an explicit user choice before replacing local unsaved edits or intentionally overwriting a newer tab snapshot. Real-browser race tests should let each tab's initial hydration save settle before editing.
+**How to apply:** Keep the last committed draft revision with the tab, broadcast committed snapshots, and require an explicit user choice before replacing local unsaved edits or intentionally overwriting a newer tab snapshot. Real-browser race tests should let each tab's initial hydration and edit-dialog subscription effects settle before cross-tab writes.

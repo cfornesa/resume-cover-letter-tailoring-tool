@@ -324,7 +324,7 @@ function ProfileForm({
     <form className="grid gap-4" onSubmit={submit}>
       {conflict && <p role="alert" aria-atomic="true" className="rounded-lg border border-amber-500/30 bg-amber-500/10 px-3 py-2 text-sm leading-5 text-amber-800 dark:text-amber-200">{conflict}</p>}
       <Field label="Profile name">
-        <input autoFocus value={form.name} onChange={(event) => update('name', event.target.value)} placeholder="e.g. Product design profile" className="library-input" />
+        <input data-testid="input-profile-name" autoFocus value={form.name} onChange={(event) => update('name', event.target.value)} placeholder="e.g. Product design profile" className="library-input" />
       </Field>
       <Field label="Skills" hint="Separate skills with commas.">
         <input value={form.skills} onChange={(event) => update('skills', event.target.value)} placeholder="Research, Figma, facilitation" className="library-input" />
@@ -341,7 +341,7 @@ function ProfileForm({
       {error && <p id="profile-form-error" role="alert" aria-atomic="true" className="rounded-lg bg-destructive/10 px-3 py-2 text-sm text-destructive">{error}</p>}
       <div className="flex flex-col-reverse gap-2 pt-2 sm:flex-row sm:justify-end">
         <button type="button" onClick={onClose} className="library-button library-button-secondary">Cancel</button>
-        <button type="submit" disabled={saving} className="library-button">{saving ? 'Saving…' : profile ? 'Save changes' : 'Create profile'}</button>
+        <button type="submit" data-testid="button-save-profile" disabled={saving} className="library-button">{saving ? 'Saving…' : profile ? 'Save changes' : 'Create profile'}</button>
       </div>
     </form>
   );
@@ -415,6 +415,7 @@ function RecordActions({
   onUse,
   useTestId,
   onEdit,
+  editTestId,
   onDelete,
   deleteTestId,
 }: {
@@ -422,13 +423,14 @@ function RecordActions({
   onUse: () => void;
   useTestId?: string;
   onEdit?: () => void;
+  editTestId?: string;
   onDelete?: () => void;
   deleteTestId?: string;
 }) {
   return (
     <div className="flex shrink-0 flex-wrap items-center justify-end gap-2">
       <button type="button" data-testid={useTestId} onClick={onUse} aria-label={`Use ${itemLabel}`} className="library-button library-button-small library-button-secondary"><RotateCcw className="h-3.5 w-3.5" aria-hidden="true" /> Use</button>
-      {onEdit && <button type="button" onClick={onEdit} aria-label={`Edit ${itemLabel}`} className="library-icon-button"><Pencil className="h-3.5 w-3.5" aria-hidden="true" /></button>}
+      {onEdit && <button type="button" data-testid={editTestId} onClick={onEdit} aria-label={`Edit ${itemLabel}`} className="library-icon-button"><Pencil className="h-3.5 w-3.5" aria-hidden="true" /></button>}
       {onDelete && <button type="button" data-testid={deleteTestId} onClick={onDelete} aria-label={`Delete ${itemLabel}`} className="library-icon-button library-icon-button-danger"><Trash2 className="h-3.5 w-3.5" aria-hidden="true" /></button>}
     </div>
   );
@@ -795,9 +797,9 @@ export function LibraryPage() {
               {tab === 'profiles' && profiles.map((profile) => {
                 const resumeCount = resumes.filter((resume) => resume.profileId === profile.id).length;
                 const generationCount = generations.filter((generation) => generation.profileId === profile.id).length;
-                 return <LibraryRow key={profile.id} icon={<UserRound className="h-4 w-4" />} title={profile.name} meta={`Updated ${dateLabel(profile.updatedAt)} · ${profile.skills.length} skills · ${resumeCount} resume${resumeCount === 1 ? '' : 's'} · ${generationCount} result${generationCount === 1 ? '' : 's'}`} description={profile.achievements[0] ? excerpt(profile.achievements[0]) : 'Structured profile ready to reuse across applications.'} actions={<RecordActions itemLabel={`profile ${profile.name}`} onUse={() => void useProfile(profile)} onEdit={() => openProfileForm(profile)} onDelete={() => setDeleteTarget({ kind: 'profile', record: profile })} />} />;
+                  return <LibraryRow key={profile.id} icon={<UserRound className="h-4 w-4" />} title={profile.name} meta={`Updated ${dateLabel(profile.updatedAt)} · ${profile.skills.length} skills · ${resumeCount} resume${resumeCount === 1 ? '' : 's'} · ${generationCount} result${generationCount === 1 ? '' : 's'}`} description={profile.achievements[0] ? excerpt(profile.achievements[0]) : 'Structured profile ready to reuse across applications.'} actions={<RecordActions itemLabel={`profile ${profile.name}`} onUse={() => void useProfile(profile)} onEdit={() => openProfileForm(profile)} editTestId={`button-edit-profile-${profile.id}`} onDelete={() => setDeleteTarget({ kind: 'profile', record: profile })} />} />;
               })}
-              {tab === 'resumes' && resumes.map((resume) => <LibraryRow key={resume.id} icon={<FileText className="h-4 w-4" />} title={`${profileById.get(resume.profileId)?.name ?? 'Unlinked profile'} resume`} meta={`Saved ${dateLabel(resume.createdAt)} · ${resume.source === 'paste' ? 'Pasted text' : 'Imported file'} · ${resume.rawText.length.toLocaleString()} characters`} description={excerpt(resume.rawText)} actions={<RecordActions itemLabel={`${profileById.get(resume.profileId)?.name ?? 'unlinked profile'} resume`} onUse={() => void useResume(resume)} onEdit={() => openResumeForm(resume)} onDelete={() => setDeleteTarget({ kind: 'resume', record: resume })} />} />)}
+              {tab === 'resumes' && resumes.map((resume) => <LibraryRow key={resume.id} icon={<FileText className="h-4 w-4" />} title={`${profileById.get(resume.profileId)?.name ?? 'Unlinked profile'} resume`} meta={`Saved ${dateLabel(resume.createdAt)} · ${resume.source === 'paste' ? 'Pasted text' : 'Imported file'} · ${resume.rawText.length.toLocaleString()} characters`} description={excerpt(resume.rawText)} actions={<RecordActions itemLabel={`${profileById.get(resume.profileId)?.name ?? 'unlinked profile'} resume`} onUse={() => void useResume(resume)} onEdit={() => openResumeForm(resume)} editTestId={`button-edit-resume-${resume.id}`} onDelete={() => setDeleteTarget({ kind: 'resume', record: resume })} />} />)}
               {tab === 'jobs' && jobs.map((job) => {
                 const resultCount = generations.filter((generation) => generation.jdId === job.id).length;
                  return <LibraryRow key={job.id} icon={<History className="h-4 w-4" />} title={`${job.parsedResult.industry} · ${job.parsedResult.seniorityLevel}`} meta={`Saved ${dateLabel(job.createdAt)} · ${job.parsedResult.requiredKeywords.length} required keywords · ${resultCount} result${resultCount === 1 ? '' : 's'}`} description={excerpt(job.jdText)} actions={<RecordActions itemLabel={`job description for ${job.parsedResult.industry}`} useTestId={`button-use-job-${job.id}`} onUse={() => void useJob(job)} onDelete={() => setDeleteTarget({ kind: 'job', record: job })} deleteTestId={`button-delete-job-${job.id}`} />} />;

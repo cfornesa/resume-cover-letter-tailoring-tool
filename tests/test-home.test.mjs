@@ -542,6 +542,18 @@ async function seedSourceRecords(client, sessionId) {
   );
 }
 
+async function readProfile(client, sessionId, profileId) {
+  const encodedProfileId = JSON.stringify(profileId);
+  return evaluate(
+    client,
+    sessionId,
+    `import("/src/lib/indexed-db.ts").then(async ({ createLocalStore }) => {
+      const profile = await createLocalStore().getProfile(${encodedProfileId});
+      return profile ? { ...profile } : null;
+    })`,
+  );
+}
+
 async function seedGeneratedResume(client, sessionId, profileId) {
   const encodedProfileId = JSON.stringify(profileId);
   return evaluate(
@@ -1329,6 +1341,149 @@ test("preserves unsaved edits while resolving a newer draft from another live ta
 
 test("preserves unsaved edits through the storage fallback when BroadcastChannel is unavailable", async () => {
   await runDraftConflictScenario({ disableBroadcastChannel: true });
+});
+
+test("warns before a stale saved-profile edit can replace another tab's version", async () => {
+  const appPort = await getFreePort();
+  const appProcess = spawn(
+    "pnpm",
+    ["--filter", "@workspace/resume-tailoring", "run", "dev"],
+    {
+      env: {
+        ...process.env,
+        BASE_PATH: "/",
+        PORT: String(appPort),
+        NODE_ENV: "test",
+      },
+      detached: true,
+      stdio: "ignore",
+    },
+  );
+  const browserProfile = await mkdtemp(
+    join(tmpdir(), "library-conflict-browser-"),
+  );
+  let browser;
+  let client;
+  let firstSessionId;
+  let secondSessionId;
+
+  try {
+    const appUrl = `http://127.0.0.1:${appPort}/`;
+    await waitForHttp(appUrl);
+    ({
+      browser,
+      client,
+      sessionId: firstSessionId,
+    } = await launchBrowser(appUrl, browserProfile));
+
+    const sourceRecords = await seedSourceRecords(client, firstSessionId);
+    await reloadPage(client, firstSessionId);
+    await waitForTestId(client, firstSessionId, "link-library");
+    await clickTestId(client, firstSessionId, "link-library");
+    await waitForTestId(client, firstSessionId, "button-new-profile");
+
+    ({ sessionId: secondSessionId } = await openBrowserTab(client, appUrl));
+    await waitForTestId(client, secondSessionId, "link-library");
+    await clickTestId(client, secondSessionId, "link-library");
+    await waitForTestId(client, secondSessionId, "button-new-profile");
+
+    const editTestId = `button-edit-profile-${sourceRecords.profileId}`;
+    await clickTestId(client, secondSessionId, editTestId);
+    await waitForTestId(client, secondSessionId, "library-dialog");
+    const localEdits = "Unsaved edits from the second tab";
+    await setControlValue(
+      client,
+      secondSessionId,
+      "input-profile-name",
+      localEdits,
+    );
+    // Let the edit dialog's subscription effect finish before the other tab
+    // commits. Otherwise a very fast headless run can save during React's
+    // effect transition and miss the cross-tab notification.
+    await new Promise((resolve) => setTimeout(resolve, 100));
+
+    await evaluate(
+      client,
+      secondSessionId,
+      `(() => {
+        window.__librarySignal = new Promise((resolve) => {
+          const channel = new BroadcastChannel("draftline-local:library");
+          channel.onmessage = (event) => {
+            if (event.data?.recordType === "profile") {
+              channel.close();
+              resolve(event.data);
+            }
+          };
+        });
+        return true;
+      })()`,
+    );
+
+    await clickTestId(client, firstSessionId, editTestId);
+    await waitForTestId(client, firstSessionId, "library-dialog");
+    const newerSavedName = "Newer saved profile from the first tab";
+    await setControlValue(
+      client,
+      firstSessionId,
+      "input-profile-name",
+      newerSavedName,
+    );
+    await clickTestId(client, firstSessionId, "button-save-profile");
+    await waitForMissingTestId(client, firstSessionId, "library-dialog");
+    assert.equal(
+      (await evaluate(client, secondSessionId, "window.__librarySignal"))?.id,
+      sourceRecords.profileId,
+      "the second tab must receive the committed profile change",
+    );
+
+    await waitForTestIdText(
+      client,
+      secondSessionId,
+      "library-dialog",
+      "This saved item changed in another tab.",
+    );
+    assert.equal(
+      await evaluate(
+        client,
+        secondSessionId,
+        `document.querySelector('[data-testid="input-profile-name"]')?.value`,
+      ),
+      localEdits,
+      "the incoming library change must not replace unsaved form values",
+    );
+
+    await clickTestId(client, secondSessionId, "button-save-profile");
+    await waitForTestIdText(
+      client,
+      secondSessionId,
+      "library-dialog",
+      "This saved item was changed in another browser tab.",
+    );
+    assert.equal(
+      await evaluate(
+        client,
+        secondSessionId,
+        `document.querySelector('[data-testid="input-profile-name"]')?.value`,
+      ),
+      localEdits,
+      "a rejected stale save must keep the user's local form value",
+    );
+    assert.equal(
+      (await readProfile(client, secondSessionId, sourceRecords.profileId))?.name,
+      newerSavedName,
+      "the newer saved profile must remain intact after the stale save is rejected",
+    );
+  } finally {
+    await client?.close();
+    await stopProcess(browser);
+    await stopProcess(appProcess);
+    await rm(browserProfile, {
+      recursive: true,
+      force: true,
+      maxRetries: 10,
+      retryDelay: 100,
+    });
+  }
 });
 
 test("preserves unsaved workspace edits while deleting a copied generated result", async () => {
