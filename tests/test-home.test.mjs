@@ -3421,64 +3421,157 @@ test("runs provider flows through the local fixture route without credentials", 
       "parsed and saved",
     );
 
-    await clickTestId(client, sessionId, "button-generate-resume");
-    await waitForTestId(client, sessionId, "textarea-generated-resume");
-    assert.equal(
-      await readGeneratedValue(client, sessionId, "resume"),
-      "Fixture tailored resume for Alex Candidate",
-    );
-    await waitForTestIdText(
-      client,
-      sessionId,
-      "generation-feedback-resume",
-      "saved in this browser",
-    );
-
-    await clickTestId(client, sessionId, "button-analyze-ats-resume");
-    await waitForTestId(client, sessionId, "ats-report");
-    await waitForTestIdText(
-      client,
-      sessionId,
-      "ats-feedback-resume",
-      "analysis saved",
-    );
-    assert.equal(
-      await evaluate(
+    const sourceTextareas = await readTextareas(client, sessionId);
+    const fixtureFailureModes = [
+      {
+        mode: "retryable-error",
+        message: "The provider request failed.",
+      },
+      {
+        mode: "malformed-response",
+        message: "The provider returned an invalid response.",
+      },
+    ];
+    const assertSafeFixtureFailure = async ({
+      feedbackTestId,
+      actionTestId,
+      expectedMessage,
+      expectedAction,
+    }) => {
+      await waitForTestIdText(
         client,
         sessionId,
-        `document.querySelector('[data-testid="ats-report"] [role="progressbar"]')?.getAttribute("aria-valuenow")`,
-      ),
-      "87",
-    );
-
-    await clickTestId(client, sessionId, "button-generate-coverLetter");
-    await waitForTestId(client, sessionId, "textarea-generated-coverLetter");
-    assert.equal(
-      await readGeneratedValue(client, sessionId, "coverLetter"),
-      "Fixture cover letter for Alex Candidate",
-    );
-    await waitForTestIdText(
-      client,
-      sessionId,
-      "generation-feedback-coverLetter",
-      "saved in this browser",
-    );
-    await clickTestId(client, sessionId, "button-analyze-ats-coverLetter");
-    await waitForTestId(client, sessionId, "ats-report");
-    await waitForTestIdText(
-      client,
-      sessionId,
-      "ats-feedback-coverLetter",
-      "analysis saved",
-    );
-    assert.equal(
-      await evaluate(
+        feedbackTestId,
+        expectedMessage,
+      );
+      const state = await evaluate(
         client,
         sessionId,
-        `document.querySelector('[data-testid="ats-panel-coverLetter"] [role="progressbar"]')?.getAttribute("aria-valuenow")`,
-      ),
-      "87",
-    );
+        `(() => {
+          const feedback = document.querySelector(
+            '[data-testid="${feedbackTestId}"]',
+          );
+          const action = document.querySelector(
+            '[data-testid="${actionTestId}"]',
+          );
+          return {
+            feedback: feedback?.textContent ?? "",
+            actionText: action?.textContent ?? "",
+            actionDisabled:
+              action instanceof HTMLButtonElement ? action.disabled : null,
+            actionBusy: action?.getAttribute("aria-busy"),
+            pageText: document.body.textContent ?? "",
+          };
+        })()`,
+      );
+      assert.equal(state.feedback.trim(), expectedMessage);
+      assert.match(state.actionText, new RegExp(expectedAction));
+      assert.equal(state.actionDisabled, false);
+      assert.notEqual(state.actionBusy, "true");
+      assert.doesNotMatch(
+        `${state.feedback}\n${state.pageText}`,
+        /test-provider-key|raw-upstream-provider-payload|apiKey|credential/i,
+      );
+    };
+
+    for (const type of ["resume", "coverLetter"]) {
+      for (const { mode, message } of fixtureFailureModes) {
+        await setSelectValue(
+          client,
+          sessionId,
+          "select-provider-fixture-mode",
+          mode,
+        );
+        await clickTestId(client, sessionId, `button-generate-${type}`);
+        await assertSafeFixtureFailure({
+          feedbackTestId: `generation-feedback-${type}`,
+          actionTestId: `button-generate-${type}`,
+          expectedMessage: message,
+          expectedAction: "Retry",
+        });
+        assert.deepEqual(
+          await readTextareas(client, sessionId),
+          sourceTextareas,
+          `${type} ${mode} should keep the source inputs available`,
+        );
+      }
+
+      await setSelectValue(
+        client,
+        sessionId,
+        "select-provider-fixture-mode",
+        "success",
+      );
+      await clickTestId(client, sessionId, `button-generate-${type}`);
+      await waitForTestId(client, sessionId, `textarea-generated-${type}`);
+      assert.equal(
+        await readGeneratedValue(client, sessionId, type),
+        type === "resume"
+          ? "Fixture tailored resume for Alex Candidate"
+          : "Fixture cover letter for Alex Candidate",
+      );
+      await waitForTestIdText(
+        client,
+        sessionId,
+        `generation-feedback-${type}`,
+        "saved in this browser",
+      );
+
+      for (const { mode, message } of fixtureFailureModes) {
+        await setSelectValue(
+          client,
+          sessionId,
+          "select-provider-fixture-mode",
+          mode,
+        );
+        await clickTestId(client, sessionId, `button-analyze-ats-${type}`);
+        await assertSafeFixtureFailure({
+          feedbackTestId: `ats-feedback-${type}`,
+          actionTestId: `button-analyze-ats-${type}`,
+          expectedMessage: message,
+          expectedAction: "Retry ATS analysis",
+        });
+        assert.equal(
+          await readGeneratedValue(client, sessionId, type),
+          type === "resume"
+            ? "Fixture tailored resume for Alex Candidate"
+            : "Fixture cover letter for Alex Candidate",
+          `${type} ${mode} should keep the generated draft available`,
+        );
+        assert.equal(
+          await evaluate(
+            client,
+            sessionId,
+            `!document.querySelector('[data-testid="ats-panel-${type}"] [data-testid="ats-report"]')`,
+          ),
+          true,
+          `${type} ${mode} should not create an ATS report`,
+        );
+      }
+
+      await setSelectValue(
+        client,
+        sessionId,
+        "select-provider-fixture-mode",
+        "success",
+      );
+      await clickTestId(client, sessionId, `button-analyze-ats-${type}`);
+      await waitForTestId(client, sessionId, "ats-report");
+      await waitForTestIdText(
+        client,
+        sessionId,
+        `ats-feedback-${type}`,
+        "analysis saved",
+      );
+      assert.equal(
+        await evaluate(
+          client,
+          sessionId,
+          `[...document.querySelectorAll('[data-testid="ats-panel-${type}"] [role="progressbar"]')][0]?.getAttribute("aria-valuenow")`,
+        ),
+        "87",
+      );
+    }
 
     await setSelectValue(
       client,
@@ -3487,12 +3580,12 @@ test("runs provider flows through the local fixture route without credentials", 
       "retryable-error",
     );
     await clickTestId(client, sessionId, "button-parse-job-description");
-    await waitForTestIdText(
-      client,
-      sessionId,
-      "job-description-feedback",
-      "The provider request failed.",
-    );
+    await assertSafeFixtureFailure({
+      feedbackTestId: "job-description-feedback",
+      actionTestId: "button-parse-job-description",
+      expectedMessage: "The provider request failed.",
+      expectedAction: "Parse again",
+    });
 
     await setSelectValue(
       client,
@@ -3501,12 +3594,12 @@ test("runs provider flows through the local fixture route without credentials", 
       "malformed-response",
     );
     await clickTestId(client, sessionId, "button-parse-job-description");
-    await waitForTestIdText(
-      client,
-      sessionId,
-      "job-description-feedback",
-      "The provider returned an invalid response.",
-    );
+    await assertSafeFixtureFailure({
+      feedbackTestId: "job-description-feedback",
+      actionTestId: "button-parse-job-description",
+      expectedMessage: "The provider returned an invalid response.",
+      expectedAction: "Parse again",
+    });
 
     await setSelectValue(
       client,
@@ -3692,22 +3785,18 @@ test("runs provider flows through the local fixture route without credentials", 
       ),
       "cover-letter ATS analysis should use the fixture route",
     );
-    assert.ok(
-      requests.some(
-        (request) =>
-          request.operation === "parse-jd" &&
-          request.body.fixtureMode === "retryable-error",
-      ),
-      "retryable errors should come from the fixture route",
-    );
-    assert.ok(
-      requests.some(
-        (request) =>
-          request.operation === "parse-jd" &&
-          request.body.fixtureMode === "malformed-response",
-      ),
-      "malformed responses should come from the fixture route",
-    );
+    for (const fixtureMode of ["retryable-error", "malformed-response"]) {
+      for (const operation of PROVIDER_FIXTURE_OPERATIONS) {
+        assert.ok(
+          requests.some(
+            (request) =>
+              request.operation === operation &&
+              request.body.fixtureMode === fixtureMode,
+          ),
+          `${fixtureMode} should come from the ${operation} fixture route`,
+        );
+      }
+    }
     assert.ok(
       requests.some(
         (request) =>
