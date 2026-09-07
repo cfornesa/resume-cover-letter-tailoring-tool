@@ -1497,6 +1497,56 @@ test("signal-terminated production servers identify the service with bounded saf
   });
 });
 
+test("signal-terminated production servers stay actionable without output", async () => {
+  const labels = ["API server", "frontend server"];
+
+  await withProductionGuardResources(async ({ startProcess }) => {
+    for (const label of labels) {
+      const processHandle = startProcess(
+        process.execPath,
+        ["-e", 'process.kill(process.pid, "SIGTERM")'],
+        {
+          detached: true,
+          stdio: ["ignore", "pipe", "pipe"],
+        },
+      );
+      const getDiagnostics = captureProductionOutput(processHandle, label);
+      await waitForProcessExit(processHandle);
+
+      await assert.rejects(
+        () =>
+          runProductionGuardStep(
+            label,
+            async () => {
+              throw new Error("server health check failed");
+            },
+            getDiagnostics,
+          ),
+        (error) => {
+          assert.match(
+            error.message,
+            new RegExp(`\\[production fixture guard\\] ${label} failed:`),
+          );
+          assert.match(
+            error.message,
+            new RegExp(`\\[${label}\\] process terminated by SIGTERM\\.`),
+          );
+          assert.doesNotMatch(
+            error.message,
+            new RegExp(`\\[${label} output\\]`),
+            "an empty process output must not replace the signal diagnostic",
+          );
+          assert.ok(
+            error.message.length <= MAX_PRODUCTION_OUTPUT_LENGTH + 512,
+            "empty signal diagnostics must remain bounded",
+          );
+          return true;
+        },
+      );
+    }
+  });
+});
+
 test("production startup failures identify the service with bounded safe diagnostics", async () => {
   const failures = [
     {
