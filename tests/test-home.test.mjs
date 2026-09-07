@@ -1330,31 +1330,56 @@ test("production startup failures identify the service with bounded safe diagnos
   const failures = [
     {
       label: "API server",
-      marker: "SAFE_API_STARTUP_DIAGNOSTIC",
-      tailMarker: "SAFE_API_STARTUP_TAIL",
-      sensitiveOutput:
-        "apiKey=api-startup-secret Authorization: Bearer api-bearer-secret DATABASE_URL=https://api-user:api-password@example.test/db",
+      actionableLine: "Error: API server failed its startup health check",
+      leadingSensitiveOutput:
+        "apiKey=api-startup-leading-secret Authorization: Bearer api-startup-leading-bearer DATABASE_URL=https://api-leading-user:api-leading-password@example.test/db",
+      leadingSafeOutput:
+        "configuration loaded: apiKey=[REDACTED] Authorization: Bearer [REDACTED] DATABASE_URL=[REDACTED]",
+      tailSensitiveOutput:
+        "apiKey=api-startup-tail-secret Authorization: Bearer api-startup-tail-bearer DATABASE_URL=https://api-tail-user:api-tail-password@example.test/db",
+      tailSafeOutput:
+        "startup failure context: apiKey=[REDACTED] Authorization: Bearer [REDACTED] DATABASE_URL=[REDACTED]",
     },
     {
       label: "frontend server",
-      marker: "SAFE_FRONTEND_STARTUP_DIAGNOSTIC",
-      tailMarker: "SAFE_FRONTEND_STARTUP_TAIL",
-      sensitiveOutput:
-        "session=frontend-session-secret password=frontend-password https://frontend-user:frontend-url-secret@example.test/app",
+      actionableLine:
+        "Error: frontend server failed its startup health check",
+      leadingSensitiveOutput:
+        "session=frontend-leading-session-secret password=frontend-leading-password https://frontend-leading-user:frontend-leading-url-secret@example.test/app",
+      leadingSafeOutput:
+        "configuration loaded: session=[REDACTED] password=[REDACTED] https://[REDACTED]@example.test/app",
+      tailSensitiveOutput:
+        "session=frontend-tail-session-secret password=frontend-tail-password https://frontend-tail-user:frontend-tail-url-secret@example.test/app",
+      tailSafeOutput:
+        "startup failure context: session=[REDACTED] password=[REDACTED] https://[REDACTED]@example.test/app",
     },
   ];
 
   await withProductionGuardResources(async ({ startProcess }) => {
-    for (const { label, marker, tailMarker, sensitiveOutput } of failures) {
+    for (const {
+      label,
+      actionableLine,
+      leadingSensitiveOutput,
+      leadingSafeOutput,
+      tailSensitiveOutput,
+      tailSafeOutput,
+    } of failures) {
+      const startupTrace = [
+        "startup wrapper: launching service",
+        `configuration loaded: ${leadingSensitiveOutput}`,
+        actionableLine,
+        "    at startService (server/startup.mjs:42:11)",
+        "    at async main (server/index.mjs:18:3)",
+        `${"startup noise ".repeat(2_000)}`,
+        "    at processTicksAndRejections (node:internal/process/task_queues:95:5)",
+        `startup failure context: ${tailSensitiveOutput}`,
+        "startup trace complete",
+      ].join("\n");
       const processHandle = startProcess(
         process.execPath,
         [
           "-e",
-          `process.stderr.write(${JSON.stringify(
-            `${marker} ${sensitiveOutput}\n${"startup noise ".repeat(
-              2_000,
-            )}\n${tailMarker}\n`,
-          )}); process.exit(1);`,
+          `process.stderr.write(${JSON.stringify(`${startupTrace}\n`)}); process.exit(1);`,
         ],
         {
           detached: true,
@@ -1379,8 +1404,16 @@ test("production startup failures identify the service with bounded safe diagnos
             new RegExp(`\\[production fixture guard\\] ${label} failed:`),
           );
           assert.match(error.message, new RegExp(`\\[${label} output\\]`));
-          assert.match(error.message, new RegExp(marker));
-          assert.match(error.message, new RegExp(tailMarker));
+          assert.match(error.message, new RegExp(actionableLine));
+          assert.match(error.message, /startup trace complete/);
+          assert.ok(
+            error.message.includes(leadingSafeOutput),
+            "leading startup context must redact credentials",
+          );
+          assert.ok(
+            error.message.includes(tailSafeOutput),
+            "retained startup tail must redact credentials",
+          );
           assert.match(error.message, /\[output truncated\]/);
           assert.ok(
             error.message.length <= MAX_PRODUCTION_OUTPUT_LENGTH + 256,
@@ -1388,11 +1421,11 @@ test("production startup failures identify the service with bounded safe diagnos
           );
           assert.doesNotMatch(
             error.message,
-            /api-startup-secret|api-bearer-secret|api-password|frontend-session-secret|frontend-password|frontend-url-secret/,
+            /api-startup-(?:leading|tail)-(?:secret|bearer)|api-(?:leading|tail)-password|frontend-(?:leading|tail)-(?:session-secret|password|url-secret)/,
           );
           assert.doesNotMatch(
             error.message,
-            /https:\/\/(?:api-user|frontend-user):/,
+            /https:\/\/(?:api|frontend)-(?:leading|tail)-(?:user):/,
           );
           return true;
         },
