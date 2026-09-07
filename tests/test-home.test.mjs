@@ -20,6 +20,7 @@ const RAW_UPSTREAM_PAYLOAD = "raw-upstream-provider-payload";
 const INVALID_PROVIDER_RESPONSE_DETAIL =
   "private-invalid-provider-fixture-response";
 const PRIVATE_BROWSER_INPUT = "private-browser-request-text";
+const PRIVATE_GENERATED_CONTENT = "private-generated-resume-text";
 const VERIFIED_PRODUCTION_URL =
   process.env.VERIFIED_PRODUCTION_URL?.trim() ||
   process.env.DRAFTLINE_PRODUCTION_URL?.trim() ||
@@ -2729,6 +2730,67 @@ async function seedSourceRecords(client, sessionId) {
         resumeText: resume.rawText,
       });
       return { profileId: profile.id, resumeId: resume.id };
+    })`,
+  );
+}
+
+async function seedGenerationFailureWorkspace(client, sessionId) {
+  const privateResume = `Alex Candidate\nFrontend Engineer\n${PRIVATE_BROWSER_INPUT}`;
+  const privateGeneratedContent = `Tailored resume ${PRIVATE_GENERATED_CONTENT}`;
+  const encodedPrivateResume = JSON.stringify(privateResume);
+  const encodedPrivateGeneratedContent = JSON.stringify(
+    privateGeneratedContent,
+  );
+  return evaluate(
+    client,
+    sessionId,
+    `import("/src/lib/indexed-db.ts").then(async ({ createLocalStore }) => {
+      const store = createLocalStore();
+      const profile = await store.createProfile({
+        name: "Alex Candidate",
+        skills: ["TypeScript", "React"],
+        workHistory: [{
+          company: "Example Labs",
+          title: "Frontend Engineer",
+          startDate: "2021",
+          current: true,
+          bullets: ["Built reliable web products"],
+        }],
+        achievements: ["Improved product reliability"],
+        education: [],
+      });
+      const resume = await store.createResume({
+        profileId: profile.id,
+        rawText: ${encodedPrivateResume},
+        source: "paste",
+      });
+      const job = await store.createJobDescription({
+        jdText: "Senior platform engineer ${PRIVATE_BROWSER_INPUT}",
+        parsedResult: {
+          requiredKeywords: ["TypeScript", "React"],
+          preferredKeywords: ["GraphQL"],
+          industry: "Technology",
+          seniorityLevel: "Senior",
+        },
+      });
+      await store.createGeneration({
+        profileId: profile.id,
+        jdId: job.id,
+        type: "resume",
+        content: ${encodedPrivateGeneratedContent},
+      });
+      await store.saveWorkspaceDraft({
+        profileId: profile.id,
+        resumeId: resume.id,
+        jdId: job.id,
+        resumeText: ${encodedPrivateResume},
+        jobDescriptionText: "Senior platform engineer ${PRIVATE_BROWSER_INPUT}",
+      });
+      return {
+        profileId: profile.id,
+        resumeId: resume.id,
+        jobId: job.id,
+      };
     })`,
   );
 }
@@ -5542,6 +5604,286 @@ test("keeps real provider failures private in browser feedback", async () => {
     });
   }
 });
+
+test(
+  "keeps real generation and ATS provider failures private in browser feedback",
+  async () => {
+  const apiPort = await getFreePort();
+  const appPort = await getFreePort();
+  const upstreamRequests = [];
+  const upstreamServer = createHttpServer((request, response) => {
+    const chunks = [];
+    request.on("data", (chunk) => chunks.push(chunk));
+    request.on("end", () => {
+      const body = Buffer.concat(chunks).toString("utf8");
+      let parsedBody;
+      try {
+        parsedBody = JSON.parse(body);
+      } catch {
+        parsedBody = undefined;
+      }
+      const systemMessage = parsedBody?.messages?.[0]?.content ?? "";
+      const operation = systemMessage.includes("ATS analysis")
+        ? "ats-check"
+        : systemMessage.includes("tailored content generator")
+          ? "generate"
+          : "unknown";
+      upstreamRequests.push({
+        operation,
+        authorization: request.headers.authorization,
+        body,
+      });
+      response.statusCode = 502;
+      response.setHeader("content-type", "application/json");
+      response.end(
+        JSON.stringify({
+          error: {
+            message: `provider detail ${RAW_UPSTREAM_PAYLOAD} apiKey=${TEST_API_KEY} ${PRIVATE_BROWSER_INPUT} ${PRIVATE_GENERATED_CONTENT}`,
+            code: "upstream_failure",
+            credential: TEST_API_KEY,
+            prompt: PRIVATE_BROWSER_INPUT,
+            generatedContent: PRIVATE_GENERATED_CONTENT,
+          },
+        }),
+      );
+    });
+  });
+  await new Promise((resolve, reject) => {
+    upstreamServer.once("error", reject);
+    upstreamServer.listen(0, "127.0.0.1", resolve);
+  });
+  const upstreamAddress = upstreamServer.address();
+  assert.ok(
+    upstreamAddress && typeof upstreamAddress !== "string",
+    "the provider failure server should expose a TCP port",
+  );
+
+  const apiProcess = spawn(
+    "pnpm",
+    ["--filter", "@workspace/api-server", "run", "dev"],
+    {
+      env: {
+        ...process.env,
+        PORT: String(apiPort),
+        NODE_ENV: "test",
+      },
+      detached: true,
+      stdio: "ignore",
+    },
+  );
+  const appProcess = spawn(
+    "pnpm",
+    ["--filter", "@workspace/resume-tailoring", "run", "dev"],
+    {
+      env: {
+        ...process.env,
+        BASE_PATH: "/",
+        PORT: String(appPort),
+        API_SERVER_PORT: String(apiPort),
+        NODE_ENV: "test",
+      },
+      detached: true,
+      stdio: "ignore",
+    },
+  );
+  const browserProfile = await mkdtemp(
+    join(tmpdir(), "real-generation-ats-failure-browser-"),
+  );
+  let browser;
+  let client;
+  let sessionId;
+
+  try {
+    await waitForHttp(`http://127.0.0.1:${apiPort}/api/healthz`);
+    const appUrl = `http://127.0.0.1:${appPort}/`;
+    await waitForHttp(appUrl);
+    ({ browser, client, sessionId } = await launchBrowser(
+      appUrl,
+      browserProfile,
+    ));
+
+    await seedGenerationFailureWorkspace(client, sessionId);
+    await reloadPage(client, sessionId);
+    await waitForTestId(client, sessionId, "textarea-resume");
+    await waitForTestId(client, sessionId, "textarea-job-description");
+    await waitForTestId(client, sessionId, "textarea-generated-resume");
+    await waitForTestId(client, sessionId, "button-generate-coverLetter");
+
+    await clickTestId(client, sessionId, "link-settings");
+    await waitForTestId(client, sessionId, "input-api-key");
+    await setControlValue(client, sessionId, "input-api-key", TEST_API_KEY);
+    await setControlValue(
+      client,
+      sessionId,
+      "input-base-url",
+      `http://127.0.0.1:${upstreamAddress.port}/v1`,
+    );
+    await clickTestId(client, sessionId, "button-save-settings");
+    await waitForPageText(client, sessionId, "Provider settings saved");
+    await clickTestId(client, sessionId, "link-back-workspace");
+    await waitForTestId(client, sessionId, "button-generate-coverLetter");
+
+    await clickTestId(client, sessionId, "button-generate-coverLetter");
+    await waitForTestIdText(
+      client,
+      sessionId,
+      "generation-feedback-coverLetter",
+      "The provider request failed.",
+    );
+
+    const generationFeedbackState = await evaluate(
+      client,
+      sessionId,
+      `(() => {
+        const feedback = document.querySelector(
+          '[data-testid="generation-feedback-coverLetter"]',
+        );
+        return {
+          text: feedback?.textContent ?? "",
+          markup: feedback?.outerHTML ?? "",
+          resumeText: document.querySelector(
+            '[data-testid="textarea-resume"]',
+          )?.value ?? "",
+          jobDescriptionText: document.querySelector(
+            '[data-testid="textarea-job-description"]',
+          )?.value ?? "",
+        };
+      })()`,
+    );
+    assert.equal(
+      generationFeedbackState.text,
+      "The provider request failed.",
+      "generation feedback must use the documented safe provider message",
+    );
+    assert.equal(
+      generationFeedbackState.resumeText,
+      `Alex Candidate\nFrontend Engineer\n${PRIVATE_BROWSER_INPUT}`,
+    );
+    assert.equal(
+      generationFeedbackState.jobDescriptionText,
+      `Senior platform engineer ${PRIVATE_BROWSER_INPUT}`,
+    );
+    assert.doesNotMatch(
+      `${generationFeedbackState.text}\n${generationFeedbackState.markup}`,
+      new RegExp(
+        [
+          RAW_UPSTREAM_PAYLOAD,
+          TEST_API_KEY,
+          PRIVATE_BROWSER_INPUT,
+          PRIVATE_GENERATED_CONTENT,
+          "credential",
+          "prompt",
+        ].join("|"),
+        "i",
+      ),
+      "generation provider details and submitted text must stay out of feedback",
+    );
+
+    await clickTestId(client, sessionId, "button-analyze-ats-resume");
+    await waitForTestIdText(
+      client,
+      sessionId,
+      "ats-feedback-resume",
+      "The provider request failed.",
+    );
+
+    const atsFeedbackState = await evaluate(
+      client,
+      sessionId,
+      `(() => {
+        const feedback = document.querySelector(
+          '[data-testid="ats-feedback-resume"]',
+        );
+        return {
+          text: feedback?.textContent ?? "",
+          markup: feedback?.outerHTML ?? "",
+          generatedContent: document.querySelector(
+            '[data-testid="textarea-generated-resume"]',
+          )?.value ?? "",
+          resumeText: document.querySelector(
+            '[data-testid="textarea-resume"]',
+          )?.value ?? "",
+          jobDescriptionText: document.querySelector(
+            '[data-testid="textarea-job-description"]',
+          )?.value ?? "",
+        };
+      })()`,
+    );
+    assert.equal(
+      atsFeedbackState.text,
+      "The provider request failed.",
+      "ATS feedback must use the documented safe provider message",
+    );
+    assert.equal(
+      atsFeedbackState.generatedContent,
+      `Tailored resume ${PRIVATE_GENERATED_CONTENT}`,
+    );
+    assert.equal(
+      atsFeedbackState.resumeText,
+      `Alex Candidate\nFrontend Engineer\n${PRIVATE_BROWSER_INPUT}`,
+    );
+    assert.equal(
+      atsFeedbackState.jobDescriptionText,
+      `Senior platform engineer ${PRIVATE_BROWSER_INPUT}`,
+    );
+    assert.doesNotMatch(
+      `${atsFeedbackState.text}\n${atsFeedbackState.markup}`,
+      new RegExp(
+        [
+          RAW_UPSTREAM_PAYLOAD,
+          TEST_API_KEY,
+          PRIVATE_BROWSER_INPUT,
+          PRIVATE_GENERATED_CONTENT,
+          "credential",
+          "prompt",
+        ].join("|"),
+        "i",
+      ),
+      "ATS provider details and submitted text must stay out of feedback",
+    );
+
+    assert.deepEqual(
+      new Set(upstreamRequests.map(({ operation }) => operation)),
+      new Set(["generate", "ats-check"]),
+      "the browser must reach both real product provider operations",
+    );
+    assert.ok(
+      upstreamRequests.every(
+        ({ authorization }) => authorization === `Bearer ${TEST_API_KEY}`,
+      ),
+      "the provider must receive the configured credential only upstream",
+    );
+    assert.ok(
+      upstreamRequests.some(
+        ({ operation, body }) =>
+          operation === "generate" &&
+          body.includes(PRIVATE_BROWSER_INPUT),
+      ),
+      "the generation request must include the submitted resume upstream",
+    );
+    assert.ok(
+      upstreamRequests.some(
+        ({ operation, body }) =>
+          operation === "ats-check" &&
+          body.includes(PRIVATE_GENERATED_CONTENT),
+      ),
+      "the ATS request must include the submitted generated draft upstream",
+    );
+  } finally {
+    await client?.close();
+    await stopProcess(browser);
+    await stopProcess(appProcess);
+    await stopProcess(apiProcess);
+    await new Promise((resolve) => upstreamServer.close(resolve));
+    await rm(browserProfile, {
+      recursive: true,
+      force: true,
+      maxRetries: 10,
+      retryDelay: 100,
+    });
+  }
+  },
+);
 
 test("ignores a delayed real-provider parse after cancellation and retry", async () => {
   const appPort = await getFreePort();
