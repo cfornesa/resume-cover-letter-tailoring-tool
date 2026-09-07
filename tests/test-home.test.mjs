@@ -724,9 +724,14 @@ async function runProductionGuardStep(label, operation, getDiagnostics) {
     }
     const reason =
       error instanceof Error ? redactProductionOutput(error.message) : "";
-    const safeFailureContext = operation.failureContext
-      ? redactProductionOutput(operation.failureContext)
-      : "";
+    let safeFailureContext = "";
+    try {
+      safeFailureContext = operation.failureContext
+        ? redactProductionOutput(operation.failureContext)
+        : "";
+    } catch {
+      safeFailureContext = "";
+    }
     const includeReason =
       (Boolean(safeFailureContext) && !diagnostics) ||
       (Boolean(diagnostics) && !getDiagnostics);
@@ -1274,6 +1279,33 @@ test("mounted browser guard failures include the page context without credential
         '[production fixture guard] browser check failed: BASE_PATH "/candidate-review/" | page URL "http://127.0.0.1:4173/candidate-review/settings" | browser assertion failed with password=[REDACTED]',
       );
       assert.doesNotMatch(error.message, /mounted-secret/);
+      return true;
+    },
+  );
+});
+
+test("production guard hides failure context accessor failures", async () => {
+  const browserCheck = async () => {
+    throw new Error("production check failed");
+  };
+  Object.defineProperty(browserCheck, "failureContext", {
+    get() {
+      throw new Error(`${RAW_UPSTREAM_PAYLOAD} PRIVATE_SOURCE_TEXT`);
+    },
+  });
+
+  await assert.rejects(
+    () => runProductionGuardStep("browser check", browserCheck),
+    (error) => {
+      assert.equal(
+        error.message,
+        "[production fixture guard] browser check failed.",
+      );
+      assert.equal(error.cause, undefined);
+      assert.doesNotMatch(
+        error.stack,
+        /raw-upstream-provider-payload|PRIVATE_SOURCE_TEXT/,
+      );
       return true;
     },
   );
