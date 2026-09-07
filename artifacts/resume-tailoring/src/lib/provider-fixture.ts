@@ -68,7 +68,22 @@ export async function requestProviderFixture(
     body: JSON.stringify(parsed),
     signal,
   });
-  const responseBody: unknown = await response.json().catch(() => undefined);
+  let responseBody: unknown;
+  try {
+    responseBody = await response.json();
+  } catch {
+    if (response.ok) {
+      throw {
+        data: SafeErrorResponseSchema.parse({
+          error: {
+            code: "provider_error",
+            message: "The provider returned an invalid response.",
+          },
+        }),
+      };
+    }
+    responseBody = undefined;
+  }
   if (!response.ok) {
     const safeError = SafeErrorResponseSchema.safeParse(responseBody);
     throw { data: safeError.success ? safeError.data : undefined };

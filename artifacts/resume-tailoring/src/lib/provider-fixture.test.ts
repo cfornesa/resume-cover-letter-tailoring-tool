@@ -74,6 +74,36 @@ test("maps every fixture operation to its request schema and endpoint", async ()
   assert.equal(requests.length, Object.keys(operationRequests).length);
 });
 
+test("reports unreadable successful fixture responses without exposing their body", async () => {
+  const originalFetch = globalThis.fetch;
+  const privateResponse = "private malformed provider response";
+  globalThis.fetch = async () => new Response(privateResponse, { status: 200 });
+
+  try {
+    await assert.rejects(
+      () =>
+        requestProviderFixture(
+          "parse-jd",
+          operationRequests["parse-jd"],
+        ),
+      (error: unknown) => {
+        assert.deepEqual(error, {
+          data: {
+            error: {
+              code: "provider_error",
+              message: "The provider returned an invalid response.",
+            },
+          },
+        });
+        assert.doesNotMatch(JSON.stringify(error), /private malformed provider response/);
+        return true;
+      },
+    );
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+});
+
 test("rejects unsupported fixture operations before attempting fetch", async () => {
   const originalFetch = globalThis.fetch;
   let fetchAttempts = 0;
