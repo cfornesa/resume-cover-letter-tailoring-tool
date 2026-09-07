@@ -98,6 +98,95 @@ test("rejects unsupported fixture operations before attempting fetch", async () 
   assert.equal(fetchAttempts, 0);
 });
 
+test("preserves safe error payloads from non-OK fixture responses", async () => {
+  const originalFetch = globalThis.fetch;
+  const safeError = {
+    error: {
+      code: "provider_error",
+      message: "The provider request failed.",
+      requestId: "fixture-request-1",
+    },
+  };
+  globalThis.fetch = async () =>
+    new Response(JSON.stringify(safeError), {
+      status: 502,
+      headers: { "content-type": "application/json" },
+    });
+
+  try {
+    await assert.rejects(
+      () =>
+        requestProviderFixture(
+          "parse-jd",
+          operationRequests["parse-jd"],
+        ),
+      (error: unknown) => {
+        assert.deepEqual(error, { data: safeError });
+        return true;
+      },
+    );
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+});
+
+test("does not expose unexpected non-OK fixture response bodies", async () => {
+  const originalFetch = globalThis.fetch;
+  globalThis.fetch = async () =>
+    new Response(
+      JSON.stringify({
+        error: {
+          code: "provider_error",
+          message: "The provider request failed.",
+          privateDetails: "unexpected provider data",
+        },
+        privateBody: "unexpected response data",
+      }),
+      {
+        status: 502,
+        headers: { "content-type": "application/json" },
+      },
+    );
+
+  try {
+    await assert.rejects(
+      () =>
+        requestProviderFixture(
+          "parse-jd",
+          operationRequests["parse-jd"],
+        ),
+      (error: unknown) => {
+        assert.deepEqual(error, { data: undefined });
+        return true;
+      },
+    );
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+});
+
+test("handles unreadable non-OK fixture response bodies safely", async () => {
+  const originalFetch = globalThis.fetch;
+  globalThis.fetch = async () =>
+    new Response("private unreadable provider response", { status: 502 });
+
+  try {
+    await assert.rejects(
+      () =>
+        requestProviderFixture(
+          "parse-jd",
+          operationRequests["parse-jd"],
+        ),
+      (error: unknown) => {
+        assert.deepEqual(error, { data: undefined });
+        return true;
+      },
+    );
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+});
+
 test("passes AbortSignal through fetch and rejects when the request is aborted", async () => {
   const originalFetch = globalThis.fetch;
   const controller = new AbortController();

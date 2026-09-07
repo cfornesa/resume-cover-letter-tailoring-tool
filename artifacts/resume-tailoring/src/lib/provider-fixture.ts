@@ -4,6 +4,7 @@ import {
   ProviderFixtureModeSchema,
   ProviderFixtureOperationSchema,
   ProviderFixtureParseRequestSchema,
+  SafeErrorResponseSchema,
   type ProviderFixtureOperation,
   type ProviderFixtureMode,
 } from "@workspace/api-zod";
@@ -69,7 +70,8 @@ export async function requestProviderFixture(
   });
   const responseBody: unknown = await response.json().catch(() => undefined);
   if (!response.ok) {
-    throw { data: responseBody };
+    const safeError = SafeErrorResponseSchema.safeParse(responseBody);
+    throw { data: safeError.success ? safeError.data : undefined };
   }
   return responseBody;
 }
