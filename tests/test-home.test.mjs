@@ -716,9 +716,11 @@ async function runProductionGuardStep(label, operation, getDiagnostics) {
   } catch (error) {
     let diagnostics;
     try {
-      diagnostics =
+      const diagnosticValue =
         getDiagnostics?.() ??
         (error instanceof Error ? error.productionDiagnostics : undefined);
+      diagnostics =
+        typeof diagnosticValue === "string" ? diagnosticValue : undefined;
     } catch {
       diagnostics = undefined;
     }
@@ -1344,6 +1346,46 @@ test("production guard hides diagnostic callback failures", async () => {
       },
     );
   }
+});
+
+test("production guard rejects non-string diagnostics before summary formatting", async () => {
+  let coercionInvoked = false;
+  const malformedDiagnostics = {
+    providerResponse: RAW_UPSTREAM_PAYLOAD,
+    sourceText: "PRIVATE_SOURCE_TEXT",
+    [Symbol.toPrimitive]() {
+      coercionInvoked = true;
+      throw new Error("unsafe diagnostic coercion");
+    },
+  };
+
+  await assert.rejects(
+    () =>
+      runProductionGuardStep(
+        "browser check",
+        async () => {
+          throw new Error("production check failed");
+        },
+        () => malformedDiagnostics,
+      ),
+    (error) => {
+      assert.equal(
+        error.message,
+        "[production fixture guard] browser check failed.",
+      );
+      assert.equal(coercionInvoked, false);
+      assert.doesNotMatch(
+        error.message,
+        /raw-upstream-provider-payload|PRIVATE_SOURCE_TEXT|unsafe diagnostic coercion/,
+      );
+      assert.doesNotMatch(
+        error.stack,
+        /raw-upstream-provider-payload|PRIVATE_SOURCE_TEXT|unsafe diagnostic coercion/,
+      );
+      assert.equal(error.cause, undefined);
+      return true;
+    },
+  );
 });
 
 test("production guard hides non-Error failures and nested error causes", async () => {
