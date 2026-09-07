@@ -21,6 +21,11 @@ const INVALID_PROVIDER_RESPONSE_DETAIL =
   "private-invalid-provider-fixture-response";
 const PRIVATE_BROWSER_INPUT = "private-browser-request-text";
 const PRIVATE_GENERATED_CONTENT = "private-generated-resume-text";
+const SUPPORTED_BASE_PATHS = [
+  "/resume-tailoring/",
+  "/candidate-review",
+  "/apps/resume-tailoring/",
+];
 const VERIFIED_PRODUCTION_URL =
   process.env.VERIFIED_PRODUCTION_URL?.trim() ||
   process.env.DRAFTLINE_PRODUCTION_URL?.trim() ||
@@ -5224,212 +5229,221 @@ test("runs provider flows through the local fixture route without credentials", 
 });
 
 test("keeps mounted provider failures private through the browser proxy", async () => {
-  const basePath = "/resume-tailoring";
-  const normalizedBasePath = `${basePath}/`;
-  const apiPort = await getFreePort();
-  const appPort = await getFreePort();
-  const apiProcess = spawn(
-    "pnpm",
-    ["--filter", "@workspace/api-server", "run", "dev"],
-    {
-      env: {
-        ...process.env,
-        PORT: String(apiPort),
-        NODE_ENV: "development",
-        DRAFTLINE_PROVIDER_FIXTURE: "1",
+  for (const [runIndex, basePath] of SUPPORTED_BASE_PATHS.entries()) {
+    const normalizedBasePath = basePath.endsWith("/")
+      ? basePath
+      : `${basePath}/`;
+    const apiPort = await getFreePort();
+    const appPort = await getFreePort();
+    const apiProcess = spawn(
+      "pnpm",
+      ["--filter", "@workspace/api-server", "run", "dev"],
+      {
+        env: {
+          ...process.env,
+          PORT: String(apiPort),
+          NODE_ENV: "development",
+          DRAFTLINE_PROVIDER_FIXTURE: "1",
+        },
+        detached: true,
+        stdio: "ignore",
       },
-      detached: true,
-      stdio: "ignore",
-    },
-  );
-  const appProcess = spawn(
-    "pnpm",
-    ["--filter", "@workspace/resume-tailoring", "run", "dev"],
-    {
-      env: {
-        ...process.env,
-        BASE_PATH: basePath,
-        PORT: String(appPort),
-        API_SERVER_PORT: String(apiPort),
-        NODE_ENV: "development",
-        VITE_DRAFTLINE_PROVIDER_FIXTURE: "1",
+    );
+    const appProcess = spawn(
+      "pnpm",
+      ["--filter", "@workspace/resume-tailoring", "run", "dev"],
+      {
+        env: {
+          ...process.env,
+          BASE_PATH: basePath,
+          PORT: String(appPort),
+          API_SERVER_PORT: String(apiPort),
+          NODE_ENV: "development",
+          VITE_DRAFTLINE_PROVIDER_FIXTURE: "1",
+        },
+        detached: true,
+        stdio: "ignore",
       },
-      detached: true,
-      stdio: "ignore",
-    },
-  );
-  const browserProfile = await mkdtemp(
-    join(tmpdir(), "mounted-provider-failure-browser-"),
-  );
-  let browser;
-  let client;
-  let sessionId;
+    );
+    const browserProfile = await mkdtemp(
+      join(tmpdir(), `mounted-provider-failure-browser-${runIndex}-`),
+    );
+    let browser;
+    let client;
+    let sessionId;
 
-  try {
-    await waitForHttp(`http://127.0.0.1:${apiPort}/api/healthz`);
-    const appUrl = `http://127.0.0.1:${appPort}${normalizedBasePath}`;
-    const settingsUrl = `${appUrl}settings`;
-    await waitForHttp(appUrl);
-    ({ browser, client, sessionId } = await launchBrowser(
-      settingsUrl,
-      browserProfile,
-    ));
-    await waitForTestIdText(
-      client,
-      sessionId,
-      "status-backend",
-      "Backend Ready",
-    );
-    await waitForPageText(
-      client,
-      sessionId,
-      "Keep the connection in your hands.",
-    );
-    assert.equal(
-      await evaluate(client, sessionId, "window.location.pathname"),
-      `${normalizedBasePath}settings`,
-    );
-
-    await reloadBrowserPage(client, sessionId);
-    await waitForTestIdText(
-      client,
-      sessionId,
-      "status-backend",
-      "Backend Ready",
-    );
-    await waitForPageText(
-      client,
-      sessionId,
-      "Keep the connection in your hands.",
-    );
-    assert.equal(
-      await evaluate(client, sessionId, "window.location.pathname"),
-      `${normalizedBasePath}settings`,
-      "a mounted settings deep link must survive a refresh",
-    );
-
-    await clickTestId(client, sessionId, "link-back-workspace");
-    await waitForTestId(client, sessionId, "provider-fixture-panel");
-    await waitForTestId(client, sessionId, "textarea-job-description");
-    assert.equal(
-      await evaluate(client, sessionId, "window.location.pathname"),
-      normalizedBasePath,
-    );
-
-    await clickTestId(client, sessionId, "checkbox-provider-fixture");
-    const fixtureRequests = await captureProviderFixtureRequests(
-      client,
-      sessionId,
-    );
-    const privateJobDescription = `Senior platform engineer ${PRIVATE_BROWSER_INPUT}`;
-    const assertSafeMountedFailure = async (context) => {
-      await setSelectValue(
-        client,
-        sessionId,
-        "select-provider-fixture-mode",
-        "malformed-response",
-      );
-      await setTextarea(
-        client,
-        sessionId,
-        "textarea-job-description",
-        privateJobDescription,
-      );
-      await clickTestId(client, sessionId, "button-parse-job-description");
+    try {
+      await waitForHttp(`http://127.0.0.1:${apiPort}/api/healthz`);
+      const appUrl = `http://127.0.0.1:${appPort}${normalizedBasePath}`;
+      const settingsUrl = `${appUrl}settings`;
+      await waitForHttp(appUrl);
+      ({ browser, client, sessionId } = await launchBrowser(
+        settingsUrl,
+        browserProfile,
+      ));
       await waitForTestIdText(
         client,
         sessionId,
-        "job-description-feedback",
-        "The provider returned an invalid response.",
+        "status-backend",
+        "Backend Ready",
       );
-
-      const state = await evaluate(
+      await waitForPageText(
         client,
         sessionId,
-        `(() => {
-          const feedback = document.querySelector(
-            '[data-testid="job-description-feedback"]',
-          );
-          return {
-            feedback: feedback?.textContent ?? "",
-            feedbackMarkup: feedback?.outerHTML ?? "",
-            sourceText: document.querySelector(
-              '[data-testid="textarea-job-description"]',
-            )?.value ?? "",
-            pathname: window.location.pathname,
-          };
-        })()`,
+        "Keep the connection in your hands.",
       );
       assert.equal(
-        state.feedback,
-        "The provider returned an invalid response.",
-        `${context}: the fixed safe provider message must be rendered`,
+        await evaluate(client, sessionId, "window.location.pathname"),
+        `${normalizedBasePath}settings`,
+        `BASE_PATH "${basePath}" must serve the mounted settings route`,
       );
-      assert.equal(state.sourceText, privateJobDescription);
-      assert.equal(state.pathname, normalizedBasePath);
-      assert.doesNotMatch(
-        `${state.feedback}\n${state.feedbackMarkup}`,
-        new RegExp(
-          [
-            INVALID_PROVIDER_RESPONSE_DETAIL,
-            PRIVATE_BROWSER_INPUT,
-            "credential",
-            "prompt",
-          ].join("|"),
-          "i",
+
+      await reloadBrowserPage(client, sessionId);
+      await waitForTestIdText(
+        client,
+        sessionId,
+        "status-backend",
+        "Backend Ready",
+      );
+      await waitForPageText(
+        client,
+        sessionId,
+        "Keep the connection in your hands.",
+      );
+      assert.equal(
+        await evaluate(client, sessionId, "window.location.pathname"),
+        `${normalizedBasePath}settings`,
+        `BASE_PATH "${basePath}" must preserve a mounted settings deep link after refresh`,
+      );
+
+      await clickTestId(client, sessionId, "link-back-workspace");
+      await waitForTestId(client, sessionId, "provider-fixture-panel");
+      await waitForTestId(client, sessionId, "textarea-job-description");
+      assert.equal(
+        await evaluate(client, sessionId, "window.location.pathname"),
+        normalizedBasePath,
+        `BASE_PATH "${basePath}" must return to the mounted workspace`,
+      );
+
+      await clickTestId(client, sessionId, "checkbox-provider-fixture");
+      const fixtureRequests = await captureProviderFixtureRequests(
+        client,
+        sessionId,
+      );
+      const privateJobDescription = `Senior platform engineer ${PRIVATE_BROWSER_INPUT}`;
+      const assertSafeMountedFailure = async (context) => {
+        await setSelectValue(
+          client,
+          sessionId,
+          "select-provider-fixture-mode",
+          "malformed-response",
+        );
+        await setTextarea(
+          client,
+          sessionId,
+          "textarea-job-description",
+          privateJobDescription,
+        );
+        await clickTestId(client, sessionId, "button-parse-job-description");
+        await waitForTestIdText(
+          client,
+          sessionId,
+          "job-description-feedback",
+          "The provider returned an invalid response.",
+        );
+
+        const state = await evaluate(
+          client,
+          sessionId,
+          `(() => {
+            const feedback = document.querySelector(
+              '[data-testid="job-description-feedback"]',
+            );
+            return {
+              feedback: feedback?.textContent ?? "",
+              feedbackMarkup: feedback?.outerHTML ?? "",
+              sourceText: document.querySelector(
+                '[data-testid="textarea-job-description"]',
+              )?.value ?? "",
+              pathname: window.location.pathname,
+            };
+          })()`,
+        );
+        assert.equal(
+          state.feedback,
+          "The provider returned an invalid response.",
+          `${basePath} ${context}: the fixed safe provider message must be rendered`,
+        );
+        assert.equal(state.sourceText, privateJobDescription);
+        assert.equal(
+          state.pathname,
+          normalizedBasePath,
+          `${basePath} ${context}: the browser must remain on the mounted workspace`,
+        );
+        assert.doesNotMatch(
+          `${state.feedback}\n${state.feedbackMarkup}`,
+          new RegExp(
+            [
+              INVALID_PROVIDER_RESPONSE_DETAIL,
+              PRIVATE_BROWSER_INPUT,
+              "credential",
+              "prompt",
+            ].join("|"),
+            "i",
+          ),
+          `${basePath} ${context}: provider payload details and submitted text must stay out of feedback`,
+        );
+      };
+
+      await assertSafeMountedFailure("initial mounted request");
+
+      await clickTestId(client, sessionId, "link-settings");
+      await waitForPageText(
+        client,
+        sessionId,
+        "Keep the connection in your hands.",
+      );
+      await clickTestId(client, sessionId, "link-back-workspace");
+      await waitForTestId(client, sessionId, "provider-fixture-panel");
+      await assertSafeMountedFailure("after mounted SPA navigation");
+
+      await reloadBrowserPage(client, sessionId);
+      await waitForTestId(client, sessionId, "textarea-job-description");
+      await waitForTestId(client, sessionId, "provider-fixture-panel");
+      await clickTestId(client, sessionId, "checkbox-provider-fixture");
+      await assertSafeMountedFailure("after mounted refresh");
+
+      const requests = fixtureRequests.map(({ method, url, postData }) => ({
+        method,
+        url,
+        body: postData ? JSON.parse(postData) : undefined,
+      }));
+      assert.ok(
+        requests.length >= 3,
+        `${basePath} mounted failures must reach the provider fixture through the proxy`,
+      );
+      assert.ok(
+        requests.every(
+          ({ method, url, body }) =>
+            method === "POST" &&
+            url.endsWith("/api/provider-fixture/parse-jd") &&
+            body?.fixtureMode === "malformed-response" &&
+            body?.jdText === privateJobDescription,
         ),
-        `${context}: provider payload details and submitted text must stay out of feedback`,
+        `${basePath} mounted browser requests must use the proxied fixture route with the submitted text`,
       );
-    };
-
-    await assertSafeMountedFailure("initial mounted request");
-
-    await clickTestId(client, sessionId, "link-settings");
-    await waitForPageText(
-      client,
-      sessionId,
-      "Keep the connection in your hands.",
-    );
-    await clickTestId(client, sessionId, "link-back-workspace");
-    await waitForTestId(client, sessionId, "provider-fixture-panel");
-    await assertSafeMountedFailure("after mounted SPA navigation");
-
-    await reloadBrowserPage(client, sessionId);
-    await waitForTestId(client, sessionId, "textarea-job-description");
-    await waitForTestId(client, sessionId, "provider-fixture-panel");
-    await clickTestId(client, sessionId, "checkbox-provider-fixture");
-    await assertSafeMountedFailure("after mounted refresh");
-
-    const requests = fixtureRequests.map(({ method, url, postData }) => ({
-      method,
-      url,
-      body: postData ? JSON.parse(postData) : undefined,
-    }));
-    assert.ok(
-      requests.length >= 3,
-      "mounted failures must reach the provider fixture through the proxy",
-    );
-    assert.ok(
-      requests.every(
-        ({ method, url, body }) =>
-          method === "POST" &&
-          url.endsWith("/api/provider-fixture/parse-jd") &&
-          body?.fixtureMode === "malformed-response" &&
-          body?.jdText === privateJobDescription,
-      ),
-      "mounted browser requests must use the proxied fixture route with the submitted text",
-    );
-  } finally {
-    await client?.close();
-    await stopProcess(browser);
-    await stopProcess(appProcess);
-    await stopProcess(apiProcess);
-    await rm(browserProfile, {
-      recursive: true,
-      force: true,
-      maxRetries: 10,
-      retryDelay: 100,
-    });
+    } finally {
+      await client?.close();
+      await stopProcess(browser);
+      await stopProcess(appProcess);
+      await stopProcess(apiProcess);
+      await rm(browserProfile, {
+        recursive: true,
+        force: true,
+        maxRetries: 10,
+        retryDelay: 100,
+      });
+    }
   }
 });
 
@@ -6478,12 +6492,7 @@ test("connects a production frontend to the production API through its proxy", a
 });
 
 test("keeps mounted routes and every production asset working after a refresh", async () => {
-  const basePaths = [
-    "/resume-tailoring/",
-    "/candidate-review",
-    "/apps/resume-tailoring/",
-  ];
-  for (const [runIndex, basePath] of basePaths.entries()) {
+  for (const [runIndex, basePath] of SUPPORTED_BASE_PATHS.entries()) {
     const apiPort = await getFreePort();
     const appPort = await getFreePort();
     const normalizedBasePath = basePath.endsWith("/")
