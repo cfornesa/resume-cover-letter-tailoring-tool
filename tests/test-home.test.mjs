@@ -1420,6 +1420,83 @@ test("signal-terminated production builds identify the stage with bounded safe d
   }
 });
 
+test("signal-terminated production servers identify the service with bounded safe diagnostics", async () => {
+  const failures = [
+    {
+      label: "API server",
+      outputStream: "stderr",
+      marker: "SAFE_SIGTERM_API_SERVER_DIAGNOSTIC",
+      sensitiveOutput:
+        "apiKey=api-sigterm-server-secret Authorization: Bearer api-sigterm-server-bearer-secret DATABASE_URL=https://api-server-user:api-server-password@example.test/db",
+    },
+    {
+      label: "frontend server",
+      outputStream: "stdout",
+      marker: "SAFE_SIGTERM_FRONTEND_SERVER_DIAGNOSTIC",
+      sensitiveOutput:
+        "session=frontend-sigterm-server-session-secret password=frontend-sigterm-server-password https://frontend-server-user:frontend-server-url-secret@example.test/app",
+    },
+  ];
+
+  await withProductionGuardResources(async ({ startProcess }) => {
+    for (const { label, outputStream, marker, sensitiveOutput } of failures) {
+      const processHandle = startProcess(
+        process.execPath,
+        [
+          "-e",
+          `const output = "server noise ".repeat(2000)+${JSON.stringify(
+            `\n${marker} ${sensitiveOutput}\n`,
+          )}; process.${outputStream}.write(output, () => process.kill(process.pid, "SIGTERM"));`,
+        ],
+        {
+          detached: true,
+          stdio: ["ignore", "pipe", "pipe"],
+        },
+      );
+      const getDiagnostics = captureProductionOutput(processHandle, label);
+      await waitForProcessExit(processHandle);
+
+      await assert.rejects(
+        () =>
+          runProductionGuardStep(
+            label,
+            async () => {
+              throw new Error("server health check failed");
+            },
+            getDiagnostics,
+          ),
+        (error) => {
+          assert.match(
+            error.message,
+            new RegExp(`\\[production fixture guard\\] ${label} failed:`),
+          );
+          assert.match(
+            error.message,
+            new RegExp(`\\[${label}\\] process terminated by SIGTERM\\.`),
+          );
+          assert.match(error.message, new RegExp(`\\[${label} output\\]`));
+          assert.match(error.message, new RegExp(marker));
+          assert.match(error.message, /\[output truncated\]/);
+          assert.ok(
+            error.message.length <= MAX_PRODUCTION_OUTPUT_LENGTH + 512,
+            "signal termination diagnostics must remain bounded",
+          );
+          assert.doesNotMatch(
+            error.message,
+            /api-sigterm-server-secret|api-sigterm-server-bearer-secret|api-server-password|frontend-sigterm-server-session-secret|frontend-sigterm-server-password|frontend-server-url-secret/,
+          );
+          assert.doesNotMatch(
+            error.message,
+            /https:\/\/(?:api|frontend)-server-user:/,
+            "server URL userinfo must not appear in the guard error",
+          );
+          return true;
+        },
+      );
+    }
+  });
+});
+
 test("production startup failures identify the service with bounded safe diagnostics", async () => {
   const failures = [
     {
