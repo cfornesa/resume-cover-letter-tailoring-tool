@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { createServer, type IncomingMessage, type Server } from "node:http";
 import test from "node:test";
 import { createApp } from "./app";
+import { createApiRouter } from "./routes";
 import { createProductRouter } from "./routes/product";
 import {
   createProviderFixtureRouter,
@@ -65,6 +66,34 @@ function post(
   });
 }
 
+function withEnvironment<T>(
+  values: { NODE_ENV: string; DRAFTLINE_PROVIDER_FIXTURE: string },
+  callback: () => T,
+): T {
+  const previous = {
+    NODE_ENV: process.env.NODE_ENV,
+    DRAFTLINE_PROVIDER_FIXTURE: process.env.DRAFTLINE_PROVIDER_FIXTURE,
+  };
+
+  process.env.NODE_ENV = values.NODE_ENV;
+  process.env.DRAFTLINE_PROVIDER_FIXTURE = values.DRAFTLINE_PROVIDER_FIXTURE;
+  try {
+    return callback();
+  } finally {
+    if (previous.NODE_ENV === undefined) {
+      delete process.env.NODE_ENV;
+    } else {
+      process.env.NODE_ENV = previous.NODE_ENV;
+    }
+    if (previous.DRAFTLINE_PROVIDER_FIXTURE === undefined) {
+      delete process.env.DRAFTLINE_PROVIDER_FIXTURE;
+    } else {
+      process.env.DRAFTLINE_PROVIDER_FIXTURE =
+        previous.DRAFTLINE_PROVIDER_FIXTURE;
+    }
+  }
+}
+
 test("keeps health behavior and correlates requests", async () => {
   await withServer(createServer(createApp()), async (baseUrl) => {
     const response = await fetch(new URL("/api/healthz", baseUrl), {
@@ -76,6 +105,44 @@ test("keeps health behavior and correlates requests", async () => {
     assert.deepEqual(await response.json(), { status: "ok" });
   });
 });
+
+test("does not mount provider fixtures in production even when enabled", async () => {
+  const app = withEnvironment(
+    { NODE_ENV: "production", DRAFTLINE_PROVIDER_FIXTURE: "1" },
+    () => createApp(createApiRouter()),
+  );
+
+  await withServer(createServer(app), async (baseUrl) => {
+    for (const operation of PROVIDER_FIXTURE_OPERATIONS) {
+      const response = await post(
+        baseUrl,
+        `/api/provider-fixture/${operation}`,
+        "{}",
+      );
+      assert.equal(response.status, 404);
+    }
+  });
+});
+
+for (const nodeEnv of ["development", "test"] as const) {
+  test(`mounts provider fixtures when explicitly enabled in ${nodeEnv}`, async () => {
+    const app = withEnvironment(
+      { NODE_ENV: nodeEnv, DRAFTLINE_PROVIDER_FIXTURE: "1" },
+      () => createApp(createApiRouter()),
+    );
+
+    await withServer(createServer(app), async (baseUrl) => {
+      for (const operation of PROVIDER_FIXTURE_OPERATIONS) {
+        const response = await post(
+          baseUrl,
+          `/api/provider-fixture/${operation}`,
+          "{}",
+        );
+        assert.equal(response.status, 400);
+      }
+    });
+  });
+}
 
 type ProviderFixtureTestCase = {
   request: Record<string, unknown>;
