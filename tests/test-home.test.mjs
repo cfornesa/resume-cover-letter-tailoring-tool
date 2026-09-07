@@ -1265,6 +1265,65 @@ test("production build failures include bounded safe diagnostics", async () => {
   }
 });
 
+test(
+  "production build diagnostics stay safe when stdout and stderr are noisy",
+  async () => {
+  const stdoutMarker = "SAFE_COMBINED_API_BUILD_STDOUT";
+  const stderrMarker = "SAFE_COMBINED_API_BUILD_STDERR";
+  const stdoutSensitiveOutput =
+    "apiKey=combined-api-build-secret https://combined-build-user:combined-build-url-secret@example.test/app";
+  const stderrSensitiveOutput =
+    "password=combined-build-password Authorization: Bearer combined-build-bearer-secret";
+
+  await assert.rejects(
+    () =>
+      runProductionGuardStep("API build", () =>
+        runCommand(
+          process.execPath,
+          [
+            "-e",
+            [
+              `process.stdout.write("build stdout noise "+"x".repeat(4500)+${JSON.stringify(
+                `\n${stdoutMarker} ${stdoutSensitiveOutput}\n`,
+              )});`,
+              `process.stderr.write("build stderr noise "+"y".repeat(4500)+${JSON.stringify(
+                `\n${stderrMarker} ${stderrSensitiveOutput}\n`,
+              )});`,
+              "process.exit(1);",
+            ].join(" "),
+          ],
+          {},
+          "API build",
+        ),
+      ),
+    (error) => {
+      assert.match(
+        error.message,
+        /\[production fixture guard\] API build failed:/,
+      );
+      assert.match(error.message, /\[API build output\]/);
+      assert.match(error.message, new RegExp(stdoutMarker));
+      assert.match(error.message, new RegExp(stderrMarker));
+      assert.match(error.message, /\[output truncated\]/);
+      assert.ok(
+        error.message.length <= MAX_PRODUCTION_OUTPUT_LENGTH + 512,
+        "combined build diagnostics must remain bounded",
+      );
+      assert.doesNotMatch(
+        error.message,
+        /combined-api-build-secret|combined-build-url-secret|combined-build-password|combined-build-bearer-secret/,
+      );
+      assert.doesNotMatch(
+        error.message,
+        /https:\/\/combined-build-user:/,
+        "URL userinfo must not appear in the guard error",
+      );
+      return true;
+    },
+  );
+  },
+);
+
 test("successful production builds preserve combined stdout and stderr output", async () => {
   const builds = [
     {

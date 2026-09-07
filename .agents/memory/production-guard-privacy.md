@@ -8,3 +8,9 @@ Production fixture guard failures should report only the actionable stage label;
 **Why:** Build and service output can contain source text or provider responses even when obvious credentials are redacted, so output redaction is not a reliable privacy boundary.
 
 **How to apply:** Keep production smoke-test wrappers generic and cover each API, frontend, server-start, and browser stage with focused assertions that reject raw operation output and diagnostic payloads.
+
+Bounded diagnostic tests should generate large noisy payloads inside the child process rather than embedding them in the command arguments, because command failures include their arguments separately from capped process output.
+
+**Why:** Embedding the noise in a test command can make the wrapper error itself exceed the diagnostic bound and obscure whether stream capture is safe.
+
+**How to apply:** Keep child command strings compact while having the child expand large stdout and stderr payloads at runtime.
