@@ -631,28 +631,51 @@ test("maps invalid ATS provider output and provider failures to safe errors", as
   );
 });
 
-test("maps malformed JSON and oversized bodies to safe errors", async () => {
+test("maps malformed JSON and oversized fixture bodies to safe errors", async () => {
   await withServer(createServer(createApp()), async (baseUrl) => {
-    const malformed = await post(baseUrl, "/api/parse-jd", '{"jdText":');
-    assert.equal(malformed.status, 400);
-    assert.deepEqual(JSON.parse(malformed.body).error, {
-      code: "validation_error",
-      message: "The request was invalid.",
-      requestId: JSON.parse(malformed.body).error.requestId,
-    });
-    assert.doesNotMatch(malformed.body, /SyntaxError|Unexpected/);
+    for (const operation of PROVIDER_FIXTURE_OPERATIONS) {
+      const path = `/api/provider-fixture/${operation}`;
+      const malformedRequestId = `fixture-parser-malformed-${operation}`;
+      const malformed = await post(baseUrl, path, '{"privateBody":', {
+        "x-request-id": malformedRequestId,
+      });
+      assert.equal(malformed.status, 400);
+      assert.deepEqual(JSON.parse(malformed.body), {
+        error: {
+          code: "validation_error",
+          message: "The request was invalid.",
+          requestId: malformedRequestId,
+        },
+      });
+      assert.doesNotMatch(
+        malformed.body,
+        /privateBody|SyntaxError|Unexpected|JSON/i,
+      );
 
-    const oversized = await post(
-      baseUrl,
-      "/api/parse-jd",
-      JSON.stringify({ jdText: "x".repeat(300_000) }),
-    );
-    assert.equal(oversized.status, 413);
-    assert.deepEqual(JSON.parse(oversized.body).error.code, "validation_error");
-    assert.equal(
-      JSON.parse(oversized.body).error.message,
-      "The request body is too large.",
-    );
+      const privateBodyMarker = `private-oversized-${operation}`;
+      const oversizedRequestId = `fixture-parser-oversized-${operation}`;
+      const oversized = await post(
+        baseUrl,
+        path,
+        JSON.stringify({
+          privateBodyMarker,
+          body: "x".repeat(300_000),
+        }),
+        { "x-request-id": oversizedRequestId },
+      );
+      assert.equal(oversized.status, 413);
+      assert.deepEqual(JSON.parse(oversized.body), {
+        error: {
+          code: "validation_error",
+          message: "The request body is too large.",
+          requestId: oversizedRequestId,
+        },
+      });
+      assert.doesNotMatch(
+        oversized.body,
+        new RegExp(`${privateBodyMarker}|entity\\.too\\.large|PayloadTooLarge`),
+      );
+    }
   });
 });
 
