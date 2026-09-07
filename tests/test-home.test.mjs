@@ -1364,14 +1364,20 @@ test("production startup failures identify the service with bounded safe diagnos
       tailSensitiveOutput,
       tailSafeOutput,
     } of failures) {
-      const startupTrace = [
+      const startupContext = [
         "startup wrapper: launching service",
         `configuration loaded: ${leadingSensitiveOutput}`,
+      ].join("\n");
+      const failureContext = [
         actionableLine,
         "    at startService (server/startup.mjs:42:11)",
         "    at async main (server/index.mjs:18:3)",
+      ].join("\n");
+      const startupNoise = [
         `${"startup noise ".repeat(2_000)}`,
         "    at processTicksAndRejections (node:internal/process/task_queues:95:5)",
+      ].join("\n");
+      const startupTail = [
         `startup failure context: ${tailSensitiveOutput}`,
         "startup trace complete",
       ].join("\n");
@@ -1379,7 +1385,13 @@ test("production startup failures identify the service with bounded safe diagnos
         process.execPath,
         [
           "-e",
-          `process.stderr.write(${JSON.stringify(`${startupTrace}\n`)}); process.exit(1);`,
+          [
+            `process.stdout.write(${JSON.stringify(`${startupContext}\n`)});`,
+            `process.stderr.write(${JSON.stringify(`${failureContext}\n`)});`,
+            `process.stdout.write(${JSON.stringify(`${startupNoise}\n`)});`,
+            `process.stderr.write(${JSON.stringify(`${startupTail}\n`)});`,
+            "process.exitCode = 1;",
+          ].join(" "),
         ],
         {
           detached: true,
