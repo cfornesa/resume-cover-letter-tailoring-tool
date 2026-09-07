@@ -7,6 +7,8 @@ When validating workspace package changes, generated library declarations and
 workspace links can lag behind the source tree in the existing checkout.
 Refresh the relevant library output before judging type errors, and run Vite
 builds with the required PORT and BASE_PATH environment variables.
+Preserve the existing formatting of the large root browser suite; whole-file
+formatting can create a noisy whitespace diff unrelated to a focused test edit.
 
 **Why:** A stale workspace link or missing Vite environment variable can look
 like a regression in the edited frontend even when the source is valid.
@@ -23,4 +25,6 @@ multiple files as separate commands when pnpm exec collapses arguments. If the
 full long browser file fails after unrelated earlier cases, rerun the named
 case alone before attributing the failure to a focused UI change. When browser
 cases share local dev-server and Chromium resources, run the full file with
-test concurrency disabled to avoid cross-case timing noise.
+test concurrency disabled to avoid cross-case timing noise, and use
+`git diff --check` plus the focused diff to ensure validation formatting does
+not expand the task's scope.

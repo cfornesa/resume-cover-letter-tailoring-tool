@@ -3108,6 +3108,53 @@ async function captureProviderFixtureRequests(client, sessionId) {
   return requests;
 }
 
+async function installMalformedProviderFixtureResponse(client, sessionId) {
+  await evaluate(
+    client,
+    sessionId,
+    `(() => {
+      const realFetch = window.fetch.bind(window);
+      window.__malformedProviderFixture = { operation: null };
+      window.fetch = async (input, init) => {
+        const url = typeof input === "string" ? input : input.url;
+        const operation = url.includes("/api/provider-fixture/")
+          ? url.split("/api/provider-fixture/")[1]?.split(/[/?#]/)[0]
+          : null;
+        if (
+          operation &&
+          operation === window.__malformedProviderFixture.operation
+        ) {
+          return new Response(
+            "private-invalid-provider-fixture-response",
+            { status: 200 },
+          );
+        }
+        return realFetch(input, init);
+      };
+      return true;
+    })()`,
+  );
+}
+
+async function setMalformedProviderFixtureOperation(
+  client,
+  sessionId,
+  operation,
+) {
+  const encodedOperation = JSON.stringify(operation);
+  await evaluate(
+    client,
+    sessionId,
+    `(() => {
+      if (!window.__malformedProviderFixture) {
+        throw new Error("Malformed provider fixture response is not installed.");
+      }
+      window.__malformedProviderFixture.operation = ${encodedOperation};
+      return true;
+    })()`,
+  );
+}
+
 async function installDownloadMock(client, sessionId) {
   await evaluate(
     client,
@@ -4872,7 +4919,52 @@ test("runs provider flows through the local fixture route without credentials", 
       );
     };
 
+    await installMalformedProviderFixtureResponse(client, sessionId);
+    await setSelectValue(
+      client,
+      sessionId,
+      "select-provider-fixture-mode",
+      "success",
+    );
+    await setMalformedProviderFixtureOperation(client, sessionId, "parse-jd");
+    await clickTestId(client, sessionId, "button-parse-job-description");
+    await assertSafeFixtureFailure({
+      feedbackTestId: "job-description-feedback",
+      actionTestId: "button-parse-job-description",
+      expectedMessage: "The provider returned an invalid response.",
+      expectedAction: "Parse again",
+    });
+    await setMalformedProviderFixtureOperation(client, sessionId, null);
+    await clickTestId(client, sessionId, "button-parse-job-description");
+    await waitForTestId(client, sessionId, "parsed-job-description");
+    await waitForTestIdText(
+      client,
+      sessionId,
+      "job-description-feedback",
+      "parsed and saved",
+    );
+
     for (const type of ["resume", "coverLetter"]) {
+      await setSelectValue(
+        client,
+        sessionId,
+        "select-provider-fixture-mode",
+        "success",
+      );
+      await setMalformedProviderFixtureOperation(
+        client,
+        sessionId,
+        "generate",
+      );
+      await clickTestId(client, sessionId, `button-generate-${type}`);
+      await assertSafeFixtureFailure({
+        feedbackTestId: `generation-feedback-${type}`,
+        actionTestId: `button-generate-${type}`,
+        expectedMessage: "The provider returned an invalid response.",
+        expectedAction: "Retry",
+      });
+      await setMalformedProviderFixtureOperation(client, sessionId, null);
+
       for (const { mode, message } of fixtureFailureModes) {
         await setSelectValue(
           client,
@@ -4914,6 +5006,26 @@ test("runs provider flows through the local fixture route without credentials", 
         `generation-feedback-${type}`,
         "saved in this browser",
       );
+
+      await setSelectValue(
+        client,
+        sessionId,
+        "select-provider-fixture-mode",
+        "success",
+      );
+      await setMalformedProviderFixtureOperation(
+        client,
+        sessionId,
+        "ats-check",
+      );
+      await clickTestId(client, sessionId, `button-analyze-ats-${type}`);
+      await assertSafeFixtureFailure({
+        feedbackTestId: `ats-feedback-${type}`,
+        actionTestId: `button-analyze-ats-${type}`,
+        expectedMessage: "The provider returned an invalid response.",
+        expectedAction: "Retry ATS analysis",
+      });
+      await setMalformedProviderFixtureOperation(client, sessionId, null);
 
       for (const { mode, message } of fixtureFailureModes) {
         await setSelectValue(
