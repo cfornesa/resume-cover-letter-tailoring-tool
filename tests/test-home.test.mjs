@@ -5781,11 +5781,12 @@ test("keeps real provider failures private in browser feedback", async () => {
 });
 
 test(
-  "keeps real generation and ATS provider failures private in browser feedback",
+  "keeps real generation and ATS provider retries safe in browser feedback",
   async () => {
   const apiPort = await getFreePort();
   const appPort = await getFreePort();
   const upstreamRequests = [];
+  let upstreamMode = "failure";
   const upstreamServer = createHttpServer((request, response) => {
     const chunks = [];
     request.on("data", (chunk) => chunks.push(chunk));
@@ -5808,6 +5809,28 @@ test(
         authorization: request.headers.authorization,
         body,
       });
+      if (upstreamMode === "success") {
+        const content =
+          operation === "generate"
+            ? JSON.stringify({
+                type: "coverLetter",
+                content: "Recovered cover letter after provider outage",
+              })
+            : JSON.stringify({
+                matchScore: 92,
+                missingCritical: [],
+                missingPreferred: [],
+                inferredIndustryGaps: [],
+              });
+        response.statusCode = 200;
+        response.setHeader("content-type", "application/json");
+        response.end(
+          JSON.stringify({
+            choices: [{ message: { role: "assistant", content } }],
+          }),
+        );
+        return;
+      }
       response.statusCode = 502;
       response.setHeader("content-type", "application/json");
       response.end(
@@ -5913,9 +5936,15 @@ test(
         const feedback = document.querySelector(
           '[data-testid="generation-feedback-coverLetter"]',
         );
+        const action = document.querySelector(
+          '[data-testid="button-generate-coverLetter"]',
+        );
         return {
           text: feedback?.textContent ?? "",
           markup: feedback?.outerHTML ?? "",
+          actionText: action?.textContent ?? "",
+          actionDisabled:
+            action instanceof HTMLButtonElement ? action.disabled : null,
           resumeText: document.querySelector(
             '[data-testid="textarea-resume"]',
           )?.value ?? "",
@@ -5930,6 +5959,8 @@ test(
       "The provider request failed.",
       "generation feedback must use the documented safe provider message",
     );
+    assert.match(generationFeedbackState.actionText, /Retry/);
+    assert.equal(generationFeedbackState.actionDisabled, false);
     assert.equal(
       generationFeedbackState.resumeText,
       `Alex Candidate\nFrontend Engineer\n${PRIVATE_BROWSER_INPUT}`,
@@ -5954,6 +5985,55 @@ test(
       "generation provider details and submitted text must stay out of feedback",
     );
 
+    upstreamMode = "success";
+    await clickTestId(client, sessionId, "button-generate-coverLetter");
+    await waitForTestId(client, sessionId, "textarea-generated-coverLetter");
+    await waitForTestIdText(
+      client,
+      sessionId,
+      "generation-feedback-coverLetter",
+      "saved in this browser",
+    );
+    const generationSuccessFeedbackMarkup = await evaluate(
+      client,
+      sessionId,
+      `document.querySelector('[data-testid="generation-feedback-coverLetter"]')?.outerHTML ?? ""`,
+    );
+    assert.doesNotMatch(
+      generationSuccessFeedbackMarkup,
+      new RegExp(
+        [
+          RAW_UPSTREAM_PAYLOAD,
+          TEST_API_KEY,
+          PRIVATE_BROWSER_INPUT,
+          PRIVATE_GENERATED_CONTENT,
+          "credential",
+          "prompt",
+        ].join("|"),
+        "i",
+      ),
+      "successful generation feedback must stay free of provider details and submitted text",
+    );
+    assert.equal(
+      await readGeneratedValue(client, sessionId, "coverLetter"),
+      "Recovered cover letter after provider outage",
+      "a successful retry should replace the failed generation with the saved result",
+    );
+    assert.equal(
+      await evaluate(
+        client,
+        sessionId,
+        `import("/src/lib/indexed-db.ts").then(async ({ createLocalStore }) =>
+          (await createLocalStore().listGenerations()).find(
+            (generation) => generation.type === "coverLetter",
+          )?.content
+        )`,
+      ),
+      "Recovered cover letter after provider outage",
+      "the successful generation retry should persist the recovered result",
+    );
+
+    upstreamMode = "failure";
     await clickTestId(client, sessionId, "button-analyze-ats-resume");
     await waitForTestIdText(
       client,
@@ -5969,9 +6049,15 @@ test(
         const feedback = document.querySelector(
           '[data-testid="ats-feedback-resume"]',
         );
+        const action = document.querySelector(
+          '[data-testid="button-analyze-ats-resume"]',
+        );
         return {
           text: feedback?.textContent ?? "",
           markup: feedback?.outerHTML ?? "",
+          actionText: action?.textContent ?? "",
+          actionDisabled:
+            action instanceof HTMLButtonElement ? action.disabled : null,
           generatedContent: document.querySelector(
             '[data-testid="textarea-generated-resume"]',
           )?.value ?? "",
@@ -5989,6 +6075,8 @@ test(
       "The provider request failed.",
       "ATS feedback must use the documented safe provider message",
     );
+    assert.match(atsFeedbackState.actionText, /Retry ATS analysis/);
+    assert.equal(atsFeedbackState.actionDisabled, false);
     assert.equal(
       atsFeedbackState.generatedContent,
       `Tailored resume ${PRIVATE_GENERATED_CONTENT}`,
@@ -6015,6 +6103,63 @@ test(
         "i",
       ),
       "ATS provider details and submitted text must stay out of feedback",
+    );
+
+    upstreamMode = "success";
+    await clickTestId(client, sessionId, "button-analyze-ats-resume");
+    await waitForTestId(client, sessionId, "ats-report");
+    await waitForTestIdText(
+      client,
+      sessionId,
+      "ats-feedback-resume",
+      "analysis saved",
+    );
+    const atsSuccessFeedbackMarkup = await evaluate(
+      client,
+      sessionId,
+      `document.querySelector('[data-testid="ats-feedback-resume"]')?.outerHTML ?? ""`,
+    );
+    assert.doesNotMatch(
+      atsSuccessFeedbackMarkup,
+      new RegExp(
+        [
+          RAW_UPSTREAM_PAYLOAD,
+          TEST_API_KEY,
+          PRIVATE_BROWSER_INPUT,
+          PRIVATE_GENERATED_CONTENT,
+          "credential",
+          "prompt",
+        ].join("|"),
+        "i",
+      ),
+      "successful ATS feedback must stay free of provider details and submitted text",
+    );
+    assert.equal(
+      await evaluate(
+        client,
+        sessionId,
+        `document.querySelector('[data-testid="ats-panel-resume"] [role="progressbar"]')?.getAttribute("aria-valuenow")`,
+      ),
+      "92",
+      "a successful ATS retry should replace the failed analysis with the saved report",
+    );
+    assert.deepEqual(
+      await evaluate(
+        client,
+        sessionId,
+        `import("/src/lib/indexed-db.ts").then(async ({ createLocalStore }) =>
+          (await createLocalStore().listGenerations()).find(
+            (generation) => generation.type === "resume",
+          )?.atsReport
+        )`,
+      ),
+      {
+        matchScore: 92,
+        missingCritical: [],
+        missingPreferred: [],
+        inferredIndustryGaps: [],
+      },
+      "the successful ATS retry should persist the recovered report",
     );
 
     assert.deepEqual(
