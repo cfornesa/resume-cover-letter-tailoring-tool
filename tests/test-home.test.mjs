@@ -123,6 +123,8 @@ const MAX_PRODUCTION_OUTPUT_LENGTH = 8_000;
 const MAX_PRODUCTION_FAILURE_CONTEXT_LENGTH = 2_048;
 
 function redactProductionOutput(output) {
+  if (typeof output !== "string") return "";
+
   return output
     .replace(
       /(authorization\s*[:=]\s*bearer\s+|bearer\s+)[^\s]+/gi,
@@ -1048,6 +1050,33 @@ test("production API, frontend, and browser guard failures stay concise", async 
       },
     );
   }
+});
+
+test("production guard keeps unusual error messages at the safe stage boundary", async () => {
+  const unusualFailure = new Error();
+  unusualFailure.message = {
+    providerResponse: RAW_UPSTREAM_PAYLOAD,
+    sourceText: "PRIVATE_SOURCE_TEXT",
+  };
+
+  await assert.rejects(
+    () =>
+      runProductionGuardStep("browser check", async () => {
+        throw unusualFailure;
+      }),
+    (error) => {
+      assert.equal(
+        error.message,
+        "[production fixture guard] browser check failed.",
+      );
+      assert.equal(error.cause, undefined);
+      assert.doesNotMatch(
+        error.stack,
+        /raw-upstream-provider-payload|PRIVATE_SOURCE_TEXT/,
+      );
+      return true;
+    },
+  );
 });
 
 test("mounted browser guard failures include the page context without credentials", async () => {
