@@ -2705,11 +2705,12 @@ async function readGeneratedValue(client, sessionId, type) {
   );
 }
 
-async function seedSourceRecords(client, sessionId) {
+async function seedSourceRecords(client, sessionId, basePath = "/") {
+  const modulePath = JSON.stringify(`${basePath}src/lib/indexed-db.ts`);
   return evaluate(
     client,
     sessionId,
-    `import("/src/lib/indexed-db.ts").then(async ({ createLocalStore }) => {
+    `import(${modulePath}).then(async ({ createLocalStore }) => {
       const store = createLocalStore();
       const profile = await store.createProfile({
         name: "Alex Candidate",
@@ -5410,6 +5411,25 @@ test("keeps mounted provider failures private through the browser proxy", async 
         `BASE_PATH "${basePath}" must serve the mounted settings route`,
       );
 
+      await seedSourceRecords(client, sessionId, normalizedBasePath);
+      await reloadBrowserPage(client, sessionId);
+      await waitForTestIdText(
+        client,
+        sessionId,
+        "status-backend",
+        "Backend Ready",
+      );
+      await waitForPageText(
+        client,
+        sessionId,
+        "Keep the connection in your hands.",
+      );
+      assert.equal(
+        await evaluate(client, sessionId, "window.location.pathname"),
+        `${normalizedBasePath}settings`,
+        `BASE_PATH "${basePath}" must preserve the seeded mounted settings route`,
+      );
+
       await reloadBrowserPage(client, sessionId);
       await waitForTestIdText(
         client,
@@ -5443,6 +5463,8 @@ test("keeps mounted provider failures private through the browser proxy", async 
         sessionId,
       );
       const privateJobDescription = `Senior platform engineer ${PRIVATE_BROWSER_INPUT}`;
+      const privateResume = `Alex Candidate\nFrontend Engineer\n${PRIVATE_BROWSER_INPUT}`;
+      const privateGeneratedContent = `Tailored resume ${PRIVATE_GENERATED_CONTENT}`;
       const mountedFailureModes = [
         {
           mode: "malformed-response",
@@ -5526,6 +5548,28 @@ test("keeps mounted provider failures private through the browser proxy", async 
         );
       };
 
+      await setSelectValue(
+        client,
+        sessionId,
+        "select-provider-fixture-mode",
+        "success",
+      );
+      await setTextarea(
+        client,
+        sessionId,
+        "textarea-job-description",
+        privateJobDescription,
+      );
+      await setTextarea(client, sessionId, "textarea-resume", privateResume);
+      await clickTestId(client, sessionId, "button-parse-job-description");
+      await waitForTestId(client, sessionId, "parsed-job-description");
+      await waitForTestIdText(
+        client,
+        sessionId,
+        "job-description-feedback",
+        "parsed and saved",
+      );
+
       for (const failure of mountedFailureModes) {
         await assertSafeMountedFailure(
           failure,
@@ -5555,6 +5599,197 @@ test("keeps mounted provider failures private through the browser proxy", async 
         );
       }
 
+      await waitForTestId(client, sessionId, "parsed-job-description");
+      await waitForTestId(client, sessionId, "button-generate-resume");
+      await setSelectValue(
+        client,
+        sessionId,
+        "select-provider-fixture-mode",
+        "success",
+      );
+      await setTextarea(client, sessionId, "textarea-resume", privateResume);
+      await clickTestId(client, sessionId, "button-generate-resume");
+      await waitForTestId(client, sessionId, "textarea-generated-resume");
+      await setControlValue(
+        client,
+        sessionId,
+        "textarea-generated-resume",
+        privateGeneratedContent,
+      );
+      await clickTestId(client, sessionId, "button-save-generated-resume");
+      await waitForTestIdText(
+        client,
+        sessionId,
+        "generation-feedback-resume",
+        "edits were saved",
+      );
+
+      for (const failure of mountedFailureModes) {
+        await setSelectValue(
+          client,
+          sessionId,
+          "select-provider-fixture-mode",
+          failure.mode,
+        );
+        await clickTestId(client, sessionId, "button-generate-coverLetter");
+        await waitForTestIdText(
+          client,
+          sessionId,
+          "generation-feedback-coverLetter",
+          failure.message,
+        );
+        const generationState = await evaluate(
+          client,
+          sessionId,
+          `(() => {
+            const feedback = document.querySelector(
+              '[data-testid="generation-feedback-coverLetter"]',
+            );
+            const action = document.querySelector(
+              '[data-testid="button-generate-coverLetter"]',
+            );
+            return {
+              feedback: feedback?.textContent ?? "",
+              feedbackMarkup: feedback?.outerHTML ?? "",
+              actionText: action?.textContent ?? "",
+              actionDisabled:
+                action instanceof HTMLButtonElement ? action.disabled : null,
+              resumeText: document.querySelector(
+                '[data-testid="textarea-resume"]',
+              )?.value ?? "",
+              jobDescriptionText: document.querySelector(
+                '[data-testid="textarea-job-description"]',
+              )?.value ?? "",
+              generatedContent: document.querySelector(
+                '[data-testid="textarea-generated-coverLetter"]',
+              )?.value ?? "",
+            };
+          })()`,
+        );
+        assert.equal(
+          generationState.feedback,
+          failure.message,
+          `${basePath} ${failure.mode}: generation must use the fixed safe provider message`,
+        );
+        assert.match(generationState.actionText, /Retry cover letter/);
+        assert.equal(generationState.actionDisabled, false);
+        assert.equal(generationState.resumeText, privateResume);
+        assert.equal(generationState.jobDescriptionText, privateJobDescription);
+        assert.equal(generationState.generatedContent, "");
+        assert.doesNotMatch(
+          `${generationState.feedback}\n${generationState.feedbackMarkup}`,
+          new RegExp(
+            [
+              ...failure.privateMarkers,
+              INVALID_PROVIDER_RESPONSE_DETAIL,
+              PRIVATE_BROWSER_INPUT,
+              PRIVATE_GENERATED_CONTENT,
+              RAW_UPSTREAM_PAYLOAD,
+              TEST_API_KEY,
+              "credential",
+              "prompt",
+            ].join("|"),
+            "i",
+          ),
+          `${basePath} ${failure.mode}: generation provider details and submitted text must stay out of feedback`,
+        );
+      }
+
+      await setControlValue(
+        client,
+        sessionId,
+        "textarea-generated-resume",
+        privateGeneratedContent,
+      );
+      await clickTestId(client, sessionId, "button-save-generated-resume");
+      await waitForTestIdText(
+        client,
+        sessionId,
+        "generation-feedback-resume",
+        "edits were saved",
+      );
+
+      for (const failure of mountedFailureModes) {
+        await setSelectValue(
+          client,
+          sessionId,
+          "select-provider-fixture-mode",
+          failure.mode,
+        );
+        await clickTestId(client, sessionId, "button-analyze-ats-resume");
+        await waitForTestIdText(
+          client,
+          sessionId,
+          "ats-feedback-resume",
+          failure.message,
+        );
+        const atsState = await evaluate(
+          client,
+          sessionId,
+          `(() => {
+            const feedback = document.querySelector(
+              '[data-testid="ats-feedback-resume"]',
+            );
+            const action = document.querySelector(
+              '[data-testid="button-analyze-ats-resume"]',
+            );
+            return {
+              feedback: feedback?.textContent ?? "",
+              feedbackMarkup: feedback?.outerHTML ?? "",
+              actionText: action?.textContent ?? "",
+              actionDisabled:
+                action instanceof HTMLButtonElement ? action.disabled : null,
+              resumeText: document.querySelector(
+                '[data-testid="textarea-resume"]',
+              )?.value ?? "",
+              jobDescriptionText: document.querySelector(
+                '[data-testid="textarea-job-description"]',
+              )?.value ?? "",
+              generatedContent: document.querySelector(
+                '[data-testid="textarea-generated-resume"]',
+              )?.value ?? "",
+              hasReport: Boolean(
+                document.querySelector(
+                  '[data-testid="ats-panel-resume"] [data-testid="ats-report"]',
+                ),
+              ),
+            };
+          })()`,
+        );
+        assert.equal(
+          atsState.feedback,
+          failure.message,
+          `${basePath} ${failure.mode}: ATS must use the fixed safe provider message`,
+        );
+        assert.match(atsState.actionText, /Retry ATS analysis|Recheck ATS fit/);
+        assert.equal(atsState.actionDisabled, false);
+        assert.equal(atsState.resumeText, privateResume);
+        assert.equal(atsState.jobDescriptionText, privateJobDescription);
+        assert.equal(atsState.generatedContent, privateGeneratedContent);
+        assert.equal(
+          atsState.hasReport,
+          false,
+          `${basePath} ${failure.mode}: failed ATS analysis must not replace the saved draft with a report`,
+        );
+        assert.doesNotMatch(
+          `${atsState.feedback}\n${atsState.feedbackMarkup}`,
+          new RegExp(
+            [
+              ...failure.privateMarkers,
+              INVALID_PROVIDER_RESPONSE_DETAIL,
+              PRIVATE_BROWSER_INPUT,
+              PRIVATE_GENERATED_CONTENT,
+              RAW_UPSTREAM_PAYLOAD,
+              TEST_API_KEY,
+              "credential",
+              "prompt",
+            ].join("|"),
+            "i",
+          ),
+          `${basePath} ${failure.mode}: ATS provider details and submitted text must stay out of feedback`,
+        );
+      }
+
       const requests = fixtureRequests.map(({ method, url, postData }) => ({
         method,
         url,
@@ -5564,23 +5799,49 @@ test("keeps mounted provider failures private through the browser proxy", async 
         requests.length >= mountedFailureModes.length * 3,
         `${basePath} mounted failures must reach the provider fixture through the proxy`,
       );
+      const mountedOperationRequests = requests.filter(({ body }) =>
+        mountedFailureModes.some(({ mode }) => body?.fixtureMode === mode),
+      );
       assert.ok(
-        requests.every(
-          ({ method, url, body }) =>
+        mountedOperationRequests.every(({ method, url }) => {
+          const requestUrl = new URL(url);
+          return (
             method === "POST" &&
-            url.endsWith("/api/provider-fixture/parse-jd") &&
-            mountedFailureModes.some(
-              ({ mode }) => body?.fixtureMode === mode,
-            ) &&
-            body?.jdText === privateJobDescription,
-        ),
-        `${basePath} mounted browser requests must use the proxied fixture route with the submitted text`,
+            requestUrl.port === String(appPort) &&
+            requestUrl.pathname.startsWith("/api/provider-fixture/")
+          );
+        }),
+        `${basePath} mounted browser requests must use the app proxy rather than the API server directly`,
+      );
+      assert.ok(
+        mountedOperationRequests
+          .filter(({ url }) => url.endsWith("/api/provider-fixture/parse-jd"))
+          .every(({ body }) => body.jdText === privateJobDescription),
+        `${basePath} parse requests must preserve the submitted private job description upstream`,
+      );
+      assert.ok(
+        mountedOperationRequests
+          .filter(({ url }) => url.endsWith("/api/provider-fixture/generate"))
+          .every(({ body }) => body.resumeText === privateResume),
+        `${basePath} generation requests must preserve the submitted private resume upstream`,
+      );
+      assert.ok(
+        mountedOperationRequests
+          .filter(({ url }) => url.endsWith("/api/provider-fixture/ats-check"))
+          .every(({ body }) => body.generatedContent === privateGeneratedContent),
+        `${basePath} ATS requests must preserve the submitted private generated draft upstream`,
       );
       for (const { mode } of mountedFailureModes) {
-        assert.ok(
-          requests.filter(({ body }) => body?.fixtureMode === mode).length >= 3,
-          `${basePath} must exercise ${mode} through the proxy before and after navigation and refresh`,
-        );
+        for (const operation of ["parse-jd", "generate", "ats-check"]) {
+          assert.ok(
+            mountedOperationRequests.some(
+              ({ url, body }) =>
+                url.endsWith(`/api/provider-fixture/${operation}`) &&
+                body?.fixtureMode === mode,
+            ),
+            `${basePath} must exercise ${mode} through the ${operation} proxy route`,
+          );
+        }
       }
     } finally {
       await client?.close();

@@ -12,6 +12,7 @@
 - [Production guard privacy](production-guard-privacy.md) — CI fixture checks should expose only safe stage labels, never build, source, or provider output.
 - [Production guard process cleanup](production-guard-process-cleanup.md) — signal-terminated Node children can keep exitCode null; cleanup must also inspect signalCode.
 - [Mounted history smoke tests](mounted-history-smoke.md) — reload the mounted route after browser back/forward before asserting SPA content in headless Chromium.
+- [Mounted browser module imports](mounted-browser-module-paths.md) — browser smoke imports must include the Vite base prefix when seeding mounted IndexedDB state.
 - [Browser provider-error privacy](browser-provider-error-privacy.md) — assert sanitized error feedback separately from visible source editors that intentionally retain submitted text.
 - [Workflow validation resilience](workflow-validation-resilience.md) — parse workflow YAML before actionlint because malformed input can make the WASM linter throw instead of returning diagnostics.
 - [Task sync CLI paths](task-sync-cli-paths.md) — resolve repository-relative inventory and mapping files when pnpm changes the filtered script cwd.
