@@ -1265,6 +1265,41 @@ test("production build failures include bounded safe diagnostics", async () => {
   }
 });
 
+test("successful production builds preserve combined stdout and stderr output", async () => {
+  const builds = [
+    {
+      label: "API build",
+      stdoutMarker: "SAFE_API_BUILD_STDOUT",
+      stderrMarker: "SAFE_API_BUILD_STDERR",
+    },
+    {
+      label: "frontend build",
+      stdoutMarker: "SAFE_FRONTEND_BUILD_STDOUT",
+      stderrMarker: "SAFE_FRONTEND_BUILD_STDERR",
+    },
+  ];
+
+  for (const { label, stdoutMarker, stderrMarker } of builds) {
+    const output = await runProductionGuardStep(label, () =>
+      runCommand(
+        process.execPath,
+        [
+          "-e",
+          [
+            `process.stdout.write(${JSON.stringify(`${stdoutMarker}\n`)});`,
+            `process.stderr.write(${JSON.stringify(`${stderrMarker}\n`)});`,
+          ].join(" "),
+        ],
+        {},
+        label,
+      ),
+    );
+
+    assert.match(output, new RegExp(stdoutMarker));
+    assert.match(output, new RegExp(stderrMarker));
+  }
+});
+
 test("signal-terminated production builds identify the stage with bounded safe diagnostics", async () => {
   const failures = [
     {
