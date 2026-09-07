@@ -9,8 +9,11 @@ import {
 import { providerError } from "./errors";
 
 const FIXTURE_PROVIDER = "openai" as const;
+const INVALID_RESPONSE_DETAIL = "private-invalid-provider-fixture-response";
 
-function fixtureFailure(mode: ProviderFixtureParseRequest["fixtureMode"]): never {
+function fixtureFailure(
+  mode: ProviderFixtureParseRequest["fixtureMode"],
+): never {
   if (mode === "retryable-error") {
     throw providerError(FIXTURE_PROVIDER, "upstream_error", true);
   }
@@ -56,8 +59,13 @@ export function createProviderFixtureAdapter() {
         await fixtureDelay(10_000);
         return slowParsedJobDescription;
       }
-      if (request.fixtureMode === "retryable-error" || request.fixtureMode === "malformed-response") {
+      if (request.fixtureMode === "retryable-error") {
         fixtureFailure(request.fixtureMode);
+      }
+      if (request.fixtureMode === "malformed-response") {
+        return {
+          invalidResponse: `${INVALID_RESPONSE_DETAIL}: ${request.jdText}`,
+        };
       }
       return parsedJobDescription;
     },
@@ -65,8 +73,13 @@ export function createProviderFixtureAdapter() {
       request: ProviderFixtureGenerateRequest,
     ): Promise<GeneratedContent | unknown> {
       if (request.fixtureMode === "slow") await fixtureDelay(10_000);
-      if (request.fixtureMode === "retryable-error" || request.fixtureMode === "malformed-response") {
+      if (request.fixtureMode === "retryable-error") {
         fixtureFailure(request.fixtureMode);
+      }
+      if (request.fixtureMode === "malformed-response") {
+        return {
+          invalidResponse: `${INVALID_RESPONSE_DETAIL}: ${request.resumeText}`,
+        };
       }
       return {
         type: request.type,
@@ -80,8 +93,13 @@ export function createProviderFixtureAdapter() {
       request: ProviderFixtureAtsCheckRequest,
     ): Promise<AtsReport | unknown> {
       if (request.fixtureMode === "slow") await fixtureDelay(10_000);
-      if (request.fixtureMode === "retryable-error" || request.fixtureMode === "malformed-response") {
+      if (request.fixtureMode === "retryable-error") {
         fixtureFailure(request.fixtureMode);
+      }
+      if (request.fixtureMode === "malformed-response") {
+        return {
+          invalidResponse: `${INVALID_RESPONSE_DETAIL}: ${request.generatedContent}`,
+        };
       }
       return atsReport;
     },

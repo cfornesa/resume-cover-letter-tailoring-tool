@@ -12,3 +12,4 @@
 - [Production guard privacy](production-guard-privacy.md) — CI fixture checks should expose only safe stage labels, never build, source, or provider output.
 - [Production guard process cleanup](production-guard-process-cleanup.md) — signal-terminated Node children can keep exitCode null; cleanup must also inspect signalCode.
 - [Mounted history smoke tests](mounted-history-smoke.md) — reload the mounted route after browser back/forward before asserting SPA content in headless Chromium.
+- [Browser provider-error privacy](browser-provider-error-privacy.md) — assert sanitized error feedback separately from visible source editors that intentionally retain submitted text.

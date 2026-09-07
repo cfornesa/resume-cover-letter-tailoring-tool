@@ -16,6 +16,9 @@ import { PROVIDER_FIXTURE_OPERATIONS } from "../artifacts/api-server/src/routes/
 
 const TEST_API_KEY = "test-provider-key";
 const RAW_UPSTREAM_PAYLOAD = "raw-upstream-provider-payload";
+const INVALID_PROVIDER_RESPONSE_DETAIL =
+  "private-invalid-provider-fixture-response";
+const PRIVATE_BROWSER_INPUT = "private-browser-request-text";
 const VERIFIED_PRODUCTION_URL =
   process.env.VERIFIED_PRODUCTION_URL?.trim() ||
   process.env.DRAFTLINE_PRODUCTION_URL?.trim() ||
@@ -4100,8 +4103,7 @@ test("runs provider flows through the local fixture route without credentials", 
       client,
       sessionId,
     );
-    const jobDescription =
-      "Senior frontend engineer building reliable TypeScript and React products.";
+    const jobDescription = `Senior frontend engineer building reliable TypeScript and React products. ${PRIVATE_BROWSER_INPUT}`;
     await setTextarea(
       client,
       sessionId,
@@ -4117,6 +4119,12 @@ test("runs provider flows through the local fixture route without credentials", 
       "parsed and saved",
     );
 
+    await setTextarea(
+      client,
+      sessionId,
+      "textarea-resume",
+      `Alex Candidate\nFrontend Engineer\n${PRIVATE_BROWSER_INPUT}`,
+    );
     const sourceTextareas = await readTextareas(client, sessionId);
     const fixtureFailureModes = [
       {
@@ -4156,7 +4164,7 @@ test("runs provider flows through the local fixture route without credentials", 
             actionDisabled:
               action instanceof HTMLButtonElement ? action.disabled : null,
             actionBusy: action?.getAttribute("aria-busy"),
-            pageText: document.body.textContent ?? "",
+            feedbackMarkup: feedback?.outerHTML ?? "",
           };
         })()`,
       );
@@ -4165,8 +4173,18 @@ test("runs provider flows through the local fixture route without credentials", 
       assert.equal(state.actionDisabled, false);
       assert.notEqual(state.actionBusy, "true");
       assert.doesNotMatch(
-        `${state.feedback}\n${state.pageText}`,
-        /test-provider-key|raw-upstream-provider-payload|apiKey|credential/i,
+        `${state.feedback}\n${state.feedbackMarkup}`,
+        new RegExp(
+          [
+            "test-provider-key",
+            "raw-upstream-provider-payload",
+            "apiKey",
+            "credential",
+            INVALID_PROVIDER_RESPONSE_DETAIL,
+            PRIVATE_BROWSER_INPUT,
+          ].join("|"),
+          "i",
+        ),
       );
     };
 
@@ -4354,7 +4372,7 @@ test("runs provider flows through the local fixture route without credentials", 
     // that it cannot replace either the later parse or its saved job text.
     await new Promise((resolve) => setTimeout(resolve, 10_500));
     assert.deepEqual(await readTextareas(client, sessionId), {
-      resume: "Alex Candidate\nFrontend Engineer\nTypeScript and React",
+      resume: `Alex Candidate\nFrontend Engineer\n${PRIVATE_BROWSER_INPUT}`,
       jobDescription: laterJobDescription,
     });
     assert.equal(
@@ -4383,7 +4401,7 @@ test("runs provider flows through the local fixture route without credentials", 
     // reload, proving the fixture response was persisted through the normal
     // local-storage path rather than only rendered in transient React state.
     await reloadPage(client, sessionId, {
-      resumeText: "Alex Candidate\nFrontend Engineer\nTypeScript and React",
+      resumeText: `Alex Candidate\nFrontend Engineer\n${PRIVATE_BROWSER_INPUT}`,
       jobDescriptionText: laterJobDescription,
     });
     await waitForTestId(client, sessionId, "textarea-generated-resume");
