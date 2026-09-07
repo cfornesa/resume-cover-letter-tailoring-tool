@@ -16,6 +16,10 @@ import { PROVIDER_FIXTURE_OPERATIONS } from "../artifacts/api-server/src/routes/
 
 const TEST_API_KEY = "test-provider-key";
 const RAW_UPSTREAM_PAYLOAD = "raw-upstream-provider-payload";
+const VERIFIED_PRODUCTION_URL =
+  process.env.VERIFIED_PRODUCTION_URL?.trim() ||
+  process.env.DRAFTLINE_PRODUCTION_URL?.trim() ||
+  process.env.RELEASE_URL?.trim();
 
 class DevToolsClient {
   constructor(url) {
@@ -552,6 +556,55 @@ async function waitForProcessExit(processHandle) {
     return;
   }
   await new Promise((resolve) => processHandle.once("exit", resolve));
+}
+
+function getVerifiedProductionSettingsUrl() {
+  if (!VERIFIED_PRODUCTION_URL) return undefined;
+
+  let productionUrl;
+  try {
+    productionUrl = new URL(VERIFIED_PRODUCTION_URL);
+  } catch {
+    throw new Error(
+      "[live deep-link check] /settings failed: the verified production URL is invalid.",
+    );
+  }
+
+  if (
+    !["http:", "https:"].includes(productionUrl.protocol) ||
+    productionUrl.username ||
+    productionUrl.password
+  ) {
+    throw new Error(
+      "[live deep-link check] /settings failed: the verified production URL must be an HTTP(S) URL without credentials.",
+    );
+  }
+
+  return new URL("/settings", productionUrl);
+}
+
+function getSafeLiveDeepLinkFailure(error) {
+  const message = error instanceof Error ? error.message : "";
+  if (
+    message.startsWith("GET /settings returned HTTP") ||
+    message.startsWith("GET /api/healthz returned HTTP") ||
+    message.startsWith("GET /api/healthz returned an unexpected response")
+  ) {
+    return message;
+  }
+  if (message.startsWith("direct navigation did not remain on /settings")) {
+    return message;
+  }
+  if (message.startsWith("the Settings app shell was not rendered")) {
+    return message;
+  }
+  if (message.includes("Timed out waiting for page text")) {
+    return "the Settings app shell assertion timed out";
+  }
+  if (message.includes("Timed out waiting for element text")) {
+    return "the Backend Ready assertion timed out";
+  }
+  return "browser assertion failed";
 }
 
 describe("production guard privacy", () => {
@@ -4250,6 +4303,101 @@ test("ignores a delayed real-provider parse after cancellation and retry", async
 });
 
 describe("production guard stages", () => {
+test(
+  "checks the verified production host through a direct settings deep link",
+  {
+    skip: VERIFIED_PRODUCTION_URL
+      ? false
+      : "Set VERIFIED_PRODUCTION_URL for the release smoke check.",
+  },
+  async () => {
+    const settingsUrl = getVerifiedProductionSettingsUrl();
+    assert.ok(settingsUrl);
+
+    await withProductionGuardResources(
+      async ({ createBrowserProfile, registerBrowser }) => {
+        const browserProfile = await createBrowserProfile(
+          "live-deep-link-browser",
+        );
+        let browserSession;
+        try {
+          browserSession = await launchBrowser(
+            settingsUrl.href,
+            browserProfile,
+          );
+          registerBrowser(browserSession);
+
+          // The first navigation is direct to /settings; this second
+          // navigation deliberately bypasses browser and HTTP caches.
+          await reloadBrowserPage(
+            browserSession.client,
+            browserSession.sessionId,
+          );
+
+          await waitForPageText(
+            browserSession.client,
+            browserSession.sessionId,
+            "Keep the connection in your hands.",
+          );
+          await waitForTestIdText(
+            browserSession.client,
+            browserSession.sessionId,
+            "status-backend",
+            "Backend Ready",
+          );
+
+          const routeState = await evaluate(
+            browserSession.client,
+            browserSession.sessionId,
+            `(() => {
+              const navigation = performance.getEntriesByType("navigation")[0];
+              return {
+                pathname: window.location.pathname,
+                settingsVisible: document.body.textContent.includes(
+                  "Keep the connection in your hands.",
+                ),
+                navigationStatus: navigation?.responseStatus ?? 200,
+              };
+            })()`,
+          );
+          if (routeState.pathname !== "/settings") {
+            throw new Error("direct navigation did not remain on /settings");
+          }
+          if (routeState.navigationStatus !== 200) {
+            throw new Error(
+              `GET /settings returned HTTP ${routeState.navigationStatus}`,
+            );
+          }
+          if (!routeState.settingsVisible) {
+            throw new Error("the Settings app shell was not rendered");
+          }
+
+          const health = await evaluate(
+            browserSession.client,
+            browserSession.sessionId,
+            `fetch("/api/healthz", { cache: "no-store" }).then(async (response) => ({
+              status: response.status,
+              body: await response.json().catch(() => null),
+            }))`,
+          );
+          if (health.status !== 200) {
+            throw new Error(`GET /api/healthz returned HTTP ${health.status}`);
+          }
+          if (health.body?.status !== "ok") {
+            throw new Error(
+              "GET /api/healthz returned an unexpected response",
+            );
+          }
+        } catch (error) {
+          throw new Error(
+            `[live deep-link check] /settings failed: ${getSafeLiveDeepLinkFailure(error)}`,
+          );
+        }
+      },
+    );
+  },
+);
+
 test("keeps provider fixture routes unavailable in a production API", async () => {
   const apiPort = await getFreePort();
   const environment = {
