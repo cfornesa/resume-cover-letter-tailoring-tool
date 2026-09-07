@@ -700,7 +700,7 @@ function getSafeLiveDeepLinkFailure(error) {
 }
 
 describe("production guard privacy", () => {
-test("publishes safe category summaries for production guard matrix jobs", async () => {
+test("publishes safe category summaries after setup failures or cancellation", async () => {
   const workflow = await readFile(
     new URL("../.github/workflows/github-parity.yml", import.meta.url),
     "utf8",
@@ -727,7 +727,20 @@ test("publishes safe category summaries for production guard matrix jobs", async
     "      - name: Publish production guard summary",
   );
   assert.notEqual(summaryStart, -1);
-  const summary = workflow.slice(summaryStart, workflow.indexOf("\n\n  parity:", summaryStart));
+  const setupStart = workflow.indexOf("      - name: Set up pnpm");
+  const installStart = workflow.indexOf("      - name: Install dependencies");
+  const verifyStart = workflow.indexOf(
+    "      - name: Verify production guard",
+  );
+  assert.ok(setupStart < installStart);
+  assert.ok(installStart < verifyStart);
+  assert.ok(verifyStart < summaryStart);
+  const summaryEnd = workflow.indexOf(
+    "\n\n      - name: Record production guard result for roll-up",
+    summaryStart,
+  );
+  assert.ok(summaryStart < summaryEnd);
+  const summary = workflow.slice(summaryStart, summaryEnd);
 
   assert.match(summary, /if: always\(\)/);
   assert.match(summary, /GUARD_CATEGORY: \$\{\{ matrix\.category \}\}/);
@@ -736,8 +749,19 @@ test("publishes safe category summaries for production guard matrix jobs", async
   assert.match(summary, /\*\*Category:\*\* %s/);
   assert.match(summary, /\*\*Suite:\*\* %s/);
   assert.match(summary, /\*\*Result:\*\* %s/);
+  assert.match(
+    summary,
+    /always\(\)[\s\S]*GUARD_RESULT: \$\{\{ job\.status \}\}/,
+  );
+  assert.match(
+    summary,
+    /GUARD_RESULT: \$\{\{ job\.status \}\}[\s\S]*printf[\s\S]*\$GUARD_CATEGORY[\s\S]*\$GUARD_SUITE[\s\S]*\$GUARD_RESULT/,
+  );
   assert.doesNotMatch(summary, /\$\{\{\s*(?:steps|runner|github\.event)\./);
-  assert.doesNotMatch(summary, /(?:stdout|stderr|diagnostic|error output)/i);
+  assert.doesNotMatch(
+    summary,
+    /(?:stdout|stderr|diagnostic|error output|GITHUB_WORKSPACE|cat\s+)/i,
+  );
 });
 
 test("publishes one safe roll-up for every production guard result", async () => {

@@ -59,6 +59,9 @@ jobs:
       - name: Verify production guard ${{ matrix.suite }}
         run: pnpm --filter @workspace/resume-tailoring exec tsx --test --test-reporter=spec --test-name-pattern="${{ matrix.pattern }}" ../../tests/test-home.test.mjs
 
+      # Keep this eligible after checkout, setup, install, verification, or
+      # cancellation. Only safe matrix metadata and the final job status belong
+      # in the summary; setup and test output must never be copied here.
       - name: Publish production guard summary
         if: always()
         env:
