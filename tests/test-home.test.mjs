@@ -1917,6 +1917,181 @@ test("signal-terminated production servers stay actionable without output", asyn
   });
 });
 
+test("does not enter browser checks after a healthy production service stops", async () => {
+  const failures = [
+    {
+      label: "API server",
+      path: "/api/healthz",
+      marker: "SAFE_STOPPED_API_SERVER_DIAGNOSTIC",
+      sensitiveOutput:
+        "apiKey=stopped-api-server-secret DATABASE_URL=https://api-user:api-password@example.test/db",
+    },
+    {
+      label: "frontend server",
+      path: "/",
+      marker: "SAFE_STOPPED_FRONTEND_SERVER_DIAGNOSTIC",
+      sensitiveOutput:
+        "session=stopped-frontend-session-secret password=stopped-frontend-password https://frontend-user:frontend-url-secret@example.test/app",
+    },
+  ];
+
+  for (const {
+    label: stoppedLabel,
+    path: stoppedPath,
+    marker,
+    sensitiveOutput,
+  } of failures) {
+    const apiPort = await getFreePort();
+    const frontendPort = await getFreePort();
+    const serviceScript = `
+      const { createServer } = require("node:http");
+      const port = Number(process.env.PORT);
+      process.stdout.write(
+        "production service noise ".repeat(2000) +
+          ${JSON.stringify(`\n${marker} ${sensitiveOutput}\n`)},
+      );
+      const server = createServer((request, response) => {
+        if (request.url === "/api/healthz") {
+          response.setHeader("content-type", "application/json");
+          response.end(JSON.stringify({ status: "ok" }));
+          return;
+        }
+        response.end("production frontend");
+      });
+      server.listen(port, "127.0.0.1");
+      setInterval(() => {}, 1000);
+    `;
+
+    let browserCheckEntered = false;
+    await withProductionGuardResources(async ({ startProcess }) => {
+      const apiProcess = startProcess(
+        process.execPath,
+        ["-e", serviceScript],
+        {
+          env: {
+            ...process.env,
+            PORT: String(apiPort),
+          },
+          detached: true,
+          stdio: ["ignore", "pipe", "pipe"],
+        },
+      );
+      const getApiDiagnostics = captureProductionOutput(
+        apiProcess,
+        "API server",
+      );
+      const frontendProcess = startProcess(
+        process.execPath,
+        ["-e", serviceScript],
+        {
+          env: {
+            ...process.env,
+            PORT: String(frontendPort),
+          },
+          detached: true,
+          stdio: ["ignore", "pipe", "pipe"],
+        },
+      );
+      const getFrontendDiagnostics = captureProductionOutput(
+        frontendProcess,
+        "frontend server",
+      );
+
+      const apiUrl = `http://127.0.0.1:${apiPort}`;
+      const frontendUrl = `http://127.0.0.1:${frontendPort}`;
+      const healthChecks = [];
+      await runProductionGuardStep(
+        "API server",
+        () => waitForHttp(`${apiUrl}/api/healthz`),
+        getApiDiagnostics,
+      );
+      healthChecks.push("API server");
+      await runProductionGuardStep(
+        "frontend server",
+        () => waitForHttp(frontendUrl),
+        getFrontendDiagnostics,
+      );
+      healthChecks.push("frontend server");
+      assert.deepEqual(
+        healthChecks,
+        ["API server", "frontend server"],
+        "both service health checks must pass before the browser phase",
+      );
+
+      const stoppedProcess =
+        stoppedLabel === "API server" ? apiProcess : frontendProcess;
+      const getStoppedDiagnostics =
+        stoppedLabel === "API server"
+          ? getApiDiagnostics
+          : getFrontendDiagnostics;
+      await stopProcess(stoppedProcess);
+
+      const browserCheck = async () => {
+        browserCheckEntered = true;
+        throw new Error("browser check must not run after a service stops");
+      };
+      browserCheck.failureContext = `stopped service path ${stoppedPath}`;
+
+      await assert.rejects(
+        async () => {
+          await runProductionGuardStep(
+            stoppedLabel,
+            () =>
+              waitForHttp(
+                `${
+                  stoppedLabel === "API server" ? apiUrl : frontendUrl
+                }${stoppedPath}`,
+                1_000,
+              ),
+            getStoppedDiagnostics,
+          );
+          await runProductionGuardStep("browser check", browserCheck);
+        },
+        (error) => {
+          assert.match(
+            error.message,
+            new RegExp(
+              `\\[production fixture guard\\] ${stoppedLabel} failed:`,
+            ),
+          );
+          assert.match(
+            error.message,
+            new RegExp(
+              `\\[${stoppedLabel}\\] process terminated by SIGTERM\\.`,
+            ),
+          );
+          assert.match(
+            error.message,
+            new RegExp(`\\[${stoppedLabel} output\\]`),
+          );
+          assert.match(error.message, new RegExp(marker));
+          assert.match(error.message, /\[output truncated\]/);
+          assert.ok(
+            error.message.length <= MAX_PRODUCTION_OUTPUT_LENGTH + 512,
+            "stopped-service diagnostics must remain bounded",
+          );
+          assert.doesNotMatch(
+            error.message,
+            /stopped-api-server-secret|api-password|stopped-frontend-session-secret|stopped-frontend-password|frontend-url-secret/,
+          );
+          assert.doesNotMatch(
+            error.message,
+            /https:\/\/(?:api|frontend)-user:/,
+            "service URL userinfo must not appear in the guard error",
+          );
+          return true;
+        },
+      );
+    });
+
+    assert.equal(
+      browserCheckEntered,
+      false,
+      `${stoppedLabel} failure must prevent the browser check from starting`,
+    );
+  }
+});
+
 test("production startup failures identify the service with bounded safe diagnostics", async () => {
   const failures = [
     {
