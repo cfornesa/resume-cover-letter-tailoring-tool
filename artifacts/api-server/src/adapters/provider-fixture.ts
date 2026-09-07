@@ -14,10 +14,16 @@ const INVALID_RESPONSE_DETAIL = "private-invalid-provider-fixture-response";
 function fixtureFailure(
   mode: ProviderFixtureParseRequest["fixtureMode"],
 ): never {
-  if (mode === "retryable-error") {
-    throw providerError(FIXTURE_PROVIDER, "upstream_error", true);
+  switch (mode) {
+    case "retryable-error":
+      throw providerError(FIXTURE_PROVIDER, "upstream_error", true);
+    case "timeout":
+      throw providerError(FIXTURE_PROVIDER, "timeout", true);
+    case "rate-limited":
+      throw providerError(FIXTURE_PROVIDER, "rate_limited", true);
+    default:
+      throw providerError(FIXTURE_PROVIDER, "malformed_response", false);
   }
-  throw providerError(FIXTURE_PROVIDER, "malformed_response", false);
 }
 
 function fixtureDelay(milliseconds: number): Promise<void> {
@@ -59,7 +65,11 @@ export function createProviderFixtureAdapter() {
         await fixtureDelay(10_000);
         return slowParsedJobDescription;
       }
-      if (request.fixtureMode === "retryable-error") {
+      if (
+        request.fixtureMode === "retryable-error" ||
+        request.fixtureMode === "timeout" ||
+        request.fixtureMode === "rate-limited"
+      ) {
         fixtureFailure(request.fixtureMode);
       }
       if (request.fixtureMode === "malformed-response") {
@@ -73,7 +83,11 @@ export function createProviderFixtureAdapter() {
       request: ProviderFixtureGenerateRequest,
     ): Promise<GeneratedContent | unknown> {
       if (request.fixtureMode === "slow") await fixtureDelay(10_000);
-      if (request.fixtureMode === "retryable-error") {
+      if (
+        request.fixtureMode === "retryable-error" ||
+        request.fixtureMode === "timeout" ||
+        request.fixtureMode === "rate-limited"
+      ) {
         fixtureFailure(request.fixtureMode);
       }
       if (request.fixtureMode === "malformed-response") {
@@ -93,7 +107,11 @@ export function createProviderFixtureAdapter() {
       request: ProviderFixtureAtsCheckRequest,
     ): Promise<AtsReport | unknown> {
       if (request.fixtureMode === "slow") await fixtureDelay(10_000);
-      if (request.fixtureMode === "retryable-error") {
+      if (
+        request.fixtureMode === "retryable-error" ||
+        request.fixtureMode === "timeout" ||
+        request.fixtureMode === "rate-limited"
+      ) {
         fixtureFailure(request.fixtureMode);
       }
       if (request.fixtureMode === "malformed-response") {

@@ -5443,12 +5443,29 @@ test("keeps mounted provider failures private through the browser proxy", async 
         sessionId,
       );
       const privateJobDescription = `Senior platform engineer ${PRIVATE_BROWSER_INPUT}`;
-      const assertSafeMountedFailure = async (context) => {
+      const mountedFailureModes = [
+        {
+          mode: "malformed-response",
+          message: "The provider returned an invalid response.",
+          privateMarkers: [INVALID_PROVIDER_RESPONSE_DETAIL],
+        },
+        {
+          mode: "timeout",
+          message: "The provider request timed out.",
+          privateMarkers: ["request_timeout"],
+        },
+        {
+          mode: "rate-limited",
+          message: "The provider is rate limited.",
+          privateMarkers: ["rate_limit_exceeded"],
+        },
+      ];
+      const assertSafeMountedFailure = async (failure, context) => {
         await setSelectValue(
           client,
           sessionId,
           "select-provider-fixture-mode",
-          "malformed-response",
+          failure.mode,
         );
         await setTextarea(
           client,
@@ -5461,7 +5478,7 @@ test("keeps mounted provider failures private through the browser proxy", async 
           client,
           sessionId,
           "job-description-feedback",
-          "The provider returned an invalid response.",
+          failure.message,
         );
 
         const state = await evaluate(
@@ -5483,7 +5500,7 @@ test("keeps mounted provider failures private through the browser proxy", async 
         );
         assert.equal(
           state.feedback,
-          "The provider returned an invalid response.",
+          failure.message,
           `${basePath} ${context}: the fixed safe provider message must be rendered`,
         );
         assert.equal(state.sourceText, privateJobDescription);
@@ -5496,8 +5513,10 @@ test("keeps mounted provider failures private through the browser proxy", async 
           `${state.feedback}\n${state.feedbackMarkup}`,
           new RegExp(
             [
-              INVALID_PROVIDER_RESPONSE_DETAIL,
+              ...failure.privateMarkers,
               PRIVATE_BROWSER_INPUT,
+              RAW_UPSTREAM_PAYLOAD,
+              TEST_API_KEY,
               "credential",
               "prompt",
             ].join("|"),
@@ -5507,23 +5526,34 @@ test("keeps mounted provider failures private through the browser proxy", async 
         );
       };
 
-      await assertSafeMountedFailure("initial mounted request");
+      for (const failure of mountedFailureModes) {
+        await assertSafeMountedFailure(
+          failure,
+          `${failure.mode} initial mounted request`,
+        );
 
-      await clickTestId(client, sessionId, "link-settings");
-      await waitForPageText(
-        client,
-        sessionId,
-        "Keep the connection in your hands.",
-      );
-      await clickTestId(client, sessionId, "link-back-workspace");
-      await waitForTestId(client, sessionId, "provider-fixture-panel");
-      await assertSafeMountedFailure("after mounted SPA navigation");
+        await clickTestId(client, sessionId, "link-settings");
+        await waitForPageText(
+          client,
+          sessionId,
+          "Keep the connection in your hands.",
+        );
+        await clickTestId(client, sessionId, "link-back-workspace");
+        await waitForTestId(client, sessionId, "provider-fixture-panel");
+        await assertSafeMountedFailure(
+          failure,
+          `${failure.mode} after mounted SPA navigation`,
+        );
 
-      await reloadBrowserPage(client, sessionId);
-      await waitForTestId(client, sessionId, "textarea-job-description");
-      await waitForTestId(client, sessionId, "provider-fixture-panel");
-      await clickTestId(client, sessionId, "checkbox-provider-fixture");
-      await assertSafeMountedFailure("after mounted refresh");
+        await reloadBrowserPage(client, sessionId);
+        await waitForTestId(client, sessionId, "textarea-job-description");
+        await waitForTestId(client, sessionId, "provider-fixture-panel");
+        await clickTestId(client, sessionId, "checkbox-provider-fixture");
+        await assertSafeMountedFailure(
+          failure,
+          `${failure.mode} after mounted refresh`,
+        );
+      }
 
       const requests = fixtureRequests.map(({ method, url, postData }) => ({
         method,
@@ -5531,7 +5561,7 @@ test("keeps mounted provider failures private through the browser proxy", async 
         body: postData ? JSON.parse(postData) : undefined,
       }));
       assert.ok(
-        requests.length >= 3,
+        requests.length >= mountedFailureModes.length * 3,
         `${basePath} mounted failures must reach the provider fixture through the proxy`,
       );
       assert.ok(
@@ -5539,11 +5569,19 @@ test("keeps mounted provider failures private through the browser proxy", async 
           ({ method, url, body }) =>
             method === "POST" &&
             url.endsWith("/api/provider-fixture/parse-jd") &&
-            body?.fixtureMode === "malformed-response" &&
+            mountedFailureModes.some(
+              ({ mode }) => body?.fixtureMode === mode,
+            ) &&
             body?.jdText === privateJobDescription,
         ),
         `${basePath} mounted browser requests must use the proxied fixture route with the submitted text`,
       );
+      for (const { mode } of mountedFailureModes) {
+        assert.ok(
+          requests.filter(({ body }) => body?.fixtureMode === mode).length >= 3,
+          `${basePath} must exercise ${mode} through the proxy before and after navigation and refresh`,
+        );
+      }
     } finally {
       await client?.close();
       await stopProcess(browser);

@@ -226,6 +226,8 @@ test("runs every opt-in provider fixture operation without credentials and keeps
 
         for (const fixtureMode of [
           "retryable-error",
+          "timeout",
+          "rate-limited",
           "malformed-response",
         ] as const) {
           const failure = await post(
@@ -233,14 +235,25 @@ test("runs every opt-in provider fixture operation without credentials and keeps
             `/api/provider-fixture/${operation}`,
             JSON.stringify({ ...testCase.request, fixtureMode }),
           );
-          assert.equal(failure.status, 502);
+          assert.equal(
+            failure.status,
+            fixtureMode === "timeout"
+              ? 504
+              : fixtureMode === "rate-limited"
+                ? 429
+                : 502,
+          );
           const failureError = JSON.parse(failure.body).error;
           assert.equal(failureError.code, "provider_error");
           assert.equal(
             failureError.message,
-            fixtureMode === "malformed-response"
-              ? "The provider returned an invalid response."
-              : "The provider request failed.",
+            fixtureMode === "timeout"
+              ? "The provider request timed out."
+              : fixtureMode === "rate-limited"
+                ? "The provider is rate limited."
+                : fixtureMode === "malformed-response"
+                  ? "The provider returned an invalid response."
+                  : "The provider request failed.",
           );
           assert.doesNotMatch(
             failure.body,

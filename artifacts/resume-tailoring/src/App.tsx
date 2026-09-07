@@ -2971,6 +2971,8 @@ function ProviderFixtureControls() {
           >
             <option value="success">Success</option>
             <option value="retryable-error">Retryable safe error</option>
+            <option value="timeout">Timeout</option>
+            <option value="rate-limited">Rate limited</option>
             <option value="slow">Slow response (cancel parse)</option>
             <option value="malformed-response">Malformed response</option>
           </select>
