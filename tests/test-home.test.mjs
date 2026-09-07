@@ -65,7 +65,15 @@ class DevToolsClient {
 
   async close() {
     await this.ready.catch(() => undefined);
-    this.socket.close();
+    if (this.socket.readyState === WebSocket.CLOSED) return;
+    await new Promise((resolve) => {
+      this.socket.addEventListener("close", resolve, { once: true });
+      try {
+        this.socket.close();
+      } catch {
+        resolve();
+      }
+    });
   }
 }
 
@@ -751,6 +759,80 @@ setInterval(() => {}, 1_000);
   }
 });
 
+test("closes browser connections when tab setup fails", async () => {
+  let apiProcess;
+  let frontendProcess;
+  let browser;
+  let client;
+  let browserProfile;
+
+  await assert.rejects(
+    () =>
+      withProductionGuardResources(async ({ startProcess, createBrowserProfile }) => {
+        apiProcess = startProcess(
+          process.execPath,
+          ["-e", "setInterval(() => {}, 1000)"],
+          { detached: true, stdio: "ignore" },
+        );
+        frontendProcess = startProcess(
+          process.execPath,
+          ["-e", "setInterval(() => {}, 1000)"],
+          { detached: true, stdio: "ignore" },
+        );
+        browserProfile = await createBrowserProfile("tab-setup-failure");
+        await launchBrowser(
+          "http://127.0.0.1:1/",
+          browserProfile,
+          undefined,
+          {
+            onBrowserStarted: (browserHandle) => {
+              browser = browserHandle;
+            },
+            onClientConnected: (clientHandle) => {
+              client = clientHandle;
+            },
+            openTab: async (clientHandle) => {
+              await clientHandle.ready;
+              throw new Error("tab initialization failed");
+            },
+          },
+        );
+      }),
+    /tab initialization failed/,
+  );
+
+  assert.ok(browser, "the browser process must be captured after it starts");
+  await waitForProcessExit(browser);
+  assert.notEqual(
+    browser.exitCode ?? browser.signalCode,
+    null,
+    "the browser process must be stopped after tab setup fails",
+  );
+  assert.ok(client, "the DevTools client must be captured after it connects");
+  assert.equal(
+    client.socket.readyState,
+    WebSocket.CLOSED,
+    "the DevTools client must be closed after tab setup fails",
+  );
+
+  await waitForProcessExit(apiProcess);
+  await waitForProcessExit(frontendProcess);
+  assert.notEqual(
+    apiProcess.exitCode ?? apiProcess.signalCode,
+    null,
+    "the API process must be stopped after tab setup fails",
+  );
+  assert.notEqual(
+    frontendProcess.exitCode ?? frontendProcess.signalCode,
+    null,
+    "the frontend process must be stopped after tab setup fails",
+  );
+  await assert.rejects(
+    () => access(browserProfile),
+    "the temporary browser profile must be removed after tab setup fails",
+  );
+});
+
 test("keeps the original setup failure when browser cleanup also fails", async () => {
   await assert.rejects(
     () =>
@@ -1182,7 +1264,12 @@ async function evaluate(client, sessionId, expression) {
   return result.result?.value;
 }
 
-async function launchBrowser(url, userDataDir, documentScript) {
+async function launchBrowser(
+  url,
+  userDataDir,
+  documentScript,
+  { onBrowserStarted, onClientConnected, openTab = openBrowserTab } = {},
+) {
   const chromiumPath = process.env.CHROMIUM_PATH ?? "/repl/tools/bin/chromium";
   await access(chromiumPath);
   const remoteDebuggingPort = await getFreePort();
@@ -1199,14 +1286,18 @@ async function launchBrowser(url, userDataDir, documentScript) {
     ],
     { detached: true, stdio: "ignore" },
   );
+  onBrowserStarted?.(browser);
   const browserEndpoint = `http://127.0.0.1:${remoteDebuggingPort}/json/version`;
+  let client;
   try {
     await waitForHttp(browserEndpoint);
     const version = await (await fetch(browserEndpoint)).json();
-    const client = new DevToolsClient(version.webSocketDebuggerUrl);
-    const { sessionId } = await openBrowserTab(client, url, documentScript);
+    client = new DevToolsClient(version.webSocketDebuggerUrl);
+    onClientConnected?.(client);
+    const { sessionId } = await openTab(client, url, documentScript);
     return { browser, client, sessionId };
   } catch (error) {
+    await client?.close();
     await stopProcess(browser);
     throw error;
   }
