@@ -13,8 +13,35 @@ permissions:
   contents: read
 
 jobs:
+  workflow-syntax:
+    name: Validate workflow syntax
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Check out the revision being validated
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+
+      - name: Set up pnpm
+        uses: pnpm/action-setup@v4
+        with:
+          version: 10
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: pnpm
+
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+
+      - name: Validate GitHub Actions workflows
+        run: pnpm run github:workflows:check
+
   production-guard:
-    name: Production guard (${{ matrix.category }}: ${{ matrix.suite }})
+    name: "Production guard (${{ matrix.category }}: ${{ matrix.suite }})"
     runs-on: ubuntu-latest
     timeout-minutes: 15
     strategy:

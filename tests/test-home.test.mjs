@@ -836,7 +836,7 @@ test("publishes safe category summaries after setup failures or cancellation", a
   ]);
   assert.match(
     workflow,
-    /name: Production guard \(\$\{\{ matrix\.category \}\}: \$\{\{ matrix\.suite \}\}\)/,
+    /name: "?Production guard \(\$\{\{ matrix\.category \}\}: \$\{\{ matrix\.suite \}\}\)"?/,
   );
 
   const summaryStart = workflow.indexOf(

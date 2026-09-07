@@ -9,6 +9,7 @@
     "build": "pnpm run typecheck && pnpm -r --if-present run build",
     "github:parity": "pnpm --filter @workspace/scripts run github:parity",
     "github:parity:ci": "sh -c 'test -n \"$GITHUB_SHA\" || { echo \"GITHUB_SHA is required in CI\" >&2; exit 2; }; if [ \"${1:-}\" = \"--\" ]; then shift; fi; pnpm run github:parity -- \"$@\" --ref \"$GITHUB_SHA\"' --",
+    "github:workflows:check": "node ./scripts/check-github-workflows.mjs",
     "contracts:check": "pnpm --filter @workspace/api-spec run codegen:check",
     "typecheck:libs": "tsc --build",
     "typecheck": "pnpm run typecheck:libs && pnpm -r --filter \"./artifacts/**\" --filter \"./scripts\" --if-present run typecheck"
@@ -18,7 +19,9 @@
     "@replit/connectors-sdk": "^0.4.1"
   },
   "devDependencies": {
+    "actionlint": "2.0.6",
     "prettier": "^3.9.6",
-    "typescript": "~5.9.3"
+    "typescript": "~5.9.3",
+    "yaml": "2.9.0"
   }
 }

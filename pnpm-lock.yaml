@@ -161,12 +161,18 @@ importers:
         specifier: ^0.4.1
         version: 0.4.1
     devDependencies:
+      actionlint:
+        specifier: 2.0.6
+        version: 2.0.6
       prettier:
         specifier: ^3.9.6
         version: 3.9.6
       typescript:
         specifier: ~5.9.3
         version: 5.9.3
+      yaml:
+        specifier: 2.9.0
+        version: 2.9.0
 
   artifacts/api-server:
     dependencies:
@@ -1793,6 +1799,9 @@ packages:
     resolution: {integrity: sha512-xRQbDb9BnwDafYNn6Vwl839DYVjqXYb1XVGtWAZ1kcDc6iwAL4hg3B1dZlRiuENFeO2H53gFG3in621AdERVAg==}
     engines: {node: '>=0.4.0'}
     hasBin: true
+
+  actionlint@2.0.6:
+    resolution: {integrity: sha512-tNx8f48yJNSLXTIygGntu5dSZlIZblDt8sR7pIs7EEmmb2PkEF87d+3UKZV2GUgCuN9Awj7k4ZPrwdAxFWEqgw==}
 
   ajv-draft-04@1.0.0:
     resolution: {integrity: sha512-mv00Te6nmYbRp5DCwclxtt7yV/joXJPGS7nM+97GdxvuttCOfgI3K4U25zboyeX0O+myI8ERluxQe5wljMmVIw==}
@@ -4465,6 +4474,8 @@ snapshots:
       negotiator: 1.0.0
 
   acorn@8.17.0: {}
+
+  actionlint@2.0.6: {}
 
   ajv-draft-04@1.0.0(ajv@8.20.0):
     optionalDependencies:
