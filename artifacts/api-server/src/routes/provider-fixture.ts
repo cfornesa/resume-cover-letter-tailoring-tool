@@ -64,6 +64,34 @@ function sendFixtureValidationError(
   );
 }
 
+type FixtureResponseSchema<T> = {
+  safeParse: (
+    value: unknown,
+  ) =>
+    | { success: true; data: T }
+    | { success: false };
+};
+
+function sendFixtureResponse<T>(
+  response: Response,
+  result: unknown,
+  schema: FixtureResponseSchema<T>,
+  requestId: string | undefined,
+): void {
+  const parsedResponse = schema.safeParse(result);
+  if (!parsedResponse.success) {
+    sendSafeError(
+      response,
+      502,
+      "provider_error",
+      SAFE_MESSAGES.invalidProviderResponse,
+      requestId,
+    );
+    return;
+  }
+  response.json(parsedResponse.data);
+}
+
 async function handleParse(
   request: Request,
   response: Response,
@@ -79,18 +107,12 @@ async function handleParse(
   }
   try {
     const result = await adapter.parseJobDescription(parsedRequest.data);
-    const parsedResponse = ParseJobDescriptionResponseSchema.safeParse(result);
-    if (!parsedResponse.success) {
-      sendSafeError(
-        response,
-        502,
-        "provider_error",
-        SAFE_MESSAGES.invalidProviderResponse,
-        requestId,
-      );
-      return;
-    }
-    response.json(parsedResponse.data);
+    sendFixtureResponse(
+      response,
+      result,
+      ParseJobDescriptionResponseSchema,
+      requestId,
+    );
   } catch (error: unknown) {
     sendFixtureError(response, error, requestId);
   }
@@ -111,18 +133,7 @@ async function handleGenerate(
   }
   try {
     const result = await adapter.generate(parsedRequest.data);
-    const parsedResponse = GenerateResponseSchema.safeParse(result);
-    if (!parsedResponse.success) {
-      sendSafeError(
-        response,
-        502,
-        "provider_error",
-        SAFE_MESSAGES.invalidProviderResponse,
-        requestId,
-      );
-      return;
-    }
-    response.json(parsedResponse.data);
+    sendFixtureResponse(response, result, GenerateResponseSchema, requestId);
   } catch (error: unknown) {
     sendFixtureError(response, error, requestId);
   }
@@ -143,18 +154,7 @@ async function handleAts(
   }
   try {
     const result = await adapter.checkAts(parsedRequest.data);
-    const parsedResponse = AtsCheckResponseSchema.safeParse(result);
-    if (!parsedResponse.success) {
-      sendSafeError(
-        response,
-        502,
-        "provider_error",
-        SAFE_MESSAGES.invalidProviderResponse,
-        requestId,
-      );
-      return;
-    }
-    response.json(parsedResponse.data);
+    sendFixtureResponse(response, result, AtsCheckResponseSchema, requestId);
   } catch (error: unknown) {
     sendFixtureError(response, error, requestId);
   }
