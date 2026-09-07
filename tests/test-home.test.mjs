@@ -278,6 +278,27 @@ function extractProductionCssAssetUrls(stylesheetCss, stylesheetUrl) {
   return [...new Set(assetUrls)];
 }
 
+function extractProductionCssImportUrls(stylesheetCss, stylesheetUrl) {
+  const importUrls = [];
+  const stylesheetOrigin = new URL(stylesheetUrl).origin;
+  const importPattern =
+    /@import\s+(?:url\(\s*)?(?:"((?:\\.|[^"])*)"|'((?:\\.|[^'])*)'|([^)\s;]+))\s*\)?/gi;
+
+  for (const match of stylesheetCss.matchAll(importPattern)) {
+    const value = (match[1] ?? match[2] ?? match[3] ?? "").trim();
+    if (!value || value.startsWith("#") || /^(?:blob|data):/i.test(value)) {
+      continue;
+    }
+
+    const importUrl = new URL(value, stylesheetUrl);
+    if (importUrl.origin === stylesheetOrigin) {
+      importUrls.push(importUrl.href);
+    }
+  }
+
+  return [...new Set(importUrls)];
+}
+
 async function assertMountedProductionAssets(pageUrl, basePath) {
   const mountDescription = `BASE_PATH "${basePath}"`;
   let documentResponse;
@@ -312,6 +333,51 @@ async function assertMountedProductionAssets(pageUrl, basePath) {
   }
 
   const cssAssetUrls = [];
+  const stylesheetQueue = [];
+  const inspectedStylesheets = new Set();
+  const requestedAssetResponses = new Map();
+  const assetTextPromises = new Map();
+
+  const readAssetText = (assetUrl, assetResponse) => {
+    let textPromise = assetTextPromises.get(assetUrl);
+    if (!textPromise) {
+      textPromise = assetResponse.text();
+      assetTextPromises.set(assetUrl, textPromise);
+    }
+    return textPromise;
+  };
+
+  const requestMountedAsset = async (assetUrl, stylesheetUrl) => {
+    const existingResponse = requestedAssetResponses.get(assetUrl);
+    if (existingResponse) return existingResponse;
+
+    assert.ok(
+      new URL(assetUrl).pathname.startsWith(mountPrefix),
+      `Production CSS resource ${assetUrl} referenced by ${stylesheetUrl} for ${mountDescription} escapes the configured mount ${mountPrefix}.`,
+    );
+
+    let assetResponse;
+    try {
+      assetResponse = await fetch(assetUrl);
+    } catch (error) {
+      throw new Error(
+        `Mounted CSS resource ${assetUrl} referenced by ${stylesheetUrl} for ${mountDescription} could not be requested: ${error.message}`,
+      );
+    }
+    assert.ok(
+      assetResponse.ok,
+      `Mounted CSS resource ${assetUrl} referenced by ${stylesheetUrl} for ${mountDescription} returned HTTP ${assetResponse.status}.`,
+    );
+    assert.notEqual(
+      assetResponse.headers.get("content-type")?.split(";")[0],
+      "text/html",
+      `Mounted CSS resource ${assetUrl} referenced by ${stylesheetUrl} for ${mountDescription} returned the HTML fallback instead of its asset content.`,
+    );
+
+    requestedAssetResponses.set(assetUrl, assetResponse);
+    return assetResponse;
+  };
+
   for (const assetUrl of assetUrls) {
     let assetResponse;
     try {
@@ -335,49 +401,51 @@ async function assertMountedProductionAssets(pageUrl, basePath) {
       assetResponse.headers.get("content-type")?.split(";")[0].toLowerCase() ===
       "text/css"
     ) {
-      const stylesheetCss = await assetResponse.text();
-      cssAssetUrls.push(
-        ...extractProductionCssAssetUrls(stylesheetCss, assetUrl).map(
-          (cssAssetUrl) => ({ cssAssetUrl, stylesheetUrl: assetUrl }),
-        ),
-      );
+      stylesheetQueue.push({
+        stylesheetCss: await readAssetText(assetUrl, assetResponse),
+        stylesheetUrl: assetUrl,
+      });
     }
+    requestedAssetResponses.set(assetUrl, assetResponse);
   }
 
-  for (const { cssAssetUrl, stylesheetUrl } of cssAssetUrls) {
-    assert.ok(
-      new URL(cssAssetUrl).pathname.startsWith(mountPrefix),
-      `Production CSS resource ${cssAssetUrl} referenced by ${stylesheetUrl} for ${mountDescription} escapes the configured mount ${mountPrefix}.`,
-    );
+  while (stylesheetQueue.length > 0) {
+    const { stylesheetCss, stylesheetUrl } = stylesheetQueue.shift();
+    if (inspectedStylesheets.has(stylesheetUrl)) continue;
+    inspectedStylesheets.add(stylesheetUrl);
+
+    const stylesheetResourceUrls = [
+      ...extractProductionCssAssetUrls(stylesheetCss, stylesheetUrl),
+      ...extractProductionCssImportUrls(stylesheetCss, stylesheetUrl),
+    ];
+    for (const cssAssetUrl of new Set(stylesheetResourceUrls)) {
+      cssAssetUrls.push({ cssAssetUrl, stylesheetUrl });
+      const cssAssetResponse = await requestMountedAsset(
+        cssAssetUrl,
+        stylesheetUrl,
+      );
+      if (
+        cssAssetResponse.headers
+          .get("content-type")
+          ?.split(";")[0]
+          .toLowerCase() === "text/css"
+      ) {
+        stylesheetQueue.push({
+          stylesheetCss: await readAssetText(cssAssetUrl, cssAssetResponse),
+          stylesheetUrl: cssAssetUrl,
+        });
+      }
+    }
   }
 
   assert.ok(
     cssAssetUrls.some(
       ({ cssAssetUrl }) =>
-        new URL(cssAssetUrl).pathname === `${mountPrefix}mounted-build-fixture.svg`,
+        new URL(cssAssetUrl).pathname ===
+        `${mountPrefix}mounted-build-fixture.svg`,
     ),
     `Mounted production CSS did not discover the local visual fixture for ${mountDescription}.`,
   );
-
-  for (const { cssAssetUrl, stylesheetUrl } of cssAssetUrls) {
-    let cssAssetResponse;
-    try {
-      cssAssetResponse = await fetch(cssAssetUrl);
-    } catch (error) {
-      throw new Error(
-        `Mounted CSS resource ${cssAssetUrl} referenced by ${stylesheetUrl} for ${mountDescription} could not be requested: ${error.message}`,
-      );
-    }
-    assert.ok(
-      cssAssetResponse.ok,
-      `Mounted CSS resource ${cssAssetUrl} referenced by ${stylesheetUrl} for ${mountDescription} returned HTTP ${cssAssetResponse.status}.`,
-    );
-    assert.notEqual(
-      cssAssetResponse.headers.get("content-type")?.split(";")[0],
-      "text/html",
-      `Mounted CSS resource ${cssAssetUrl} referenced by ${stylesheetUrl} for ${mountDescription} returned the HTML fallback instead of its asset content.`,
-    );
-  }
 }
 
 async function stopProcess(processHandle) {
