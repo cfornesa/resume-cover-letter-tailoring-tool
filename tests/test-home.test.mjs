@@ -5568,10 +5568,17 @@ test("keeps real provider failures private in browser feedback", async () => {
     const chunks = [];
     request.on("data", (chunk) => chunks.push(chunk));
     request.on("end", () => {
+      const body = Buffer.concat(chunks).toString("utf8");
+      const provider =
+        body.match(/"model":"fixture-([^"]+)"/)?.[1] ??
+        request.url?.match(/\/models\/fixture-([^:/?]+)/)?.[1];
       upstreamRequests.push({
         mode: upstreamFailureMode,
+        provider,
         authorization: request.headers.authorization,
-        body: Buffer.concat(chunks).toString("utf8"),
+        apiKey: request.headers["x-api-key"],
+        url: request.url ?? "",
+        body,
       });
       const sendFailure = () => {
         response.statusCode =
@@ -5627,6 +5634,14 @@ test("keeps real provider failures private in browser feedback", async () => {
         NODE_ENV: "test",
         OPENAI_TIMEOUT_MS: "500",
         OPENAI_MAX_RETRIES: "0",
+        ANTHROPIC_TIMEOUT_MS: "500",
+        ANTHROPIC_MAX_RETRIES: "0",
+        GEMINI_TIMEOUT_MS: "500",
+        GEMINI_MAX_RETRIES: "0",
+        MISTRAL_TIMEOUT_MS: "500",
+        MISTRAL_MAX_RETRIES: "0",
+        OPENCODE_TIMEOUT_MS: "500",
+        OPENCODE_MAX_RETRIES: "0",
       },
       detached: true,
       stdio: "ignore",
@@ -5668,26 +5683,14 @@ test("keeps real provider failures private in browser feedback", async () => {
     await waitForTestId(client, sessionId, "select-active-profile");
 
     await clickTestId(client, sessionId, "link-settings");
-    await waitForTestId(client, sessionId, "input-api-key");
-    await setControlValue(client, sessionId, "input-api-key", TEST_API_KEY);
-    await setControlValue(
-      client,
-      sessionId,
-      "input-base-url",
-      `http://127.0.0.1:${upstreamAddress.port}/v1`,
-    );
-    await clickTestId(client, sessionId, "button-save-settings");
-    await waitForPageText(client, sessionId, "Provider settings saved");
-    await clickTestId(client, sessionId, "link-back-workspace");
-    await waitForTestId(client, sessionId, "button-parse-job-description");
-
     const privateJobDescription = `Senior platform engineer ${PRIVATE_BROWSER_INPUT}`;
-    await setTextarea(
-      client,
-      sessionId,
-      "textarea-job-description",
-      privateJobDescription,
-    );
+    const providers = [
+      "openai",
+      "anthropic",
+      "gemini",
+      "mistral",
+      "opencode-go",
+    ];
     const failureModes = [
       {
         mode: "upstream-error",
@@ -5702,68 +5705,105 @@ test("keeps real provider failures private in browser feedback", async () => {
         message: "The provider request timed out.",
       },
     ];
-    for (const { mode, message } of failureModes) {
-      upstreamFailureMode = mode;
-      await clickTestId(client, sessionId, "button-parse-job-description");
-      await waitForTestIdText(
+    for (const provider of providers) {
+      await waitForTestId(client, sessionId, "input-api-key");
+      await setSelectValue(client, sessionId, "select-provider", provider);
+      await setControlValue(client, sessionId, "input-api-key", TEST_API_KEY);
+      await setControlValue(
         client,
         sessionId,
-        "job-description-feedback",
-        message,
+        "input-model",
+        `fixture-${provider}`,
+      );
+      await setControlValue(
+        client,
+        sessionId,
+        "input-base-url",
+        `http://127.0.0.1:${upstreamAddress.port}/v1`,
+      );
+      await clickTestId(client, sessionId, "button-save-settings");
+      await waitForPageText(client, sessionId, "Provider settings saved");
+      await clickTestId(client, sessionId, "link-back-workspace");
+      await waitForTestId(client, sessionId, "button-parse-job-description");
+      await setTextarea(
+        client,
+        sessionId,
+        "textarea-job-description",
+        privateJobDescription,
       );
 
-      const feedbackState = await evaluate(
-        client,
-        sessionId,
-        `(() => {
-          const feedback = document.querySelector(
-            '[data-testid="job-description-feedback"]',
-          );
-          return {
-            text: feedback?.textContent ?? "",
-            markup: feedback?.outerHTML ?? "",
-            sourceText: document.querySelector(
-              '[data-testid="textarea-job-description"]',
-            )?.value ?? "",
-          };
-        })()`,
-      );
-      assert.equal(
-        feedbackState.text,
-        message,
-        `${mode} feedback must use the documented safe provider message`,
-      );
-      assert.equal(feedbackState.sourceText, privateJobDescription);
-      assert.doesNotMatch(
-        `${feedbackState.text}\n${feedbackState.markup}`,
-        new RegExp(
-          [
-            RAW_UPSTREAM_PAYLOAD,
-            TEST_API_KEY,
-            PRIVATE_BROWSER_INPUT,
-            "credential",
-            "prompt",
-          ].join("|"),
-          "i",
-        ),
-        `${mode} provider details must stay out of operation feedback text and markup`,
-      );
+      for (const { mode, message } of failureModes) {
+        upstreamFailureMode = mode;
+        await clickTestId(client, sessionId, "button-parse-job-description");
+        await waitForTestIdText(
+          client,
+          sessionId,
+          "job-description-feedback",
+          message,
+        );
+
+        const feedbackState = await evaluate(
+          client,
+          sessionId,
+          `(() => {
+            const feedback = document.querySelector(
+              '[data-testid="job-description-feedback"]',
+            );
+            return {
+              text: feedback?.textContent ?? "",
+              markup: feedback?.outerHTML ?? "",
+              sourceText: document.querySelector(
+                '[data-testid="textarea-job-description"]',
+              )?.value ?? "",
+            };
+          })()`,
+        );
+        assert.equal(
+          feedbackState.text,
+          message,
+          `${provider} ${mode} feedback must use the documented safe provider message`,
+        );
+        assert.equal(feedbackState.sourceText, privateJobDescription);
+        assert.doesNotMatch(
+          `${feedbackState.text}\n${feedbackState.markup}`,
+          new RegExp(
+            [
+              RAW_UPSTREAM_PAYLOAD,
+              TEST_API_KEY,
+              PRIVATE_BROWSER_INPUT,
+              "credential",
+              "prompt",
+            ].join("|"),
+            "i",
+          ),
+          `${provider} ${mode} provider details must stay out of operation feedback text and markup`,
+        );
+      }
+
+      await clickTestId(client, sessionId, "link-settings");
     }
 
     assert.ok(
       upstreamRequests.length > 0,
       "the browser should reach the real product route and local provider server",
     );
-    for (const { mode } of failureModes) {
-      assert.ok(
-        upstreamRequests.some(
-          ({ mode: requestMode, authorization, body }) =>
-            requestMode === mode &&
-            authorization === `Bearer ${TEST_API_KEY}` &&
-            body.includes(PRIVATE_BROWSER_INPUT),
-        ),
-        `${mode} local provider request should receive the real request before its failure is sanitized`,
-      );
+    for (const provider of providers) {
+      for (const { mode } of failureModes) {
+        assert.ok(
+          upstreamRequests.some(
+            ({ mode: requestMode, provider: requestProvider, authorization, apiKey, url, body }) =>
+              requestMode === mode &&
+              requestProvider === provider &&
+              (provider === "anthropic"
+                ? apiKey === TEST_API_KEY
+                : provider === "gemini"
+                  ? url.includes(`key=${TEST_API_KEY}`)
+                  : authorization === `Bearer ${TEST_API_KEY}`) &&
+              body.includes(PRIVATE_BROWSER_INPUT),
+          ),
+          `${provider} ${mode} local provider request should receive the real request before its failure is sanitized`,
+        );
+      }
     }
   } finally {
     await client?.close();

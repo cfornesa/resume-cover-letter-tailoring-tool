@@ -10,7 +10,12 @@ import {
   type ProviderFixtureOperation,
 } from "./routes/provider-fixture";
 import {
+  createAnthropicAdapter,
   createDeterministicTestAdapter,
+  createGeminiAdapter,
+  createMistralAdapter,
+  createOpenAIAdapter,
+  createOpenCodeGoAdapter,
   createProviderFixtureAdapter,
   ProviderAdapterRegistry,
   providerError,
@@ -629,6 +634,135 @@ test("maps generation provider failures to safe retryable statuses", async () =>
       assert.deepEqual(JSON.parse(response.body).error.code, "provider_error");
       assert.doesNotMatch(response.body, /secret-request-credential/);
     },
+  );
+});
+
+test("maps timeout and rate-limit responses safely for every provider adapter", async () => {
+  const upstreamRequests: Array<{ mode: string; body: string }> = [];
+  let upstreamMode: "timeout" | "rate-limited" = "rate-limited";
+  const upstreamServer = createServer((request, response) => {
+    const chunks: Buffer[] = [];
+    request.on("data", (chunk: Buffer) => chunks.push(chunk));
+    request.on("end", () => {
+      upstreamRequests.push({
+        mode: upstreamMode,
+        body: Buffer.concat(chunks).toString("utf8"),
+      });
+
+      const sendResponse = () => {
+        response.statusCode = upstreamMode === "timeout" ? 504 : 429;
+        response.setHeader("content-type", "application/json");
+        response.end(
+          JSON.stringify({
+            error: {
+              message:
+                "private upstream detail with private-provider-key and private request text",
+              code:
+                upstreamMode === "timeout"
+                  ? "request_timeout"
+                  : "rate_limit_exceeded",
+            },
+          }),
+        );
+      };
+
+      if (upstreamMode === "timeout") {
+        setTimeout(sendResponse, 50);
+      } else {
+        sendResponse();
+      }
+    });
+  });
+
+  await withServer(upstreamServer, async (upstreamBaseUrl) => {
+    const baseUrl = `${upstreamBaseUrl}/v1`;
+    const adapters = new ProviderAdapterRegistry([
+      createOpenAIAdapter({
+        baseUrl,
+        model: "fixture-openai",
+        timeoutMs: 10,
+        maxRetries: 0,
+      }),
+      createAnthropicAdapter({
+        baseUrl,
+        model: "fixture-anthropic",
+        timeoutMs: 10,
+        maxRetries: 0,
+      }),
+      createGeminiAdapter({
+        baseUrl,
+        model: "fixture-gemini",
+        timeoutMs: 10,
+        maxRetries: 0,
+      }),
+      createMistralAdapter({
+        baseUrl,
+        model: "fixture-mistral",
+        timeoutMs: 10,
+        maxRetries: 0,
+      }),
+      createOpenCodeGoAdapter({
+        baseUrl,
+        model: "fixture-opencode-go",
+        timeoutMs: 10,
+        maxRetries: 0,
+      }),
+    ]);
+
+    await withServer(
+      createServer(createApp(createProductRouter(adapters))),
+      async (productBaseUrl) => {
+        for (const provider of [
+          "openai",
+          "anthropic",
+          "gemini",
+          "mistral",
+          "opencode-go",
+        ] as const) {
+          for (const mode of ["timeout", "rate-limited"] as const) {
+            upstreamMode = mode;
+            const privateRequestText = `private-${provider}-request`;
+            const response = await post(
+              productBaseUrl,
+              "/api/parse-jd",
+              JSON.stringify({
+                jdText: privateRequestText,
+                provider,
+                apiKey: "private-provider-key",
+                baseUrl,
+                model: `fixture-${provider}`,
+              }),
+            );
+
+            assert.equal(
+              response.status,
+              mode === "timeout" ? 504 : 429,
+              `${provider} ${mode} should map to the documented HTTP status`,
+            );
+            const error = JSON.parse(response.body).error;
+            assert.equal(error.code, "provider_error");
+            assert.equal(
+              error.message,
+              mode === "timeout"
+                ? "The provider request timed out."
+                : "The provider is rate limited.",
+            );
+            assert.match(String(error.requestId), /.+/);
+            assert.doesNotMatch(
+              response.body,
+              /private-provider-key|private request text|private-(?:openai|anthropic|gemini|mistral|opencode-go)-request|rate_limit_exceeded|request_timeout/,
+              `${provider} ${mode} must not expose upstream or request details`,
+            );
+          }
+        }
+      },
+    );
+  });
+
+  assert.equal(
+    upstreamRequests.length,
+    10,
+    "each provider should reach the local upstream fixture for both failures",
   );
 });
 
