@@ -9,6 +9,7 @@ import {
 } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { spawn } from "node:child_process";
+import { createServer as createHttpServer } from "node:http";
 import { createServer } from "node:net";
 import { join } from "node:path";
 import { describe, test } from "node:test";
@@ -5077,6 +5078,178 @@ test("runs provider flows through the local fixture route without credentials", 
     await stopProcess(browser);
     await stopProcess(appProcess);
     await stopProcess(apiProcess);
+    await rm(browserProfile, {
+      recursive: true,
+      force: true,
+      maxRetries: 10,
+      retryDelay: 100,
+    });
+  }
+});
+
+test("keeps real provider failures private in browser feedback", async () => {
+  const apiPort = await getFreePort();
+  const appPort = await getFreePort();
+  const upstreamRequests = [];
+  const upstreamServer = createHttpServer((request, response) => {
+    const chunks = [];
+    request.on("data", (chunk) => chunks.push(chunk));
+    request.on("end", () => {
+      upstreamRequests.push({
+        authorization: request.headers.authorization,
+        body: Buffer.concat(chunks).toString("utf8"),
+      });
+      response.statusCode = 502;
+      response.setHeader("content-type", "application/json");
+      response.end(
+        JSON.stringify({
+          error: {
+            message: `provider detail ${RAW_UPSTREAM_PAYLOAD} apiKey=${TEST_API_KEY} ${PRIVATE_BROWSER_INPUT}`,
+            code: "upstream_failure",
+            credential: TEST_API_KEY,
+            prompt: PRIVATE_BROWSER_INPUT,
+          },
+        }),
+      );
+    });
+  });
+  await new Promise((resolve, reject) => {
+    upstreamServer.once("error", reject);
+    upstreamServer.listen(0, "127.0.0.1", resolve);
+  });
+  const upstreamAddress = upstreamServer.address();
+  assert.ok(
+    upstreamAddress && typeof upstreamAddress !== "string",
+    "the provider failure server should expose a TCP port",
+  );
+
+  const apiProcess = spawn(
+    "pnpm",
+    ["--filter", "@workspace/api-server", "run", "dev"],
+    {
+      env: {
+        ...process.env,
+        PORT: String(apiPort),
+        NODE_ENV: "test",
+      },
+      detached: true,
+      stdio: "ignore",
+    },
+  );
+  const appProcess = spawn(
+    "pnpm",
+    ["--filter", "@workspace/resume-tailoring", "run", "dev"],
+    {
+      env: {
+        ...process.env,
+        BASE_PATH: "/",
+        PORT: String(appPort),
+        API_SERVER_PORT: String(apiPort),
+        NODE_ENV: "test",
+      },
+      detached: true,
+      stdio: "ignore",
+    },
+  );
+  const browserProfile = await mkdtemp(
+    join(tmpdir(), "real-provider-failure-browser-"),
+  );
+  let browser;
+  let client;
+  let sessionId;
+
+  try {
+    await waitForHttp(`http://127.0.0.1:${apiPort}/api/healthz`);
+    const appUrl = `http://127.0.0.1:${appPort}/`;
+    await waitForHttp(appUrl);
+    ({ browser, client, sessionId } = await launchBrowser(
+      appUrl,
+      browserProfile,
+    ));
+
+    await seedSourceRecords(client, sessionId);
+    await reloadPage(client, sessionId);
+    await waitForTestId(client, sessionId, "select-active-profile");
+
+    await clickTestId(client, sessionId, "link-settings");
+    await waitForTestId(client, sessionId, "input-api-key");
+    await setControlValue(client, sessionId, "input-api-key", TEST_API_KEY);
+    await setControlValue(
+      client,
+      sessionId,
+      "input-base-url",
+      `http://127.0.0.1:${upstreamAddress.port}/v1`,
+    );
+    await clickTestId(client, sessionId, "button-save-settings");
+    await waitForPageText(client, sessionId, "Provider settings saved");
+    await clickTestId(client, sessionId, "link-back-workspace");
+    await waitForTestId(client, sessionId, "button-parse-job-description");
+
+    const privateJobDescription = `Senior platform engineer ${PRIVATE_BROWSER_INPUT}`;
+    await setTextarea(
+      client,
+      sessionId,
+      "textarea-job-description",
+      privateJobDescription,
+    );
+    await clickTestId(client, sessionId, "button-parse-job-description");
+    await waitForTestIdText(
+      client,
+      sessionId,
+      "job-description-feedback",
+      "The provider request failed.",
+    );
+
+    const feedbackState = await evaluate(
+      client,
+      sessionId,
+      `(() => {
+        const feedback = document.querySelector(
+          '[data-testid="job-description-feedback"]',
+        );
+        return {
+          text: feedback?.textContent ?? "",
+          markup: feedback?.outerHTML ?? "",
+          sourceText: document.querySelector(
+            '[data-testid="textarea-job-description"]',
+          )?.value ?? "",
+        };
+      })()`,
+    );
+    assert.equal(feedbackState.text, "The provider request failed.");
+    assert.equal(feedbackState.sourceText, privateJobDescription);
+    assert.doesNotMatch(
+      `${feedbackState.text}\n${feedbackState.markup}`,
+      new RegExp(
+        [
+          RAW_UPSTREAM_PAYLOAD,
+          TEST_API_KEY,
+          PRIVATE_BROWSER_INPUT,
+          "credential",
+          "prompt",
+        ].join("|"),
+        "i",
+      ),
+      "real provider details must stay out of operation feedback text and markup",
+    );
+    assert.ok(
+      upstreamRequests.length > 0,
+      "the browser should reach the real product route and local provider server",
+    );
+    assert.ok(
+      upstreamRequests.some(
+        ({ authorization, body }) =>
+          authorization === `Bearer ${TEST_API_KEY}` &&
+          body.includes(PRIVATE_BROWSER_INPUT),
+      ),
+      "the local provider should receive the real request before its failure is sanitized",
+    );
+  } finally {
+    await client?.close();
+    await stopProcess(browser);
+    await stopProcess(appProcess);
+    await stopProcess(apiProcess);
+    await new Promise((resolve) => upstreamServer.close(resolve));
     await rm(browserProfile, {
       recursive: true,
       force: true,
