@@ -97,3 +97,34 @@ test("rejects unsupported fixture operations before attempting fetch", async () 
 
   assert.equal(fetchAttempts, 0);
 });
+
+test("passes AbortSignal through fetch and rejects when the request is aborted", async () => {
+  const originalFetch = globalThis.fetch;
+  const controller = new AbortController();
+  let receivedSignal: AbortSignal | undefined;
+
+  globalThis.fetch = (_input, init) =>
+    new Promise<Response>((_resolve, reject) => {
+      receivedSignal = init?.signal;
+      init?.signal?.addEventListener(
+        "abort",
+        () => reject(new DOMException("The operation was aborted.", "AbortError")),
+        { once: true },
+      );
+    });
+
+  try {
+    const request = requestProviderFixture(
+      "parse-jd",
+      operationRequests["parse-jd"],
+      controller.signal,
+    );
+
+    assert.equal(receivedSignal, controller.signal);
+    controller.abort();
+
+    await assert.rejects(request, { name: "AbortError" });
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+});
