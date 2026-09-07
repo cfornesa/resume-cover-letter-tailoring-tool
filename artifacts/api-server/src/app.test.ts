@@ -312,6 +312,64 @@ test("keeps malformed fixture adapter responses out of the browser workflow", as
   );
 });
 
+test("redacts arbitrary fixture adapter failures and preserves request IDs", async () => {
+  const thrownDetails: Record<ProviderFixtureOperation, string> = {
+    "parse-jd": "private-unexpected-parse-adapter-detail",
+    generate: "private-unexpected-generate-adapter-detail",
+    "ats-check": "private-unexpected-ats-adapter-detail",
+  };
+  const adapter = {
+    parseJobDescription: async () => {
+      throw {
+        providerCode: "unexpected_parse_failure",
+        detail: thrownDetails["parse-jd"],
+      };
+    },
+    generate: async () => {
+      throw {
+        providerCode: "unexpected_generate_failure",
+        detail: thrownDetails.generate,
+      };
+    },
+    checkAts: async () => {
+      throw {
+        providerCode: "unexpected_ats_failure",
+        detail: thrownDetails["ats-check"],
+      };
+    },
+  };
+
+  await withServer(
+    createServer(createApp(createProviderFixtureRouter(adapter))),
+    async (baseUrl) => {
+      for (const operation of PROVIDER_FIXTURE_OPERATIONS) {
+        const testCase = providerFixtureTestCases[operation];
+        const requestId = `fixture-unexpected-failure-${operation}`;
+        const response = await post(
+          baseUrl,
+          `/api/provider-fixture/${operation}`,
+          JSON.stringify({ ...testCase.request, fixtureMode: "success" }),
+          { "x-request-id": requestId },
+        );
+
+        assert.equal(response.status, 502);
+        assert.deepEqual(JSON.parse(response.body), {
+          error: {
+            code: "provider_error",
+            message: "The provider request failed.",
+            requestId,
+          },
+        });
+        assert.doesNotMatch(response.body, new RegExp(thrownDetails[operation]));
+        assert.doesNotMatch(
+          response.body,
+          /unexpected_(?:parse|generate|ats)_failure|providerCode|detail/,
+        );
+      }
+    },
+  );
+});
+
 test("rejects malformed fixture requests before dispatching to the adapter", async () => {
   const dispatched: string[] = [];
   const adapter = {
