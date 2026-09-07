@@ -608,16 +608,25 @@ async function runProductionGuardStep(label, operation, getDiagnostics) {
     } catch {
       diagnostics = undefined;
     }
-    if (!diagnostics) {
+    const reason =
+      error instanceof Error ? redactProductionOutput(error.message) : "";
+    const safeFailureContext = operation.failureContext
+      ? redactProductionOutput(operation.failureContext)
+      : "";
+    const failureDetails = [
+      safeFailureContext,
+      safeFailureContext || diagnostics ? reason : "",
+    ]
+      .filter(Boolean)
+      .join(" | ");
+    if (!diagnostics && !failureDetails) {
       throw new Error(`[production fixture guard] ${label} failed.`);
     }
 
-    const reason =
-      error instanceof Error ? redactProductionOutput(error.message) : "";
     throw new Error(
       [
-        reason
-          ? `[production fixture guard] ${label} failed: ${reason}`
+        failureDetails
+          ? `[production fixture guard] ${label} failed: ${failureDetails}`
           : `[production fixture guard] ${label} failed.`,
         diagnostics,
       ]
@@ -1036,6 +1045,26 @@ test("production API, frontend, and browser guard failures stay concise", async 
       },
     );
   }
+});
+
+test("mounted browser guard failures include the page context without credentials", async () => {
+  const browserCheck = async () => {
+    throw new Error("browser assertion failed with password=mounted-secret");
+  };
+  browserCheck.failureContext =
+    'BASE_PATH "/candidate-review/" | page URL "http://127.0.0.1:4173/candidate-review/settings"';
+
+  await assert.rejects(
+    () => runProductionGuardStep("browser check", browserCheck),
+    (error) => {
+      assert.equal(
+        error.message,
+        '[production fixture guard] browser check failed: BASE_PATH "/candidate-review/" | page URL "http://127.0.0.1:4173/candidate-review/settings" | browser assertion failed with password=[REDACTED]',
+      );
+      assert.doesNotMatch(error.message, /mounted-secret/);
+      return true;
+    },
+  );
 });
 
 test("production guard hides diagnostic callback failures", async () => {
@@ -4863,7 +4892,7 @@ test("keeps mounted routes and every production asset working after a refresh", 
         getFrontendDiagnostics,
       );
       await assertMountedProductionAssets(appUrl, basePath);
-      await runProductionGuardStep("browser check", async () => {
+      const browserCheck = async () => {
         // Open the supported route directly so this covers the server fallback
         // as well as client-side routing below a non-root Vite base.
         const browserSession = await launchBrowser(
@@ -5280,7 +5309,9 @@ test("keeps mounted routes and every production asset working after a refresh", 
           settingsVisible: true,
           backendReadyVisible: true,
         });
-        });
+      };
+      browserCheck.failureContext = `BASE_PATH "${basePath}" | page URL "${nestedAppUrl}"`;
+      await runProductionGuardStep("browser check", browserCheck);
       },
     );
     } finally {
