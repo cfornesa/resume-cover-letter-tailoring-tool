@@ -1,0 +1,1671 @@
+{
+  "generatedBy": "project task inventory export",
+  "tasks": [
+    {
+      "taskRef": "#1",
+      "title": "Finish syncing the app to the canonical GitHub repository",
+      "state": "MERGED",
+      "displayState": "MERGED",
+      "blockedBy": null
+    },
+    {
+      "taskRef": "#2",
+      "title": "Complete the two blocked HTML entrypoint uploads",
+      "state": "MERGED",
+      "displayState": "MERGED",
+      "blockedBy": null
+    },
+    {
+      "taskRef": "#3",
+      "title": "Prevent future repository syncs from silently drifting",
+      "state": "MERGED",
+      "displayState": "MERGED",
+      "blockedBy": null
+    },
+    {
+      "taskRef": "#4",
+      "title": "Catch repository drift before it reaches GitHub",
+      "state": "MERGED",
+      "displayState": "MERGED",
+      "blockedBy": null
+    },
+    {
+      "taskRef": "#5",
+      "title": "Block incomplete GitHub syncs automatically",
+      "state": "MERGED",
+      "displayState": "MERGED",
+      "blockedBy": null
+    },
+    {
+      "taskRef": "#6",
+      "title": "Confirm credential-backed parity checks stay fail-closed",
+      "state": "MERGED",
+      "displayState": "MERGED",
+      "blockedBy": null
+    },
+    {
+      "taskRef": "#7",
+      "title": "Show file drift clearly in the GitHub Actions summary",
+      "state": "MERGED",
+      "displayState": "MERGED",
+      "blockedBy": null
+    },
+    {
+      "taskRef": "#8",
+      "title": "Confirm parity failures publish summaries without changing the gate result",
+      "state": "MERGED",
+      "displayState": "MERGED",
+      "blockedBy": null
+    },
+    {
+      "taskRef": "#9",
+      "title": "Confirm successful parity checks publish a passing summary",
+      "state": "MERGED",
+      "displayState": "MERGED",
+      "blockedBy": null
+    },
+    {
+      "taskRef": "#10",
+      "title": "Verify GitHub Actions reports clean parity results",
+      "state": "MERGED",
+      "displayState": "MERGED",
+      "blockedBy": null
+    },
+    {
+      "taskRef": "#11",
+      "title": "Block merges until GitHub parity passes",
+      "state": "MERGED",
+      "displayState": "MERGED",
+      "blockedBy": null
+    },
+    {
+      "taskRef": "#12",
+      "title": "Bring the canonical GitHub branch back into parity so merges can proceed",
+      "state": "MERGED",
+      "displayState": "MERGED",
+      "blockedBy": null
+    },
+    {
+      "taskRef": "#13",
+      "title": "Catch a misplaced parity workflow before it blocks merges",
+      "state": "MERGED",
+      "displayState": "MERGED",
+      "blockedBy": null
+    },
+    {
+      "taskRef": "#14",
+      "title": "Keep uploaded Replit attachments from blocking parity checks",
+      "state": "MERGED",
+      "displayState": "MERGED",
+      "blockedBy": null
+    },
+    {
+      "taskRef": "#15",
+      "title": "Confirm the parity command cannot bypass workflow-location checks",
+      "state": "MERGED",
+      "displayState": "MERGED",
+      "blockedBy": null
+    },
+    {
+      "taskRef": "#16",
+      "title": "Keep workflow-location failures visible in CI summaries",
+      "state": "MERGED",
+      "displayState": "MERGED",
+      "blockedBy": null
+    },
+    {
+      "taskRef": "#17",
+      "title": "Prevent intentional project assets from disappearing from parity checks",
+      "state": "MERGED",
+      "displayState": "MERGED",
+      "blockedBy": null
+    },
+    {
+      "taskRef": "#18",
+      "title": "Rework GitHub product backlog",
+      "state": "MERGED",
+      "displayState": "MERGED",
+      "blockedBy": null
+    },
+    {
+      "taskRef": "#19",
+      "title": "Give every workflow layer one shared data contract",
+      "state": "MERGED",
+      "displayState": "MERGED",
+      "blockedBy": null
+    },
+    {
+      "taskRef": "#20",
+      "title": "Keep profiles and drafts after the browser is refreshed",
+      "state": "MERGED",
+      "displayState": "MERGED",
+      "blockedBy": null
+    },
+    {
+      "taskRef": "#21",
+      "title": "Reject malformed payloads before provider calls",
+      "state": "MERGED",
+      "displayState": "MERGED",
+      "blockedBy": null
+    },
+    {
+      "taskRef": "#22",
+      "title": "Catch contract drift in generated clients automatically",
+      "state": "MERGED",
+      "displayState": "MERGED",
+      "blockedBy": null
+    },
+    {
+      "taskRef": "#23",
+      "title": "Let users manage saved profiles and tailoring history",
+      "state": "MERGED",
+      "displayState": "MERGED",
+      "blockedBy": null
+    },
+    {
+      "taskRef": "#24",
+      "title": "Prevent the last few seconds of typing from being lost",
+      "state": "MERGED",
+      "displayState": "MERGED",
+      "blockedBy": null
+    },
+    {
+      "taskRef": "#25",
+      "title": "Catch refresh persistence regressions in a real browser",
+      "state": "MERGED",
+      "displayState": "MERGED",
+      "blockedBy": null
+    },
+    {
+      "taskRef": "#26",
+      "title": "Add resume paste intake",
+      "state": "MERGED",
+      "displayState": "MERGED",
+      "blockedBy": null
+    },
+    {
+      "taskRef": "#27",
+      "title": "Add browser resume imports",
+      "state": "MERGED",
+      "displayState": "MERGED",
+      "blockedBy": null
+    },
+    {
+      "taskRef": "#28",
+      "title": "Add provider settings",
+      "state": "MERGED",
+      "displayState": "MERGED",
+      "blockedBy": null
+    },
+    {
+      "taskRef": "#29",
+      "title": "Build API adapter foundation",
+      "state": "MERGED",
+      "displayState": "MERGED",
+      "blockedBy": null
+    },
+    {
+      "taskRef": "#30",
+      "title": "Implement OpenAI provider suite",
+      "state": "MERGED",
+      "displayState": "MERGED",
+      "blockedBy": null
+    },
+    {
+      "taskRef": "#31",
+      "title": "Implement additional provider adapters",
+      "state": "MERGED",
+      "displayState": "MERGED",
+      "blockedBy": null
+    },
+    {
+      "taskRef": "#32",
+      "title": "Complete job description flow",
+      "state": "MERGED",
+      "displayState": "MERGED",
+      "blockedBy": null
+    },
+    {
+      "taskRef": "#33",
+      "title": "Complete generation workflow",
+      "state": "MERGED",
+      "displayState": "MERGED",
+      "blockedBy": null
+    },
+    {
+      "taskRef": "#34",
+      "title": "Complete ATS analysis flow",
+      "state": "MERGED",
+      "displayState": "MERGED",
+      "blockedBy": null
+    },
+    {
+      "taskRef": "#35",
+      "title": "Add export formats and gate",
+      "state": "MERGED",
+      "displayState": "MERGED",
+      "blockedBy": null
+    },
+    {
+      "taskRef": "#36",
+      "title": "Harden privacy and setup docs",
+      "state": "MERGED",
+      "displayState": "MERGED",
+      "blockedBy": null
+    },
+    {
+      "taskRef": "#37",
+      "title": "Add job description E2E coverage",
+      "state": "MERGED",
+      "displayState": "MERGED",
+      "blockedBy": null
+    },
+    {
+      "taskRef": "#38",
+      "title": "Add generation and ATS E2E coverage",
+      "state": "MERGED",
+      "displayState": "MERGED",
+      "blockedBy": null
+    },
+    {
+      "taskRef": "#39",
+      "title": "Add export E2E coverage",
+      "state": "MERGED",
+      "displayState": "MERGED",
+      "blockedBy": null
+    },
+    {
+      "taskRef": "#40",
+      "title": "Audit workflow accessibility",
+      "state": "MERGED",
+      "displayState": "MERGED",
+      "blockedBy": null
+    },
+    {
+      "taskRef": "#41",
+      "title": "Audit workflow responsiveness",
+      "state": "MERGED",
+      "displayState": "MERGED",
+      "blockedBy": null
+    },
+    {
+      "taskRef": "#42",
+      "title": "Document manual verification",
+      "state": "MERGED",
+      "displayState": "MERGED",
+      "blockedBy": null
+    },
+    {
+      "taskRef": "#43",
+      "title": "Let users remove generated results independently",
+      "state": "MERGED",
+      "displayState": "MERGED",
+      "blockedBy": null
+    },
+    {
+      "taskRef": "#44",
+      "title": "Keep drafts consistent across open tabs",
+      "state": "MERGED",
+      "displayState": "MERGED",
+      "blockedBy": null
+    },
+    {
+      "taskRef": "#45",
+      "title": "Explain and recover from browser storage limits",
+      "state": "MERGED",
+      "displayState": "MERGED",
+      "blockedBy": null
+    },
+    {
+      "taskRef": "#46",
+      "title": "Make provider workflow checks repeatable without a real API key",
+      "state": "MERGED",
+      "displayState": "MERGED",
+      "blockedBy": null
+    },
+    {
+      "taskRef": "#47",
+      "title": "Confirm exported files stay usable across browser download flows",
+      "state": "MERGED",
+      "displayState": "MERGED",
+      "blockedBy": null
+    },
+    {
+      "taskRef": "#48",
+      "title": "Confirm deleting a generated result preserves the active workspace",
+      "state": "MERGED",
+      "displayState": "MERGED",
+      "blockedBy": null
+    },
+    {
+      "taskRef": "#49",
+      "title": "Let users undo an accidental generated-result deletion",
+      "state": "MERGED",
+      "displayState": "MERGED",
+      "blockedBy": null
+    },
+    {
+      "taskRef": "#50",
+      "title": "Verify simultaneous tab edits never lose draft text",
+      "state": "MERGED",
+      "displayState": "MERGED",
+      "blockedBy": null
+    },
+    {
+      "taskRef": "#51",
+      "title": "Keep saved library records consistent across open tabs",
+      "state": "MERGED",
+      "displayState": "MERGED",
+      "blockedBy": null
+    },
+    {
+      "taskRef": "#52",
+      "title": "Make retry repeat the local save that actually failed",
+      "state": "MERGED",
+      "displayState": "MERGED",
+      "blockedBy": null
+    },
+    {
+      "taskRef": "#53",
+      "title": "Verify storage recovery guidance in private mode and low-quota browsers",
+      "state": "MERGED",
+      "displayState": "MERGED",
+      "blockedBy": null
+    },
+    {
+      "taskRef": "#54",
+      "title": "Run the browser workflow against the real local fixture route",
+      "state": "MERGED",
+      "displayState": "MERGED",
+      "blockedBy": null
+    },
+    {
+      "taskRef": "#55",
+      "title": "Catch accidental fixture exposure in production builds",
+      "state": "MERGED",
+      "displayState": "MERGED",
+      "blockedBy": null
+    },
+    {
+      "taskRef": "#56",
+      "title": "Catch malformed parity options before any remote request",
+      "state": "MERGED",
+      "displayState": "MERGED",
+      "blockedBy": null
+    },
+    {
+      "taskRef": "#57",
+      "title": "Keep CI parity ref selection deterministic",
+      "state": "MERGED",
+      "displayState": "MERGED",
+      "blockedBy": null
+    },
+    {
+      "taskRef": "#58",
+      "title": "Keep repository-discovery failures visible in CI summaries",
+      "state": "MERGED",
+      "displayState": "MERGED",
+      "blockedBy": null
+    },
+    {
+      "taskRef": "#59",
+      "title": "Fail clearly when CI cannot write the parity summary",
+      "state": "MERGED",
+      "displayState": "MERGED",
+      "blockedBy": null
+    },
+    {
+      "taskRef": "#60",
+      "title": "Reconcile GitHub issue statuses",
+      "state": "MERGED",
+      "displayState": "MERGED",
+      "blockedBy": null
+    },
+    {
+      "taskRef": "#61",
+      "title": "Catch ignored project assets disappearing in the full parity command",
+      "state": "MERGED",
+      "displayState": "MERGED",
+      "blockedBy": null
+    },
+    {
+      "taskRef": "#62",
+      "title": "Confirm exported files open correctly in desktop viewers",
+      "state": "MERGED",
+      "displayState": "MERGED",
+      "blockedBy": null
+    },
+    {
+      "taskRef": "#63",
+      "title": "Preserve accented characters in PDF exports",
+      "state": "MERGED",
+      "displayState": "MERGED",
+      "blockedBy": null
+    },
+    {
+      "taskRef": "#64",
+      "title": "Catch saved-result deletion while workspace edits are still unsaved",
+      "state": "MERGED",
+      "displayState": "MERGED",
+      "blockedBy": null
+    },
+    {
+      "taskRef": "#65",
+      "title": "Confirm removing a saved job description preserves unrelated workspace content",
+      "state": "MERGED",
+      "displayState": "MERGED",
+      "blockedBy": null
+    },
+    {
+      "taskRef": "#66",
+      "title": "Let users undo several generated-result deletions",
+      "state": "MERGED",
+      "displayState": "MERGED",
+      "blockedBy": null
+    },
+    {
+      "taskRef": "#67",
+      "title": "Prevent undo from restoring a result after its source is removed",
+      "state": "MERGED",
+      "displayState": "MERGED",
+      "blockedBy": null
+    },
+    {
+      "taskRef": "#68",
+      "title": "Prevent false conflict banners during initial draft hydration",
+      "state": "MERGED",
+      "displayState": "MERGED",
+      "blockedBy": null
+    },
+    {
+      "taskRef": "#69",
+      "title": "Verify draft sync still works when BroadcastChannel is unavailable",
+      "state": "MERGED",
+      "displayState": "MERGED",
+      "blockedBy": null
+    },
+    {
+      "taskRef": "#70",
+      "title": "Catch open-tab library conflicts before a save reaches the browser",
+      "state": "MERGED",
+      "displayState": "MERGED",
+      "blockedBy": null
+    },
+    {
+      "taskRef": "#71",
+      "title": "Catch cascaded library deletions reaching every open tab",
+      "state": "MERGED",
+      "displayState": "MERGED",
+      "blockedBy": null
+    },
+    {
+      "taskRef": "#72",
+      "title": "Catch duplicate recovery retries before they create competing saves",
+      "state": "MERGED",
+      "displayState": "MERGED",
+      "blockedBy": null
+    },
+    {
+      "taskRef": "#73",
+      "title": "Show users when a local recovery retry is in progress",
+      "state": "MERGED",
+      "displayState": "MERGED",
+      "blockedBy": null
+    },
+    {
+      "taskRef": "#74",
+      "title": "Verify saved library recovery after a quota failure",
+      "state": "MERGED",
+      "displayState": "MERGED",
+      "blockedBy": null
+    },
+    {
+      "taskRef": "#75",
+      "title": "Confirm unavailable IndexedDB gets the right recovery guidance",
+      "state": "MERGED",
+      "displayState": "MERGED",
+      "blockedBy": null
+    },
+    {
+      "taskRef": "#76",
+      "title": "Confirm cover-letter flows use the local fixture route",
+      "state": "MERGED",
+      "displayState": "MERGED",
+      "blockedBy": null
+    },
+    {
+      "taskRef": "#77",
+      "title": "Prevent a canceled fixture response from replacing a newer parse",
+      "state": "MERGED",
+      "displayState": "MERGED",
+      "blockedBy": null
+    },
+    {
+      "taskRef": "#78",
+      "title": "Run the production fixture guard in release CI",
+      "state": "MERGED",
+      "displayState": "MERGED",
+      "blockedBy": null
+    },
+    {
+      "taskRef": "#79",
+      "title": "Confirm production builds still connect to the real provider API",
+      "state": "MERGED",
+      "displayState": "MERGED",
+      "blockedBy": null
+    },
+    {
+      "taskRef": "#80",
+      "title": "Reject duplicate parity options before they silently override earlier settings",
+      "state": "PROPOSED",
+      "displayState": "PROPOSED",
+      "blockedBy": null
+    },
+    {
+      "taskRef": "#81",
+      "title": "Keep root-level parity invocation errors as actionable as direct CLI errors",
+      "state": "PROPOSED",
+      "displayState": "PROPOSED",
+      "blockedBy": null
+    },
+    {
+      "taskRef": "#82",
+      "title": "Show the validated commit in CI parity summaries",
+      "state": "PROPOSED",
+      "displayState": "PROPOSED",
+      "blockedBy": null
+    },
+    {
+      "taskRef": "#83",
+      "title": "Keep repository-error summaries safe with unusual Git diagnostics",
+      "state": "PROPOSED",
+      "displayState": "PROPOSED",
+      "blockedBy": null
+    },
+    {
+      "taskRef": "#84",
+      "title": "Include the failed working-directory context in parity diagnostics",
+      "state": "PROPOSED",
+      "displayState": "PROPOSED",
+      "blockedBy": null
+    },
+    {
+      "taskRef": "#85",
+      "title": "Verify combined parity and summary failures remain actionable",
+      "state": "PROPOSED",
+      "displayState": "PROPOSED",
+      "blockedBy": null
+    },
+    {
+      "taskRef": "#86",
+      "title": "Verify early parity failures still report summary write problems",
+      "state": "PROPOSED",
+      "displayState": "PROPOSED",
+      "blockedBy": null
+    },
+    {
+      "taskRef": "#87",
+      "title": "Cover the complete profile and resume intake journey in the browser",
+      "state": "PROPOSED",
+      "displayState": "PROPOSED",
+      "blockedBy": null
+    },
+    {
+      "taskRef": "#88",
+      "title": "Complete the keyboard and assistive-technology audit across the workflow",
+      "state": "PROPOSED",
+      "displayState": "PROPOSED",
+      "blockedBy": null
+    },
+    {
+      "taskRef": "#89",
+      "title": "Prove the tailoring workflow works across supported screen sizes",
+      "state": "PROPOSED",
+      "displayState": "PROPOSED",
+      "blockedBy": null
+    },
+    {
+      "taskRef": "#90",
+      "title": "Catch symlinked project assets disappearing in the parity command",
+      "state": "PROPOSED",
+      "displayState": "PROPOSED",
+      "blockedBy": null
+    },
+    {
+      "taskRef": "#91",
+      "title": "Explain unreadable committed assets in the parity summary",
+      "state": "PROPOSED",
+      "displayState": "PROPOSED",
+      "blockedBy": null
+    },
+    {
+      "taskRef": "#92",
+      "title": "Keep the full browser smoke suite green after saved-result handoffs",
+      "state": "PROPOSED",
+      "displayState": "PROPOSED",
+      "blockedBy": null
+    },
+    {
+      "taskRef": "#93",
+      "title": "Automate desktop viewer compatibility checks before release",
+      "state": "PROPOSED",
+      "displayState": "PROPOSED",
+      "blockedBy": null
+    },
+    {
+      "taskRef": "#94",
+      "title": "Support full Unicode in PDF exports beyond WinAnsi",
+      "state": "PROPOSED",
+      "displayState": "PROPOSED",
+      "blockedBy": null
+    },
+    {
+      "taskRef": "#95",
+      "title": "Maintain a multilingual PDF export fixture corpus",
+      "state": "PROPOSED",
+      "displayState": "PROPOSED",
+      "blockedBy": null
+    },
+    {
+      "taskRef": "#96",
+      "title": "Confirm saved resume deletion does not erase newer workspace edits",
+      "state": "PROPOSED",
+      "displayState": "PROPOSED",
+      "blockedBy": null
+    },
+    {
+      "taskRef": "#97",
+      "title": "Confirm deleting an empty saved job does not disturb the workspace",
+      "state": "PROPOSED",
+      "displayState": "PROPOSED",
+      "blockedBy": null
+    },
+    {
+      "taskRef": "#98",
+      "title": "Verify unrelated generated results can still be restored after another job is deleted",
+      "state": "PROPOSED",
+      "displayState": "PROPOSED",
+      "blockedBy": null
+    },
+    {
+      "taskRef": "#99",
+      "title": "Confirm each recovery entry expires independently",
+      "state": "PROPOSED",
+      "displayState": "PROPOSED",
+      "blockedBy": null
+    },
+    {
+      "taskRef": "#100",
+      "title": "Keep recent undo actions available across workspace navigation",
+      "state": "PROPOSED",
+      "displayState": "PROPOSED",
+      "blockedBy": null
+    },
+    {
+      "taskRef": "#101",
+      "title": "Repair legacy orphaned generated results in the saved library",
+      "state": "PROPOSED",
+      "displayState": "PROPOSED",
+      "blockedBy": null
+    },
+    {
+      "taskRef": "#102",
+      "title": "Add a local-library integrity audit for dangling saved references",
+      "state": "PROPOSED",
+      "displayState": "PROPOSED",
+      "blockedBy": null
+    },
+    {
+      "taskRef": "#103",
+      "title": "Keep fast edits safe while the workspace is still restoring",
+      "state": "PROPOSED",
+      "displayState": "PROPOSED",
+      "blockedBy": null
+    },
+    {
+      "taskRef": "#104",
+      "title": "Show the latest committed draft when another tab saves during hydration",
+      "state": "PROPOSED",
+      "displayState": "PROPOSED",
+      "blockedBy": null
+    },
+    {
+      "taskRef": "#105",
+      "title": "Catch rapid draft saves when the preferred tab channel is unavailable",
+      "state": "PROPOSED",
+      "displayState": "PROPOSED",
+      "blockedBy": null
+    },
+    {
+      "taskRef": "#106",
+      "title": "Confirm drafts resync after closing and reopening a fallback-mode tab",
+      "state": "PROPOSED",
+      "displayState": "PROPOSED",
+      "blockedBy": null
+    },
+    {
+      "taskRef": "#107",
+      "title": "Confirm resume edits stay safe during a two-tab conflict",
+      "state": "PROPOSED",
+      "displayState": "PROPOSED",
+      "blockedBy": null
+    },
+    {
+      "taskRef": "#108",
+      "title": "Let users review the latest saved version without losing their edits",
+      "state": "PROPOSED",
+      "displayState": "PROPOSED",
+      "blockedBy": null
+    },
+    {
+      "taskRef": "#109",
+      "title": "Confirm cascaded library deletes work without BroadcastChannel",
+      "state": "PROPOSED",
+      "displayState": "PROPOSED",
+      "blockedBy": null
+    },
+    {
+      "taskRef": "#110",
+      "title": "Keep saved-library counts correct during rapid cross-tab edits",
+      "state": "PROPOSED",
+      "displayState": "PROPOSED",
+      "blockedBy": null
+    },
+    {
+      "taskRef": "#111",
+      "title": "Confirm repeated recovery clicks never duplicate saved job descriptions",
+      "state": "PROPOSED",
+      "displayState": "PROPOSED",
+      "blockedBy": null
+    },
+    {
+      "taskRef": "#112",
+      "title": "Let users retry again when the first recovery attempt still fails",
+      "state": "PROPOSED",
+      "displayState": "PROPOSED",
+      "blockedBy": null
+    },
+    {
+      "taskRef": "#113",
+      "title": "Confirm every local recovery action shows clear progress",
+      "state": "PROPOSED",
+      "displayState": "PROPOSED",
+      "blockedBy": null
+    },
+    {
+      "taskRef": "#114",
+      "title": "Keep slow local recovery feedback reliable when users return to the tab",
+      "state": "PROPOSED",
+      "displayState": "PROPOSED",
+      "blockedBy": null
+    },
+    {
+      "taskRef": "#115",
+      "title": "Keep profile saves safe when browser storage runs out",
+      "state": "PROPOSED",
+      "displayState": "PROPOSED",
+      "blockedBy": null
+    },
+    {
+      "taskRef": "#116",
+      "title": "Confirm job-description saves recover without losing the parsed role",
+      "state": "PROPOSED",
+      "displayState": "PROPOSED",
+      "blockedBy": null
+    },
+    {
+      "taskRef": "#117",
+      "title": "Confirm storage recovery survives a page reload",
+      "state": "PROPOSED",
+      "displayState": "PROPOSED",
+      "blockedBy": null
+    },
+    {
+      "taskRef": "#118",
+      "title": "Confirm fixture cover letters can be reopened from the saved library",
+      "state": "PROPOSED",
+      "displayState": "PROPOSED",
+      "blockedBy": null
+    },
+    {
+      "taskRef": "#119",
+      "title": "Catch local fixture ATS failures before they block cover-letter recovery",
+      "state": "PROPOSED",
+      "displayState": "PROPOSED",
+      "blockedBy": null
+    },
+    {
+      "taskRef": "#120",
+      "title": "Stop canceled provider parses from surfacing late results",
+      "state": "MERGED",
+      "displayState": "MERGED",
+      "blockedBy": null
+    },
+    {
+      "taskRef": "#121",
+      "title": "Confirm every production fixture endpoint stays unavailable",
+      "state": "MERGED",
+      "displayState": "MERGED",
+      "blockedBy": null
+    },
+    {
+      "taskRef": "#122",
+      "title": "Make production fixture guard failures easier to diagnose in CI",
+      "state": "MERGED",
+      "displayState": "MERGED",
+      "blockedBy": null
+    },
+    {
+      "taskRef": "#123",
+      "title": "Verify production API connectivity under a mounted frontend path",
+      "state": "MERGED",
+      "displayState": "MERGED",
+      "blockedBy": null
+    },
+    {
+      "taskRef": "#124",
+      "title": "Show which production service failed when connectivity smoke tests time out",
+      "state": "MERGED",
+      "displayState": "MERGED",
+      "blockedBy": null
+    },
+    {
+      "taskRef": "#125",
+      "title": "Keep canceled resume generation from replacing a newer draft",
+      "state": "PROPOSED",
+      "displayState": "PROPOSED",
+      "blockedBy": null
+    },
+    {
+      "taskRef": "#126",
+      "title": "Keep canceled ATS checks from replacing newer analysis",
+      "state": "PROPOSED",
+      "displayState": "PROPOSED",
+      "blockedBy": null
+    },
+    {
+      "taskRef": "#127",
+      "title": "Catch new fixture operations missing from the production guard",
+      "state": "MERGED",
+      "displayState": "MERGED",
+      "blockedBy": null
+    },
+    {
+      "taskRef": "#128",
+      "title": "Keep production guard diagnostics from leaking sensitive output",
+      "state": "MERGED",
+      "displayState": "MERGED",
+      "blockedBy": null
+    },
+    {
+      "taskRef": "#129",
+      "title": "Prevent orphaned services when production guard setup fails",
+      "state": "MERGED",
+      "displayState": "MERGED",
+      "blockedBy": null
+    },
+    {
+      "taskRef": "#130",
+      "title": "Catch client-side route refreshes that lose the mounted path",
+      "state": "MERGED",
+      "displayState": "MERGED",
+      "blockedBy": null
+    },
+    {
+      "taskRef": "#131",
+      "title": "Confirm every built asset stays inside the mounted frontend path",
+      "state": "MERGED",
+      "displayState": "MERGED",
+      "blockedBy": null
+    },
+    {
+      "taskRef": "#132",
+      "title": "Verify production startup failures stay actionable and safe",
+      "state": "MERGED",
+      "displayState": "MERGED",
+      "blockedBy": null
+    },
+    {
+      "taskRef": "#133",
+      "title": "Show useful build output when production smoke setup fails",
+      "state": "MERGED",
+      "displayState": "MERGED",
+      "blockedBy": null
+    },
+    {
+      "taskRef": "#134",
+      "title": "Keep every new fixture operation working in local development",
+      "state": "MERGED",
+      "displayState": "MERGED",
+      "blockedBy": null
+    },
+    {
+      "taskRef": "#135",
+      "title": "Keep the local fixture panel aligned with registered operations",
+      "state": "MERGED",
+      "displayState": "MERGED",
+      "blockedBy": null
+    },
+    {
+      "taskRef": "#136",
+      "title": "Prevent unusual production failures from exposing provider payloads",
+      "state": "MERGED",
+      "displayState": "MERGED",
+      "blockedBy": null
+    },
+    {
+      "taskRef": "#137",
+      "title": "Keep CI focused on every production guard check as stages grow",
+      "state": "MERGED",
+      "displayState": "MERGED",
+      "blockedBy": null
+    },
+    {
+      "taskRef": "#138",
+      "title": "Keep the original production setup error visible when cleanup also fails",
+      "state": "MERGED",
+      "displayState": "MERGED",
+      "blockedBy": null
+    },
+    {
+      "taskRef": "#139",
+      "title": "Stop every service after browser startup fails halfway through",
+      "state": "MERGED",
+      "displayState": "MERGED",
+      "blockedBy": null
+    },
+    {
+      "taskRef": "#140",
+      "title": "Confirm browser back and forward keep mounted routes healthy",
+      "state": "MERGED",
+      "displayState": "MERGED",
+      "blockedBy": null
+    },
+    {
+      "taskRef": "#141",
+      "title": "Verify mounted deep links through the deployed hosting rewrite",
+      "state": "MERGED",
+      "displayState": "MERGED",
+      "blockedBy": null
+    },
+    {
+      "taskRef": "#142",
+      "title": "Catch stylesheet assets that escape a mounted build",
+      "state": "MERGED",
+      "displayState": "MERGED",
+      "blockedBy": null
+    },
+    {
+      "taskRef": "#143",
+      "title": "Verify mounted builds under multiple deployment prefixes",
+      "state": "MERGED",
+      "displayState": "MERGED",
+      "blockedBy": null
+    },
+    {
+      "taskRef": "#144",
+      "title": "Show safe context when a production build fails",
+      "state": "MERGED",
+      "displayState": "MERGED",
+      "blockedBy": null
+    },
+    {
+      "taskRef": "#145",
+      "title": "Keep the key startup failure visible when logs are truncated",
+      "state": "MERGED",
+      "displayState": "MERGED",
+      "blockedBy": null
+    },
+    {
+      "taskRef": "#146",
+      "title": "Catch production build errors written only to standard output",
+      "state": "MERGED",
+      "displayState": "MERGED",
+      "blockedBy": null
+    },
+    {
+      "taskRef": "#147",
+      "title": "Explain when a production build is terminated before completion",
+      "state": "MERGED",
+      "displayState": "MERGED",
+      "blockedBy": null
+    },
+    {
+      "taskRef": "#148",
+      "title": "Prevent malformed fixture requests from reaching local adapters",
+      "state": "MERGED",
+      "displayState": "MERGED",
+      "blockedBy": null
+    },
+    {
+      "taskRef": "#149",
+      "title": "Keep broken fixture responses out of the browser workflow",
+      "state": "MERGED",
+      "displayState": "MERGED",
+      "blockedBy": null
+    },
+    {
+      "taskRef": "#150",
+      "title": "Confirm every local fixture error appears safely in the browser",
+      "state": "MERGED",
+      "displayState": "MERGED",
+      "blockedBy": null
+    },
+    {
+      "taskRef": "#151",
+      "title": "Prevent unsupported local fixture requests from reaching the server",
+      "state": "MERGED",
+      "displayState": "MERGED",
+      "blockedBy": null
+    },
+    {
+      "taskRef": "#152",
+      "title": "Keep production checks safe when diagnostic collection fails",
+      "state": "MERGED",
+      "displayState": "MERGED",
+      "blockedBy": null
+    },
+    {
+      "taskRef": "#153",
+      "title": "Keep unusual failures private when safe process diagnostics exist",
+      "state": "MERGED",
+      "displayState": "MERGED",
+      "blockedBy": null
+    },
+    {
+      "taskRef": "#154",
+      "title": "Keep production guard CI runtime predictable as coverage grows",
+      "state": "MERGED",
+      "displayState": "MERGED",
+      "blockedBy": null
+    },
+    {
+      "taskRef": "#155",
+      "title": "Make production guard failures easier to triage in Actions",
+      "state": "MERGED",
+      "displayState": "MERGED",
+      "blockedBy": null
+    },
+    {
+      "taskRef": "#156",
+      "title": "Confirm signal-terminated services are cleaned up safely",
+      "state": "MERGED",
+      "displayState": "MERGED",
+      "blockedBy": null
+    },
+    {
+      "taskRef": "#157",
+      "title": "Close browser connections when tab setup fails",
+      "state": "MERGED",
+      "displayState": "MERGED",
+      "blockedBy": null
+    },
+    {
+      "taskRef": "#158",
+      "title": "Confirm the mounted saved library route stays healthy through browser history",
+      "state": "MERGED",
+      "displayState": "MERGED",
+      "blockedBy": null
+    },
+    {
+      "taskRef": "#159",
+      "title": "Catch live deep-link hosting regressions before release",
+      "state": "MERGED",
+      "displayState": "MERGED",
+      "blockedBy": null
+    },
+    {
+      "taskRef": "#160",
+      "title": "Prove bundled fonts and images load from a mounted build",
+      "state": "MERGED",
+      "displayState": "MERGED",
+      "blockedBy": null
+    },
+    {
+      "taskRef": "#161",
+      "title": "Catch nested stylesheet imports in mounted builds",
+      "state": "MERGED",
+      "displayState": "MERGED",
+      "blockedBy": null
+    },
+    {
+      "taskRef": "#162",
+      "title": "Catch routing regressions under nested deployment paths",
+      "state": "MERGED",
+      "displayState": "MERGED",
+      "blockedBy": null
+    },
+    {
+      "taskRef": "#163",
+      "title": "Identify the exact mounted page when browser checks fail",
+      "state": "MERGED",
+      "displayState": "MERGED",
+      "blockedBy": null
+    },
+    {
+      "taskRef": "#164",
+      "title": "Confirm multiline startup failures remain actionable and safe",
+      "state": "MERGED",
+      "displayState": "MERGED",
+      "blockedBy": null
+    },
+    {
+      "taskRef": "#165",
+      "title": "Keep mixed startup output understandable when services write on both streams",
+      "state": "MERGED",
+      "displayState": "MERGED",
+      "blockedBy": null
+    },
+    {
+      "taskRef": "#166",
+      "title": "Make sure successful builds still complete normally after mixed console output",
+      "state": "MERGED",
+      "displayState": "MERGED",
+      "blockedBy": null
+    },
+    {
+      "taskRef": "#167",
+      "title": "Keep production build diagnostics safe when both output streams are noisy",
+      "state": "MERGED",
+      "displayState": "MERGED",
+      "blockedBy": null
+    },
+    {
+      "taskRef": "#168",
+      "title": "Explain interrupted production servers before browser checks continue",
+      "state": "MERGED",
+      "displayState": "MERGED",
+      "blockedBy": null
+    },
+    {
+      "taskRef": "#169",
+      "title": "Keep interrupted production failures actionable when no logs are emitted",
+      "state": "MERGED",
+      "displayState": "MERGED",
+      "blockedBy": null
+    },
+    {
+      "taskRef": "#170",
+      "title": "Keep malformed JSON and oversized fixture requests safe",
+      "state": "MERGED",
+      "displayState": "MERGED",
+      "blockedBy": null
+    },
+    {
+      "taskRef": "#171",
+      "title": "Confirm local fixture endpoints stay unavailable in production",
+      "state": "MERGED",
+      "displayState": "MERGED",
+      "blockedBy": null
+    },
+    {
+      "taskRef": "#172",
+      "title": "Keep provider fixture routes consistent as operations grow",
+      "state": "MERGED",
+      "displayState": "MERGED",
+      "blockedBy": null
+    },
+    {
+      "taskRef": "#173",
+      "title": "Confirm browser errors never display provider payload details",
+      "state": "MERGED",
+      "displayState": "MERGED",
+      "blockedBy": null
+    },
+    {
+      "taskRef": "#174",
+      "title": "Let users cancel slow generation and ATS checks safely",
+      "state": "PROPOSED",
+      "displayState": "PROPOSED",
+      "blockedBy": null
+    },
+    {
+      "taskRef": "#175",
+      "title": "Verify fixture client preserves request cancellation",
+      "state": "MERGED",
+      "displayState": "MERGED",
+      "blockedBy": null
+    },
+    {
+      "taskRef": "#176",
+      "title": "Keep fixture client failures actionable and safe",
+      "state": "MERGED",
+      "displayState": "MERGED",
+      "blockedBy": null
+    },
+    {
+      "taskRef": "#177",
+      "title": "Keep production guard summaries safe when redaction encounters unusual failures",
+      "state": "MERGED",
+      "displayState": "MERGED",
+      "blockedBy": null
+    },
+    {
+      "taskRef": "#178",
+      "title": "Keep production failure summaries private when Error messages contain source text",
+      "state": "MERGED",
+      "displayState": "MERGED",
+      "blockedBy": null
+    },
+    {
+      "taskRef": "#179",
+      "title": "Make sure every production guard check runs in CI",
+      "state": "PROPOSED",
+      "displayState": "PROPOSED",
+      "blockedBy": null
+    },
+    {
+      "taskRef": "#180",
+      "title": "Reduce repeated dependency setup across parallel guard jobs",
+      "state": "PROPOSED",
+      "displayState": "PROPOSED",
+      "blockedBy": null
+    },
+    {
+      "taskRef": "#181",
+      "title": "Show one roll-up of all production guard results in Actions",
+      "state": "MERGED",
+      "displayState": "MERGED",
+      "blockedBy": null
+    },
+    {
+      "taskRef": "#182",
+      "title": "Keep production guard summaries useful for cancelled or setup-failed runs",
+      "state": "MERGED",
+      "displayState": "MERGED",
+      "blockedBy": null
+    },
+    {
+      "taskRef": "#183",
+      "title": "Confirm already-stopped browser sessions clean up safely",
+      "state": "PROPOSED",
+      "displayState": "PROPOSED",
+      "blockedBy": null
+    },
+    {
+      "taskRef": "#184",
+      "title": "Catch cleanup races when a service exits during teardown",
+      "state": "PROPOSED",
+      "displayState": "PROPOSED",
+      "blockedBy": null
+    },
+    {
+      "taskRef": "#185",
+      "title": "Confirm browser cleanup after a DevTools handshake fails",
+      "state": "PROPOSED",
+      "displayState": "PROPOSED",
+      "blockedBy": null
+    },
+    {
+      "taskRef": "#186",
+      "title": "Prevent browser checks from hanging when a tab never finishes loading",
+      "state": "PROPOSED",
+      "displayState": "PROPOSED",
+      "blockedBy": null
+    },
+    {
+      "taskRef": "#187",
+      "title": "Make mounted browser smoke failures name the stale route",
+      "state": "PROPOSED",
+      "displayState": "PROPOSED",
+      "blockedBy": null
+    },
+    {
+      "taskRef": "#188",
+      "title": "Keep frontend validation aligned with generated API libraries",
+      "state": "PROPOSED",
+      "displayState": "PROPOSED",
+      "blockedBy": null
+    },
+    {
+      "taskRef": "#189",
+      "title": "Run the live deep-link smoke check automatically after publishing",
+      "state": "PROPOSED",
+      "displayState": "PROPOSED",
+      "blockedBy": null
+    },
+    {
+      "taskRef": "#190",
+      "title": "Prevent releases from silently skipping the live hosting check",
+      "state": "PROPOSED",
+      "displayState": "PROPOSED",
+      "blockedBy": null
+    },
+    {
+      "taskRef": "#191",
+      "title": "Catch broken assets nested behind imported stylesheets",
+      "state": "PROPOSED",
+      "displayState": "PROPOSED",
+      "blockedBy": null
+    },
+    {
+      "taskRef": "#192",
+      "title": "Confirm cache-busted visual assets stay mounted after fresh builds",
+      "state": "PROPOSED",
+      "displayState": "PROPOSED",
+      "blockedBy": null
+    },
+    {
+      "taskRef": "#193",
+      "title": "Catch broken assets hidden in nested stylesheets before release",
+      "state": "PROPOSED",
+      "displayState": "PROPOSED",
+      "blockedBy": null
+    },
+    {
+      "taskRef": "#194",
+      "title": "Show the full import chain when nested stylesheet assets fail",
+      "state": "PROPOSED",
+      "displayState": "PROPOSED",
+      "blockedBy": null
+    },
+    {
+      "taskRef": "#195",
+      "title": "Keep query-parameter deep links working under nested deployments",
+      "state": "PROPOSED",
+      "displayState": "PROPOSED",
+      "blockedBy": null
+    },
+    {
+      "taskRef": "#196",
+      "title": "Reject malformed deployment paths before they reach production",
+      "state": "PROPOSED",
+      "displayState": "PROPOSED",
+      "blockedBy": null
+    },
+    {
+      "taskRef": "#197",
+      "title": "Show the exact route when proxy browser checks fail",
+      "state": "PROPOSED",
+      "displayState": "PROPOSED",
+      "blockedBy": null
+    },
+    {
+      "taskRef": "#198",
+      "title": "Keep live deep-link failures tied to the URL that was checked",
+      "state": "PROPOSED",
+      "displayState": "PROPOSED",
+      "blockedBy": null
+    },
+    {
+      "taskRef": "#199",
+      "title": "Catch credentials split across streamed startup output chunks",
+      "state": "PROPOSED",
+      "displayState": "PROPOSED",
+      "blockedBy": null
+    },
+    {
+      "taskRef": "#200",
+      "title": "Keep the actionable startup cause when traces are truncated around it",
+      "state": "PROPOSED",
+      "displayState": "PROPOSED",
+      "blockedBy": null
+    },
+    {
+      "taskRef": "#201",
+      "title": "Keep startup errors readable when a service exits immediately",
+      "state": "PROPOSED",
+      "displayState": "PROPOSED",
+      "blockedBy": null
+    },
+    {
+      "taskRef": "#202",
+      "title": "Catch successful builds that emit alternating console chunks",
+      "state": "PROPOSED",
+      "displayState": "PROPOSED",
+      "blockedBy": null
+    },
+    {
+      "taskRef": "#203",
+      "title": "Confirm successful builds tolerate large mixed console logs",
+      "state": "PROPOSED",
+      "displayState": "PROPOSED",
+      "blockedBy": null
+    },
+    {
+      "taskRef": "#204",
+      "title": "Prevent secrets from leaking at the diagnostic truncation boundary",
+      "state": "MERGED",
+      "displayState": "MERGED",
+      "blockedBy": null
+    },
+    {
+      "taskRef": "#205",
+      "title": "Keep successful production build logs from growing without a bound",
+      "state": "MERGED",
+      "displayState": "MERGED",
+      "blockedBy": null
+    },
+    {
+      "taskRef": "#206",
+      "title": "Stop browser checks when a production server dies after health check",
+      "state": "MERGED",
+      "displayState": "MERGED",
+      "blockedBy": null
+    },
+    {
+      "taskRef": "#207",
+      "title": "Keep failed production builds understandable when they exit silently",
+      "state": "PROPOSED",
+      "displayState": "PROPOSED",
+      "blockedBy": null
+    },
+    {
+      "taskRef": "#208",
+      "title": "Keep browser startup failures understandable when no logs are emitted",
+      "state": "PROPOSED",
+      "displayState": "PROPOSED",
+      "blockedBy": null
+    },
+    {
+      "taskRef": "#209",
+      "title": "Confirm fixture routes stay safe for unsupported request encodings",
+      "state": "PROPOSED",
+      "displayState": "PROPOSED",
+      "blockedBy": null
+    },
+    {
+      "taskRef": "#210",
+      "title": "Keep API checks from depending on stale shared contract output",
+      "state": "PROPOSED",
+      "displayState": "PROPOSED",
+      "blockedBy": null
+    },
+    {
+      "taskRef": "#211",
+      "title": "Confirm fixture routes stay off in staging and preview environments",
+      "state": "PROPOSED",
+      "displayState": "PROPOSED",
+      "blockedBy": null
+    },
+    {
+      "taskRef": "#212",
+      "title": "Prevent stale shared contract output from blocking API type checks",
+      "state": "PROPOSED",
+      "displayState": "PROPOSED",
+      "blockedBy": null
+    },
+    {
+      "taskRef": "#213",
+      "title": "Keep fixture routes safe when a provider failure is unexpected",
+      "state": "MERGED",
+      "displayState": "MERGED",
+      "blockedBy": null
+    },
+    {
+      "taskRef": "#214",
+      "title": "Keep live and fixture provider errors in sync",
+      "state": "PROPOSED",
+      "displayState": "PROPOSED",
+      "blockedBy": null
+    },
+    {
+      "taskRef": "#215",
+      "title": "Confirm real provider failures keep private text out of browser feedback",
+      "state": "MERGED",
+      "displayState": "MERGED",
+      "blockedBy": null
+    },
+    {
+      "taskRef": "#216",
+      "title": "Verify privacy-safe provider errors stay safe through mounted deployments",
+      "state": "MERGED",
+      "displayState": "MERGED",
+      "blockedBy": null
+    },
+    {
+      "taskRef": "#217",
+      "title": "Keep local provider failures predictable during development",
+      "state": "MERGED",
+      "displayState": "MERGED",
+      "blockedBy": null
+    },
+    {
+      "taskRef": "#218",
+      "title": "Explain malformed local provider responses instead of hiding them",
+      "state": "MERGED",
+      "displayState": "MERGED",
+      "blockedBy": null
+    },
+    {
+      "taskRef": "#219",
+      "title": "Keep guard errors safe when failure context cannot be read",
+      "state": "MERGED",
+      "displayState": "MERGED",
+      "blockedBy": null
+    },
+    {
+      "taskRef": "#220",
+      "title": "Prevent malformed diagnostics from leaking into production guard summaries",
+      "state": "MERGED",
+      "displayState": "MERGED",
+      "blockedBy": null
+    },
+    {
+      "taskRef": "#221",
+      "title": "Catch private Error details across every production guard stage",
+      "state": "PROPOSED",
+      "displayState": "PROPOSED",
+      "blockedBy": null
+    },
+    {
+      "taskRef": "#222",
+      "title": "Keep aggregate failures private when production checks collect multiple errors",
+      "state": "PROPOSED",
+      "displayState": "PROPOSED",
+      "blockedBy": null
+    },
+    {
+      "taskRef": "#223",
+      "title": "Prevent incomplete production guard roll-ups from looking complete",
+      "state": "PROPOSED",
+      "displayState": "PROPOSED",
+      "blockedBy": null
+    },
+    {
+      "taskRef": "#224",
+      "title": "Catch invalid GitHub Actions workflow edits before release",
+      "state": "MERGED",
+      "displayState": "MERGED",
+      "blockedBy": null
+    },
+    {
+      "taskRef": "#225",
+      "title": "Keep safe diagnostic markers visible at clean truncation boundaries",
+      "state": "PROPOSED",
+      "displayState": "PROPOSED",
+      "blockedBy": null
+    },
+    {
+      "taskRef": "#226",
+      "title": "Confirm Unicode build logs stay bounded without losing markers",
+      "state": "PROPOSED",
+      "displayState": "PROPOSED",
+      "blockedBy": null
+    },
+    {
+      "taskRef": "#227",
+      "title": "Keep successful build logs safe when providers print credentials",
+      "state": "PROPOSED",
+      "displayState": "PROPOSED",
+      "blockedBy": null
+    },
+    {
+      "taskRef": "#228",
+      "title": "Catch production services that die during browser assertions",
+      "state": "PROPOSED",
+      "displayState": "PROPOSED",
+      "blockedBy": null
+    },
+    {
+      "taskRef": "#229",
+      "title": "Keep production checks from hanging after a server disappears",
+      "state": "PROPOSED",
+      "displayState": "PROPOSED",
+      "blockedBy": null
+    },
+    {
+      "taskRef": "#230",
+      "title": "Keep contract declarations fresh so API typechecks stay reliable",
+      "state": "PROPOSED",
+      "displayState": "PROPOSED",
+      "blockedBy": null
+    },
+    {
+      "taskRef": "#231",
+      "title": "Keep unexpected provider details private in browser error feedback",
+      "state": "PROPOSED",
+      "displayState": "PROPOSED",
+      "blockedBy": null
+    },
+    {
+      "taskRef": "#232",
+      "title": "Keep generation and ATS provider failures private in browser feedback",
+      "state": "MERGED",
+      "displayState": "MERGED",
+      "blockedBy": null
+    },
+    {
+      "taskRef": "#233",
+      "title": "Verify safe browser feedback for real provider timeouts and rate limits",
+      "state": "MERGED",
+      "displayState": "MERGED",
+      "blockedBy": null
+    },
+    {
+      "taskRef": "#234",
+      "title": "Verify provider-error privacy at every supported mounted path",
+      "state": "MERGED",
+      "displayState": "MERGED",
+      "blockedBy": null
+    },
+    {
+      "taskRef": "#235",
+      "title": "Keep provider feedback safe when the proxy returns a non-JSON failure",
+      "state": "PROPOSED",
+      "displayState": "PROPOSED",
+      "blockedBy": null
+    },
+    {
+      "taskRef": "#236",
+      "title": "Keep app typechecks green after API contract changes",
+      "state": "PROPOSED",
+      "displayState": "PROPOSED",
+      "blockedBy": null
+    },
+    {
+      "taskRef": "#237",
+      "title": "Verify safe malformed-response feedback across the tailoring workflow",
+      "state": "MERGED",
+      "displayState": "MERGED",
+      "blockedBy": null
+    },
+    {
+      "taskRef": "#238",
+      "title": "Sync project tasks with GitHub issues",
+      "state": "MERGED",
+      "displayState": "MERGED",
+      "blockedBy": null
+    }
+  ]
+}

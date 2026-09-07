@@ -14,3 +14,4 @@
 - [Mounted history smoke tests](mounted-history-smoke.md) — reload the mounted route after browser back/forward before asserting SPA content in headless Chromium.
 - [Browser provider-error privacy](browser-provider-error-privacy.md) — assert sanitized error feedback separately from visible source editors that intentionally retain submitted text.
 - [Workflow validation resilience](workflow-validation-resilience.md) — parse workflow YAML before actionlint because malformed input can make the WASM linter throw instead of returning diagnostics.
+- [Task sync CLI paths](task-sync-cli-paths.md) — resolve repository-relative inventory and mapping files when pnpm changes the filtered script cwd.

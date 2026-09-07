@@ -8,6 +8,8 @@ An application skeleton for tailoring resumes and cover letters to job descripti
 - `pnpm test` — run the Node.js smoke-test suite
 - `pnpm run github:parity` — compare unignored workspace files with the canonical GitHub branch
 - `pnpm run github:parity:ci` — run the same check against the GitHub Actions revision
+- `pnpm run github:tasks` — dry-run the project-task/GitHub issue crosswalk
+- `pnpm run github:tasks -- --apply` — explicitly apply reviewed issue sync changes
 - `pnpm --filter @workspace/api-server run dev` — run the API server
 - `pnpm --filter @workspace/resume-tailoring run dev` — run the React frontend
 - `pnpm run typecheck` — full typecheck across all packages

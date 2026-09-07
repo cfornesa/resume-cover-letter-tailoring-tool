@@ -118,3 +118,61 @@ This file mirrors the GitHub product issues. The order below is the dependency o
   - Dependencies: implemented UI issues #6, #11, #13, #15, #17, #20, #22–#24, #26, and #29.
 - [#45 — Add the manual verification checklist](https://github.com/cfornesa/resume-cover-letter-tailoring-tool/issues/45) — **Closed / complete.** [`_docs/manual-verification.md`](manual-verification.md) provides observable, evidence-oriented acceptance steps for setup, workflow, privacy, accessibility, responsiveness, failure recovery, and explicit non-goals.
   - Dependencies: #25 and #40–#44.
+
+## Project-task reconciliation
+
+<!-- github-task-reconciliation:start -->
+
+This section is the local mirror for the Replit project-task inventory. The
+sanitized inventory is committed in
+[`_docs/project-task-inventory.json`](project-task-inventory.json), and the
+explicit ownership/exception rules are in
+[`_docs/github-task-mapping.json`](github-task-mapping.json). The sync command
+reads GitHub issues with `state=all`, filters pull requests, and never infers
+ownership from similar titles.
+
+### Lifecycle policy
+
+- `PENDING`, `IN_PROGRESS`, `MERGING`, and `QUEUED` are active and map to open
+  canonical issues.
+- `IMPLEMENTED` and `MERGED` are completed and map to closed canonical issues.
+- `PROPOSED` drafts are deferred and never create GitHub issues.
+- `CANCELLED` work is preserved as deferred history and is never reopened or
+  cancelled by this command.
+- Parent, superseded, and non-product exceptions are explicit. They may add a
+  managed cross-link, but they do not change the parent or historical issue's
+  lifecycle.
+
+### Current inventory
+
+The inventory contains 238 records: 153 merged and 85 proposed drafts. The
+completed sync task owns the newly created issue #47 through the stable
+`Replit task: #238` marker; later runs close it with the completed lifecycle
+and do not create another issue.
+
+The 46 historical product issues remain canonical, including closed,
+superseded, duplicate, and the three intentionally open quality issues (#40,
+#43, and #44). Accepted child verification work is linked to those parents
+instead of creating duplicate product issues. Repository parity, production
+guard, and release-verification tasks are recorded as explicit non-product
+exceptions because their canonical evidence is the checked-in workflow and
+test suite, not a product backlog issue.
+
+### Operating commands
+
+```sh
+# Read-only reconciliation; safe to run repeatedly.
+pnpm run github:tasks -- --report _docs/github-task-reconciliation.md
+
+# Explicitly mutate GitHub after reviewing the dry-run report.
+pnpm run github:tasks -- --apply --report _docs/github-task-reconciliation.md
+```
+
+Apply mode only creates missing eligible issues, updates the managed
+cross-link block, and opens/closes canonical issues to match task lifecycle.
+It preserves all human-authored issue text and history. Duplicate markers,
+missing explicit owners, malformed records, and status conflicts are reported
+without guessing. Proposed drafts, cancelled work, unmatched historical
+issues, and superseded issues are retained for review rather than deleted.
+
+<!-- github-task-reconciliation:end -->

@@ -1,0 +1,243 @@
+{
+  "mappings": {
+    "#18": {
+      "issue": 21,
+      "relation": "superseded",
+      "note": "The backlog-rework task is historical work represented by superseded issue #21."
+    },
+    "#19": {
+      "issue": 7,
+      "relation": "canonical"
+    },
+    "#20": {
+      "issue": 1,
+      "relation": "canonical"
+    },
+    "#21": {
+      "issue": 2,
+      "relation": "canonical"
+    },
+    "#22": {
+      "issue": 7,
+      "relation": "parent"
+    },
+    "#23": {
+      "issue": 6,
+      "relation": "canonical"
+    },
+    "#24": {
+      "issue": 1,
+      "relation": "parent"
+    },
+    "#25": {
+      "issue": 1,
+      "relation": "parent"
+    },
+    "#26": {
+      "issue": 4,
+      "relation": "canonical"
+    },
+    "#27": {
+      "issue": 32,
+      "relation": "canonical"
+    },
+    "#28": {
+      "issue": 5,
+      "relation": "canonical"
+    },
+    "#29": {
+      "issue": 9,
+      "relation": "canonical"
+    },
+    "#30": {
+      "issue": 19,
+      "relation": "canonical"
+    },
+    "#31": {
+      "issue": 21,
+      "relation": "superseded",
+      "note": "Provider adapter work is split across replacement issues #36–#39; do not create an umbrella duplicate."
+    },
+    "#32": {
+      "issue": 13,
+      "relation": "canonical"
+    },
+    "#33": {
+      "issue": 17,
+      "relation": "canonical"
+    },
+    "#34": {
+      "issue": 26,
+      "relation": "canonical"
+    },
+    "#35": {
+      "issue": 29,
+      "relation": "canonical"
+    },
+    "#36": {
+      "issue": 25,
+      "relation": "canonical"
+    },
+    "#37": {
+      "issue": 40,
+      "relation": "parent",
+      "note": "The merged child coverage is evidence for issue #40; the remaining intake gap keeps #40 open."
+    },
+    "#38": {
+      "issue": 41,
+      "relation": "canonical"
+    },
+    "#39": {
+      "issue": 42,
+      "relation": "canonical"
+    },
+    "#40": {
+      "issue": 43,
+      "relation": "parent",
+      "note": "Targeted accessibility checks are evidence for the still-open full audit issue #43."
+    },
+    "#41": {
+      "issue": 44,
+      "relation": "parent",
+      "note": "Responsive checks are evidence for the still-open viewport-matrix issue #44."
+    },
+    "#42": {
+      "issue": 45,
+      "relation": "canonical"
+    },
+    "#43": {
+      "issue": 20,
+      "relation": "parent"
+    },
+    "#44": {
+      "issue": 1,
+      "relation": "parent"
+    },
+    "#45": {
+      "issue": 1,
+      "relation": "parent"
+    },
+    "#46": {
+      "issue": 9,
+      "relation": "parent"
+    },
+    "#47": {
+      "issue": 42,
+      "relation": "parent"
+    },
+    "#48": {
+      "issue": 20,
+      "relation": "parent"
+    },
+    "#49": {
+      "issue": 20,
+      "relation": "parent"
+    },
+    "#50": {
+      "issue": 1,
+      "relation": "parent"
+    },
+    "#51": {
+      "issue": 1,
+      "relation": "parent"
+    },
+    "#52": {
+      "issue": 1,
+      "relation": "parent"
+    },
+    "#53": {
+      "issue": 1,
+      "relation": "parent"
+    },
+    "#54": {
+      "issue": 41,
+      "relation": "parent"
+    },
+    "#62": {
+      "issue": 24,
+      "relation": "parent"
+    },
+    "#63": {
+      "issue": 23,
+      "relation": "parent"
+    },
+    "#64": {
+      "issue": 20,
+      "relation": "parent"
+    },
+    "#65": {
+      "issue": 12,
+      "relation": "parent"
+    },
+    "#66": {
+      "issue": 20,
+      "relation": "parent"
+    },
+    "#67": {
+      "issue": 20,
+      "relation": "parent"
+    },
+    "#68": {
+      "issue": 1,
+      "relation": "parent"
+    },
+    "#69": {
+      "issue": 1,
+      "relation": "parent"
+    },
+    "#70": {
+      "issue": 1,
+      "relation": "parent"
+    },
+    "#71": {
+      "issue": 1,
+      "relation": "parent"
+    },
+    "#72": {
+      "issue": 1,
+      "relation": "parent"
+    },
+    "#73": {
+      "issue": 1,
+      "relation": "parent"
+    },
+    "#74": {
+      "issue": 1,
+      "relation": "parent"
+    },
+    "#75": {
+      "issue": 1,
+      "relation": "parent"
+    },
+    "#76": {
+      "issue": 11,
+      "relation": "parent"
+    },
+    "#77": {
+      "issue": 13,
+      "relation": "parent"
+    }
+  },
+  "exceptionRanges": [
+    {
+      "from": 1,
+      "to": 17,
+      "reason": "Repository synchronization and parity verification are governed by the parity workflow and are intentionally outside the product issue backlog."
+    },
+    {
+      "from": 55,
+      "to": 61,
+      "reason": "Repository parity and issue-status maintenance are intentionally tracked by the parity workflow and reconciliation documentation, not as duplicate product issues."
+    },
+    {
+      "from": 78,
+      "to": 79,
+      "reason": "Production fixture and connectivity guard work is release verification owned by the parity workflow, not a second product issue."
+    },
+    {
+      "from": 120,
+      "to": 237,
+      "reason": "Production-guard, mounted-deployment, diagnostics, and provider-privacy verification tasks are retained as child verification work owned by the existing product issues and CI checks; no duplicate product issue is created."
+    }
+  ]
+}
