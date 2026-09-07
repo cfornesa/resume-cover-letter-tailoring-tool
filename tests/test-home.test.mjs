@@ -4775,7 +4775,11 @@ test("connects a production frontend to the production API through its proxy", a
 });
 
 test("keeps mounted routes and every production asset working after a refresh", async () => {
-  const basePaths = ["/resume-tailoring/", "/candidate-review"];
+  const basePaths = [
+    "/resume-tailoring/",
+    "/candidate-review",
+    "/apps/resume-tailoring/",
+  ];
   for (const [runIndex, basePath] of basePaths.entries()) {
     const apiPort = await getFreePort();
     const appPort = await getFreePort();
