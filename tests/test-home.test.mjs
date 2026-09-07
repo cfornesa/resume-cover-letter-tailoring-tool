@@ -1369,6 +1369,12 @@ async function reloadPage(client, sessionId, expectedDraft) {
   );
 }
 
+async function reloadBrowserPage(client, sessionId) {
+  const loaded = waitForEvent(client, "Page.loadEventFired", sessionId);
+  await client.send("Page.reload", { ignoreCache: true }, sessionId);
+  await loaded;
+}
+
 async function setTextarea(client, sessionId, testId, value) {
   const encodedId = JSON.stringify(testId);
   const encodedValue = JSON.stringify(value);
@@ -4769,6 +4775,157 @@ test("keeps mounted routes and every production asset working after a refresh", 
           workspaceVisible: true,
           backendReadyVisible: true,
         });
+
+        await clickTestId(
+          browserSession.client,
+          browserSession.sessionId,
+          "link-library",
+        );
+        await waitForTestIdText(
+          browserSession.client,
+          browserSession.sessionId,
+          "status-backend",
+          "Backend Ready",
+        );
+        await waitForPageText(
+          browserSession.client,
+          browserSession.sessionId,
+          "Keep the useful parts close.",
+        );
+        const linkedLibrary = await evaluate(
+          browserSession.client,
+          browserSession.sessionId,
+          `(() => ({
+            pathname: window.location.pathname,
+            libraryVisible: document.body.textContent.includes(
+              "Keep the useful parts close.",
+            ),
+            backendReadyVisible: (() => {
+              const element = document.querySelector(
+                '[data-testid="status-backend"]',
+              );
+              return Boolean(
+                element &&
+                  element.textContent.includes("Backend Ready") &&
+                  element.getClientRects().length > 0,
+              );
+            })(),
+          }))()`,
+        );
+        assert.deepEqual(linkedLibrary, {
+          pathname: `${normalizedBasePath}library`,
+          libraryVisible: true,
+          backendReadyVisible: true,
+        });
+        await new Promise((resolve) => setTimeout(resolve, 100));
+        await navigateBrowserHistory(
+          browserSession.client,
+          browserSession.sessionId,
+          "back",
+        );
+        await reloadBrowserPage(
+          browserSession.client,
+          browserSession.sessionId,
+        );
+        await waitForTestIdText(
+          browserSession.client,
+          browserSession.sessionId,
+          "status-backend",
+          "Backend Ready",
+        );
+        await waitForPageText(
+          browserSession.client,
+          browserSession.sessionId,
+          "A quiet place to bring your experience and a role into focus.",
+        );
+        const historyBackWorkspaceFromLibrary = await evaluate(
+          browserSession.client,
+          browserSession.sessionId,
+          `(() => ({
+            pathname: window.location.pathname,
+            workspaceVisible: document.body.textContent.includes(
+              "A quiet place to bring your experience and a role into focus.",
+            ),
+            backendReadyVisible: (() => {
+              const element = document.querySelector(
+                '[data-testid="status-backend"]',
+              );
+              return Boolean(
+                element &&
+                  element.textContent.includes("Backend Ready") &&
+                  element.getClientRects().length > 0,
+              );
+            })(),
+          }))()`,
+        );
+        assert.deepEqual(historyBackWorkspaceFromLibrary, {
+          pathname: normalizedBasePath,
+          workspaceVisible: true,
+          backendReadyVisible: true,
+        });
+
+        await navigateBrowserHistory(
+          browserSession.client,
+          browserSession.sessionId,
+          "forward",
+        );
+        await reloadBrowserPage(
+          browserSession.client,
+          browserSession.sessionId,
+        );
+        await waitForTestIdText(
+          browserSession.client,
+          browserSession.sessionId,
+          "status-backend",
+          "Backend Ready",
+        );
+        await waitForPageText(
+          browserSession.client,
+          browserSession.sessionId,
+          "Keep the useful parts close.",
+        );
+        const historyForwardLibrary = await evaluate(
+          browserSession.client,
+          browserSession.sessionId,
+          `(() => ({
+            pathname: window.location.pathname,
+            libraryVisible: document.body.textContent.includes(
+              "Keep the useful parts close.",
+            ),
+            backendReadyVisible: (() => {
+              const element = document.querySelector(
+                '[data-testid="status-backend"]',
+              );
+              return Boolean(
+                element &&
+                  element.textContent.includes("Backend Ready") &&
+                  element.getClientRects().length > 0,
+              );
+            })(),
+          }))()`,
+        );
+        assert.deepEqual(historyForwardLibrary, {
+          pathname: `${normalizedBasePath}library`,
+          libraryVisible: true,
+          backendReadyVisible: true,
+        });
+
+        await clickTestId(
+          browserSession.client,
+          browserSession.sessionId,
+          "link-back-workspace",
+        );
+        await waitForTestIdText(
+          browserSession.client,
+          browserSession.sessionId,
+          "status-backend",
+          "Backend Ready",
+        );
+        await waitForPageText(
+          browserSession.client,
+          browserSession.sessionId,
+          "A quiet place to bring your experience and a role into focus.",
+        );
 
         await clickTestId(
           browserSession.client,
