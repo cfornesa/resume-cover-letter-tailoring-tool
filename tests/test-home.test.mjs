@@ -121,6 +121,8 @@ async function waitForHttp(url, timeout = 15_000) {
 
 const MAX_PRODUCTION_OUTPUT_LENGTH = 8_000;
 const MAX_PRODUCTION_FAILURE_CONTEXT_LENGTH = 2_048;
+const SUCCESS_OUTPUT_TRUNCATION_MARKER = "\n[output truncated]";
+const SUCCESS_OUTPUT_OMISSION_MARKER = "\n[earlier output omitted]\n";
 
 function redactProductionOutput(output) {
   if (typeof output !== "string") return "";
@@ -222,6 +224,40 @@ function formatProductionOutput(
   ]
     .filter(Boolean)
     .join("\n");
+}
+
+function appendBoundedSuccessfulOutput(output, chunk) {
+  const text = chunk.toString();
+  const outputBudget =
+    MAX_PRODUCTION_OUTPUT_LENGTH - SUCCESS_OUTPUT_TRUNCATION_MARKER.length;
+  const combinedLength = output.length + text.length;
+  const combinedOutput = output + text;
+
+  if (combinedLength <= outputBudget) {
+    return {
+      output: output + text,
+      truncated: false,
+    };
+  }
+
+  const contentBudget = Math.max(
+    0,
+    outputBudget - SUCCESS_OUTPUT_OMISSION_MARKER.length,
+  );
+  const leadingLength = Math.min(
+    combinedOutput.length,
+    Math.floor(contentBudget / 3),
+  );
+  const trailingLength = Math.max(0, contentBudget - leadingLength);
+
+  return {
+    output: [
+      combinedOutput.slice(0, leadingLength),
+      SUCCESS_OUTPUT_OMISSION_MARKER,
+      trailingLength > 0 ? combinedOutput.slice(-trailingLength) : "",
+    ].join(""),
+    truncated: true,
+  };
 }
 
 function captureProductionOutput(processHandle, label) {
@@ -620,9 +656,12 @@ async function runCommand(
     let diagnosticOutput = "";
     let diagnosticBoundaryContext = "";
     let outputTruncated = false;
+    let successfulOutputTruncated = false;
     const append = (chunk) => {
       const text = chunk.toString();
-      output += text;
+      const boundedOutput = appendBoundedSuccessfulOutput(output, text);
+      output = boundedOutput.output;
+      successfulOutputTruncated ||= boundedOutput.truncated;
       const combinedDiagnosticOutput = diagnosticOutput + text;
       if (combinedDiagnosticOutput.length > MAX_PRODUCTION_OUTPUT_LENGTH) {
         outputTruncated = true;
@@ -643,7 +682,11 @@ async function runCommand(
     child.once("error", reject);
     child.once("close", (code, signal) => {
       if (code === 0) {
-        resolve(output);
+        resolve(
+          successfulOutputTruncated
+            ? `${output}${SUCCESS_OUTPUT_TRUNCATION_MARKER}`
+            : output,
+        );
         return;
       }
       const status =
@@ -1652,6 +1695,38 @@ test("successful production builds preserve combined stdout and stderr output", 
     assert.match(output, new RegExp(stdoutMarker));
     assert.match(output, new RegExp(stderrMarker));
   }
+});
+
+test("successful production builds keep noisy combined output bounded", async () => {
+  const stdoutMarker = "SAFE_NOISY_SUCCESS_STDOUT";
+  const stderrMarker = "SAFE_NOISY_SUCCESS_STDERR";
+  const output = await runProductionGuardStep("API build", () =>
+    runCommand(
+      process.execPath,
+      [
+        "-e",
+        [
+          `process.stdout.write(${JSON.stringify(
+            `${stdoutMarker}\n`,
+          )}+"x".repeat(${MAX_PRODUCTION_OUTPUT_LENGTH}));`,
+          `setTimeout(() => process.stderr.write("y".repeat(${MAX_PRODUCTION_OUTPUT_LENGTH})+${JSON.stringify(
+            `\n${stderrMarker}\n`,
+          )}), 0);`,
+        ].join(" "),
+      ],
+      {},
+      "API build",
+    ),
+  );
+
+  assert.match(output, new RegExp(stdoutMarker));
+  assert.match(output, new RegExp(stderrMarker));
+  assert.match(output, /\[earlier output omitted\]/);
+  assert.match(output, /\[output truncated\]/);
+  assert.ok(
+    output.length <= MAX_PRODUCTION_OUTPUT_LENGTH,
+    "successful build output must remain bounded",
+  );
 });
 
 test("signal-terminated production builds identify the stage with bounded safe diagnostics", async () => {
