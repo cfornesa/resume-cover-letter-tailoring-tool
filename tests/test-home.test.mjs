@@ -740,6 +740,51 @@ test("publishes safe category summaries for production guard matrix jobs", async
   assert.doesNotMatch(summary, /(?:stdout|stderr|diagnostic|error output)/i);
 });
 
+test("publishes one safe roll-up for every production guard result", async () => {
+  const workflow = await readFile(
+    new URL("../.github/workflows/github-parity.yml", import.meta.url),
+    "utf8",
+  );
+  const matrixStart = workflow.indexOf("  production-guard:");
+  const rollupStart = workflow.indexOf("  production-guard-rollup:");
+  const parityStart = workflow.indexOf("\n\n  parity:", rollupStart);
+
+  assert.notEqual(matrixStart, -1);
+  assert.notEqual(rollupStart, -1);
+  assert.notEqual(parityStart, -1);
+  assert.ok(matrixStart < rollupStart);
+  const matrix = workflow.slice(matrixStart, rollupStart);
+  const rollup = workflow.slice(rollupStart, parityStart);
+
+  assert.match(
+    matrix,
+    /Record production guard result for roll-up[\s\S]*?GUARD_CATEGORY: \$\{\{ matrix\.category \}\}/,
+  );
+  assert.match(matrix, /GUARD_SUITE: \$\{\{ matrix\.suite \}\}/);
+  assert.match(matrix, /GUARD_RESULT: \$\{\{ job\.status \}\}/);
+  assert.match(
+    matrix,
+    /uses: actions\/upload-artifact@v4[\s\S]*?name: production-guard-result-\$\{\{ strategy\.job-index \}\}/,
+  );
+  assert.match(
+    matrix,
+    /path: production-guard-result\/result-\$\{\{ strategy\.job-index \}\}\.tsv/,
+  );
+
+  assert.match(rollup, /if: \$\{\{ always\(\) \}\}/);
+  assert.match(rollup, /needs: production-guard/);
+  assert.match(rollup, /uses: actions\/download-artifact@v4/);
+  assert.match(rollup, /pattern: production-guard-result-\*/);
+  assert.match(rollup, /merge-multiple: true/);
+  assert.match(rollup, /## Production guard roll-up/);
+  assert.match(rollup, /\| Category \| Suite \| Result \|/);
+  assert.match(rollup, /\| %s \| %s \| %s \|/);
+  assert.doesNotMatch(
+    rollup,
+    /(?:stdout|stderr|diagnostic|source text|provider|fixture payload)/i,
+  );
+});
+
 test("cleans non-listening production guard processes when profile setup fails", async () => {
   let processHandle;
   await assert.rejects(

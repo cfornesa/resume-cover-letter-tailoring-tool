@@ -69,6 +69,58 @@ jobs:
           printf '## Production guard\n\n- **Category:** %s\n- **Suite:** %s\n- **Result:** %s\n' \
             "$GUARD_CATEGORY" "$GUARD_SUITE" "$GUARD_RESULT" >> "$GITHUB_STEP_SUMMARY"
 
+      - name: Record production guard result for roll-up
+        if: always()
+        env:
+          GUARD_CATEGORY: ${{ matrix.category }}
+          GUARD_SUITE: ${{ matrix.suite }}
+          GUARD_RESULT: ${{ job.status }}
+          GUARD_RESULT_FILE: production-guard-result/result-${{ strategy.job-index }}.tsv
+        run: |
+          set -eu
+          mkdir -p production-guard-result
+          printf '%s\t%s\t%s\n' \
+            "$GUARD_CATEGORY" "$GUARD_SUITE" "$GUARD_RESULT" \
+            > "$GUARD_RESULT_FILE"
+
+      - name: Upload production guard result for roll-up
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: production-guard-result-${{ strategy.job-index }}
+          path: production-guard-result/result-${{ strategy.job-index }}.tsv
+          if-no-files-found: error
+
+  production-guard-rollup:
+    name: Production guard roll-up
+    if: ${{ always() }}
+    needs: production-guard
+    runs-on: ubuntu-latest
+    steps:
+      - name: Download production guard results
+        uses: actions/download-artifact@v4
+        with:
+          pattern: production-guard-result-*
+          path: production-guard-results
+          merge-multiple: true
+
+      - name: Publish production guard roll-up
+        env:
+          GUARD_RESULTS_DIR: production-guard-results
+        run: |
+          set -euo pipefail
+          {
+            printf '## Production guard roll-up\n\n'
+            printf '| Category | Suite | Result |\n'
+            printf '| --- | --- | --- |\n'
+            find "$GUARD_RESULTS_DIR" -type f -name '*.tsv' -print0 \
+              | sort -z \
+              | xargs -0 -r cat \
+              | while IFS=$'\t' read -r category suite result; do
+                  printf '| %s | %s | %s |\n' "$category" "$suite" "$result"
+                done
+          } >> "$GITHUB_STEP_SUMMARY"
+
   parity:
     name: GitHub parity
     runs-on: ubuntu-latest
