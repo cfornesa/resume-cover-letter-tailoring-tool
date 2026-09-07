@@ -14,3 +14,9 @@ Bounded diagnostic tests should generate large noisy payloads inside the child p
 **Why:** Embedding the noise in a test command can make the wrapper error itself exceed the diagnostic bound and obscure whether stream capture is safe.
 
 **How to apply:** Keep child command strings compact while having the child expand large stdout and stderr payloads at runtime.
+
+When a diagnostic keeps only a tail, retain bounded context immediately before the cut and sanitize any sensitive match crossing that boundary before applying the normal redaction patterns.
+
+**Why:** Redaction cannot recognize a credential or URL userinfo value after its identifying prefix was discarded by truncation.
+
+**How to apply:** Also discard an incomplete leading token when the cut is inside a token, while preserving a token that begins at a clean whitespace boundary so actionable markers remain visible.

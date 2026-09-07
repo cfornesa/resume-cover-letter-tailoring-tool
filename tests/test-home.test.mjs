@@ -137,14 +137,58 @@ function redactProductionOutput(output) {
     .replace(/(https?:\/\/)([^/\s:@]+):([^@\s]+)@/gi, "$1[REDACTED]@");
 }
 
+function trimTruncatedProductionOutput(output, boundaryContext) {
+  if (typeof output !== "string" || !output) return "";
+
+  const context = typeof boundaryContext === "string" ? boundaryContext : "";
+  if (context) {
+    const combinedOutput = `${context}${output}`;
+    const boundaryOffset = context.length;
+    let removeThrough = 0;
+    const sensitivePatterns = [
+      /(authorization\s*[:=]\s*bearer\s+|bearer\s+)[^\s]+/gi,
+      /((?:api[_-]?key|access[_-]?token|refresh[_-]?token|password|passwd|secret|session|cookie|credential|private[_-]?key|database[_-]?url)\s*[:=]\s*)(["']?)[^\s"',;]+/gi,
+      /(https?:\/\/)([^/\s:@]+):([^@\s]+)@/gi,
+    ];
+
+    for (const pattern of sensitivePatterns) {
+      for (const match of combinedOutput.matchAll(pattern)) {
+        const matchStart = match.index ?? 0;
+        const matchEnd = matchStart + match[0].length;
+        if (matchStart < boundaryOffset && matchEnd > boundaryOffset) {
+          removeThrough = Math.max(removeThrough, matchEnd - boundaryOffset);
+        }
+      }
+    }
+
+    if (removeThrough > 0) {
+      output = output.slice(removeThrough);
+    }
+  }
+
+  // A bounded tail can begin in an arbitrary token whose sensitive prefix was
+  // omitted. Discard that token rather than risk exposing its retained suffix.
+  const startsInsideToken = context ? /\S$/.test(context) : true;
+  if (startsInsideToken && /\S/.test(output[0])) {
+    const firstWhitespace = output.search(/\s/);
+    output = firstWhitespace === -1 ? "" : output.slice(firstWhitespace + 1);
+  }
+
+  return output;
+}
+
 function formatProductionOutput(
   output,
   label,
   status,
   outputTruncated = false,
   leadingOutput = "",
+  boundaryContext = "",
 ) {
-  const safeOutput = redactProductionOutput(output).trim();
+  const truncatedOutput = outputTruncated
+    ? trimTruncatedProductionOutput(output, boundaryContext)
+    : output;
+  const safeOutput = redactProductionOutput(truncatedOutput).trim();
   const safeLeadingOutput = redactProductionOutput(leadingOutput).trim();
   const suffix = outputTruncated ? "\n[output truncated]" : "";
   const outputBudget = Math.max(
@@ -183,6 +227,7 @@ function formatProductionOutput(
 function captureProductionOutput(processHandle, label) {
   let output = "";
   let leadingOutput = "";
+  let boundaryContext = "";
   let outputTruncated = false;
   let status = "running";
 
@@ -194,10 +239,17 @@ function captureProductionOutput(processHandle, label) {
         MAX_PRODUCTION_FAILURE_CONTEXT_LENGTH - leadingOutput.length,
       );
     }
-    output += text;
-    if (output.length > MAX_PRODUCTION_OUTPUT_LENGTH) {
+    const combinedOutput = output + text;
+    if (combinedOutput.length > MAX_PRODUCTION_OUTPUT_LENGTH) {
       outputTruncated = true;
-      output = output.slice(-MAX_PRODUCTION_OUTPUT_LENGTH);
+      const cutLength = combinedOutput.length - MAX_PRODUCTION_OUTPUT_LENGTH;
+      boundaryContext =
+        `${boundaryContext}${combinedOutput.slice(0, cutLength)}`.slice(
+          -MAX_PRODUCTION_FAILURE_CONTEXT_LENGTH,
+        );
+      output = combinedOutput.slice(cutLength);
+    } else {
+      output = combinedOutput;
     }
   };
 
@@ -218,6 +270,7 @@ function captureProductionOutput(processHandle, label) {
       status,
       outputTruncated,
       leadingOutput,
+      boundaryContext,
     );
 }
 
@@ -565,14 +618,24 @@ async function runCommand(
     });
     let output = "";
     let diagnosticOutput = "";
+    let diagnosticBoundaryContext = "";
     let outputTruncated = false;
     const append = (chunk) => {
       const text = chunk.toString();
       output += text;
-      diagnosticOutput += text;
-      if (diagnosticOutput.length > MAX_PRODUCTION_OUTPUT_LENGTH) {
+      const combinedDiagnosticOutput = diagnosticOutput + text;
+      if (combinedDiagnosticOutput.length > MAX_PRODUCTION_OUTPUT_LENGTH) {
         outputTruncated = true;
-        diagnosticOutput = diagnosticOutput.slice(-MAX_PRODUCTION_OUTPUT_LENGTH);
+        const cutLength =
+          combinedDiagnosticOutput.length - MAX_PRODUCTION_OUTPUT_LENGTH;
+        diagnosticBoundaryContext =
+          `${diagnosticBoundaryContext}${combinedDiagnosticOutput.slice(
+            0,
+            cutLength,
+          )}`.slice(-MAX_PRODUCTION_FAILURE_CONTEXT_LENGTH);
+        diagnosticOutput = combinedDiagnosticOutput.slice(cutLength);
+      } else {
+        diagnosticOutput = combinedDiagnosticOutput;
       }
     };
     child.stdout.on("data", append);
@@ -595,6 +658,8 @@ async function runCommand(
         outputLabel,
         status,
         outputTruncated,
+        "",
+        diagnosticBoundaryContext,
       );
       reject(commandError);
     });
@@ -1470,6 +1535,89 @@ test(
   );
   },
 );
+
+test("truncated diagnostic boundaries do not expose credential fragments", async () => {
+  const failures = [
+    {
+      sensitiveOutput:
+        "apiKey=boundary-credential-secret https://boundary-user:boundary-url-secret@example.test/app",
+      leakedFragments: [
+        "boundary-credential-secret",
+        "ential-secret",
+        "boundary-url-secret",
+        "boundary-user:boundary-url-secret",
+      ],
+      marker: "SAFE_BOUNDARY_DIAGNOSTIC",
+    },
+    {
+      sensitiveOutput:
+        "https://boundary-user:boundary-url-secret@example.test/app",
+      leakedFragments: [
+        "boundary-url-secret",
+        "boundary-user:boundary-url-secret",
+      ],
+      marker: "SAFE_URL_BOUNDARY_DIAGNOSTIC",
+    },
+  ];
+
+  for (const { sensitiveOutput, leakedFragments, marker } of failures) {
+    const boundaryOffset =
+      sensitiveOutput.indexOf("boundary-") + "boundary-".length + 4;
+    const prefix = "diagnostic noise ".repeat(400);
+    const suffixLength =
+      MAX_PRODUCTION_OUTPUT_LENGTH -
+      prefix.length -
+      sensitiveOutput.length -
+      marker.length -
+      3 +
+      boundaryOffset;
+
+    await assert.rejects(
+      () =>
+        runProductionGuardStep("API build", () =>
+          runCommand(
+            process.execPath,
+            [
+              "-e",
+              [
+                `const prefix = "diagnostic noise ".repeat(400);`,
+                `const sensitiveOutput = ${JSON.stringify(sensitiveOutput)};`,
+                `const tail = "x".repeat(${Math.max(0, suffixLength)});`,
+                `process.stdout.write(prefix+sensitiveOutput+"\\n"+tail+"\\n"+${JSON.stringify(
+                  marker,
+                )}+"\\n");`,
+                "process.exit(1);",
+              ].join(" "),
+            ],
+            {},
+            "API build",
+          ),
+        ),
+      (error) => {
+        assert.match(error.message, /\[API build output\]/);
+        assert.match(error.message, new RegExp(marker));
+        assert.match(error.message, /\[output truncated\]/);
+        assert.ok(
+          error.message.length <= MAX_PRODUCTION_OUTPUT_LENGTH + 512,
+          "boundary diagnostics must remain bounded",
+        );
+        for (const leakedFragment of leakedFragments) {
+          assert.doesNotMatch(
+            error.message,
+            new RegExp(leakedFragment),
+            `diagnostic boundary must not expose ${leakedFragment}`,
+          );
+        }
+        assert.doesNotMatch(
+          error.message,
+          /https:\/\/boundary-user:/,
+          "URL userinfo must not appear in the guard error",
+        );
+        return true;
+      },
+    );
+  }
+});
 
 test("successful production builds preserve combined stdout and stderr output", async () => {
   const builds = [
