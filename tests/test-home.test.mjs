@@ -618,10 +618,10 @@ async function runProductionGuardStep(label, operation, getDiagnostics) {
     const safeFailureContext = operation.failureContext
       ? redactProductionOutput(operation.failureContext)
       : "";
-    const failureDetails = [
-      safeFailureContext,
-      safeFailureContext || diagnostics ? reason : "",
-    ]
+    const includeReason =
+      (Boolean(safeFailureContext) && !diagnostics) ||
+      (Boolean(diagnostics) && !getDiagnostics);
+    const failureDetails = [safeFailureContext, includeReason ? reason : ""]
       .filter(Boolean)
       .join(" | ");
     if (!diagnostics && !failureDetails) {
@@ -632,7 +632,9 @@ async function runProductionGuardStep(label, operation, getDiagnostics) {
       [
         failureDetails
           ? `[production fixture guard] ${label} failed: ${failureDetails}`
-          : `[production fixture guard] ${label} failed.`,
+          : diagnostics && error instanceof Error
+            ? `[production fixture guard] ${label} failed:`
+            : `[production fixture guard] ${label} failed.`,
         diagnostics,
       ]
         .filter(Boolean)
@@ -1237,6 +1239,50 @@ test("production guard keeps non-Error failures private with bounded diagnostics
       },
     );
   }
+});
+
+test("production guard keeps Error failures private with bounded diagnostics", async () => {
+  const sensitivePayload = `${RAW_UPSTREAM_PAYLOAD} PRIVATE_SOURCE_TEXT`;
+  const diagnostics = formatProductionOutput(
+    `${"safe process diagnostic ".repeat(2_000)}\nSAFE_ERROR_DIAGNOSTIC\n`,
+    "browser check",
+    "exited with code 1",
+    true,
+  );
+
+  await assert.rejects(
+    () =>
+      runProductionGuardStep(
+        "browser check",
+        async () => {
+          throw new Error(`provider response: ${sensitivePayload}`);
+        },
+        () => diagnostics,
+      ),
+    (error) => {
+      assert.match(
+        error.message,
+        /\[production fixture guard\] browser check failed:/,
+      );
+      assert.match(error.message, /\[browser check output\]/);
+      assert.match(error.message, /SAFE_ERROR_DIAGNOSTIC/);
+      assert.match(error.message, /\[output truncated\]/);
+      assert.ok(
+        error.message.length <= MAX_PRODUCTION_OUTPUT_LENGTH + 512,
+        "Error diagnostics must remain bounded",
+      );
+      assert.doesNotMatch(
+        error.message,
+        /raw-upstream-provider-payload|PRIVATE_SOURCE_TEXT/,
+      );
+      assert.doesNotMatch(
+        error.stack,
+        /raw-upstream-provider-payload|PRIVATE_SOURCE_TEXT/,
+      );
+      assert.equal(error.cause, undefined);
+      return true;
+    },
+  );
 });
 
 test("production build failures include bounded safe diagnostics", async () => {
