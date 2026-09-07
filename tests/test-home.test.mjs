@@ -5437,26 +5437,48 @@ test("keeps real provider failures private in browser feedback", async () => {
   const apiPort = await getFreePort();
   const appPort = await getFreePort();
   const upstreamRequests = [];
+  let upstreamFailureMode = "upstream-error";
   const upstreamServer = createHttpServer((request, response) => {
     const chunks = [];
     request.on("data", (chunk) => chunks.push(chunk));
     request.on("end", () => {
       upstreamRequests.push({
+        mode: upstreamFailureMode,
         authorization: request.headers.authorization,
         body: Buffer.concat(chunks).toString("utf8"),
       });
-      response.statusCode = 502;
-      response.setHeader("content-type", "application/json");
-      response.end(
-        JSON.stringify({
-          error: {
-            message: `provider detail ${RAW_UPSTREAM_PAYLOAD} apiKey=${TEST_API_KEY} ${PRIVATE_BROWSER_INPUT}`,
-            code: "upstream_failure",
-            credential: TEST_API_KEY,
-            prompt: PRIVATE_BROWSER_INPUT,
-          },
-        }),
-      );
+      const sendFailure = () => {
+        response.statusCode =
+          upstreamFailureMode === "upstream-error"
+            ? 502
+            : upstreamFailureMode === "rate-limited"
+              ? 429
+              : 504;
+        response.setHeader("content-type", "application/json");
+        response.end(
+          JSON.stringify({
+            error: {
+              message: `provider detail ${RAW_UPSTREAM_PAYLOAD} apiKey=${TEST_API_KEY} ${PRIVATE_BROWSER_INPUT}`,
+              code:
+                upstreamFailureMode === "rate-limited"
+                  ? "rate_limit_exceeded"
+                  : "request_timeout",
+              credential: TEST_API_KEY,
+              prompt: PRIVATE_BROWSER_INPUT,
+            },
+          }),
+        );
+      };
+
+      if (upstreamFailureMode === "upstream-error") {
+        sendFailure();
+        return;
+      }
+      if (upstreamFailureMode === "timeout") {
+        setTimeout(sendFailure, 1_000);
+        return;
+      }
+      sendFailure();
     });
   });
   await new Promise((resolve, reject) => {
@@ -5477,6 +5499,8 @@ test("keeps real provider failures private in browser feedback", async () => {
         ...process.env,
         PORT: String(apiPort),
         NODE_ENV: "test",
+        OPENAI_TIMEOUT_MS: "500",
+        OPENAI_MAX_RETRIES: "0",
       },
       detached: true,
       stdio: "ignore",
@@ -5538,58 +5562,83 @@ test("keeps real provider failures private in browser feedback", async () => {
       "textarea-job-description",
       privateJobDescription,
     );
-    await clickTestId(client, sessionId, "button-parse-job-description");
-    await waitForTestIdText(
-      client,
-      sessionId,
-      "job-description-feedback",
-      "The provider request failed.",
-    );
+    const failureModes = [
+      {
+        mode: "upstream-error",
+        message: "The provider request failed.",
+      },
+      {
+        mode: "rate-limited",
+        message: "The provider is rate limited.",
+      },
+      {
+        mode: "timeout",
+        message: "The provider request timed out.",
+      },
+    ];
+    for (const { mode, message } of failureModes) {
+      upstreamFailureMode = mode;
+      await clickTestId(client, sessionId, "button-parse-job-description");
+      await waitForTestIdText(
+        client,
+        sessionId,
+        "job-description-feedback",
+        message,
+      );
 
-    const feedbackState = await evaluate(
-      client,
-      sessionId,
-      `(() => {
-        const feedback = document.querySelector(
-          '[data-testid="job-description-feedback"]',
-        );
-        return {
-          text: feedback?.textContent ?? "",
-          markup: feedback?.outerHTML ?? "",
-          sourceText: document.querySelector(
-            '[data-testid="textarea-job-description"]',
-          )?.value ?? "",
-        };
-      })()`,
-    );
-    assert.equal(feedbackState.text, "The provider request failed.");
-    assert.equal(feedbackState.sourceText, privateJobDescription);
-    assert.doesNotMatch(
-      `${feedbackState.text}\n${feedbackState.markup}`,
-      new RegExp(
-        [
-          RAW_UPSTREAM_PAYLOAD,
-          TEST_API_KEY,
-          PRIVATE_BROWSER_INPUT,
-          "credential",
-          "prompt",
-        ].join("|"),
-        "i",
-      ),
-      "real provider details must stay out of operation feedback text and markup",
-    );
+      const feedbackState = await evaluate(
+        client,
+        sessionId,
+        `(() => {
+          const feedback = document.querySelector(
+            '[data-testid="job-description-feedback"]',
+          );
+          return {
+            text: feedback?.textContent ?? "",
+            markup: feedback?.outerHTML ?? "",
+            sourceText: document.querySelector(
+              '[data-testid="textarea-job-description"]',
+            )?.value ?? "",
+          };
+        })()`,
+      );
+      assert.equal(
+        feedbackState.text,
+        message,
+        `${mode} feedback must use the documented safe provider message`,
+      );
+      assert.equal(feedbackState.sourceText, privateJobDescription);
+      assert.doesNotMatch(
+        `${feedbackState.text}\n${feedbackState.markup}`,
+        new RegExp(
+          [
+            RAW_UPSTREAM_PAYLOAD,
+            TEST_API_KEY,
+            PRIVATE_BROWSER_INPUT,
+            "credential",
+            "prompt",
+          ].join("|"),
+          "i",
+        ),
+        `${mode} provider details must stay out of operation feedback text and markup`,
+      );
+    }
+
     assert.ok(
       upstreamRequests.length > 0,
       "the browser should reach the real product route and local provider server",
     );
-    assert.ok(
-      upstreamRequests.some(
-        ({ authorization, body }) =>
-          authorization === `Bearer ${TEST_API_KEY}` &&
-          body.includes(PRIVATE_BROWSER_INPUT),
-      ),
-      "the local provider should receive the real request before its failure is sanitized",
-    );
+    for (const { mode } of failureModes) {
+      assert.ok(
+        upstreamRequests.some(
+          ({ mode: requestMode, authorization, body }) =>
+            requestMode === mode &&
+            authorization === `Bearer ${TEST_API_KEY}` &&
+            body.includes(PRIVATE_BROWSER_INPUT),
+        ),
+        `${mode} local provider request should receive the real request before its failure is sanitized`,
+      );
+    }
   } finally {
     await client?.close();
     await stopProcess(browser);
