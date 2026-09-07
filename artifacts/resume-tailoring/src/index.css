@@ -148,6 +148,7 @@
   min-height: 100dvh;
   background:
     radial-gradient(circle at 86% 6%, hsl(172 48% 31% / 0.07), transparent 26rem),
+    url('/mounted-build-fixture.svg') no-repeat 86% 6% / 1px 1px,
     hsl(var(--background));
 }
 

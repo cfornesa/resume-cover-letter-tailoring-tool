@@ -351,6 +351,14 @@ async function assertMountedProductionAssets(pageUrl, basePath) {
     );
   }
 
+  assert.ok(
+    cssAssetUrls.some(
+      ({ cssAssetUrl }) =>
+        new URL(cssAssetUrl).pathname === `${mountPrefix}mounted-build-fixture.svg`,
+    ),
+    `Mounted production CSS did not discover the local visual fixture for ${mountDescription}.`,
+  );
+
   for (const { cssAssetUrl, stylesheetUrl } of cssAssetUrls) {
     let cssAssetResponse;
     try {
