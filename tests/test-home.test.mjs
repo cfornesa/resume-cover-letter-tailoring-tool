@@ -8495,14 +8495,46 @@ test("closes provider-gated actions after reset and reload", async () => {
       "generation-feedback-resume",
       "saved in this browser",
     );
+    await clickTestId(client, sessionId, "button-analyze-ats-resume");
+    await waitForTestIdText(
+      client,
+      sessionId,
+      "ats-feedback-resume",
+      "saved with this draft",
+    );
+
+    // A reset can also happen while this workspace is still mounted (for
+    // example, from another settings surface). Provider-operation feedback
+    // must disappear immediately, while the locally saved draft remains.
+    await evaluate(
+      client,
+      sessionId,
+      `import("/src/lib/provider-settings.ts").then(({ providerSettingsStore }) => providerSettingsStore.reset())`,
+    );
+    await waitForTestId(client, sessionId, "provider-setup-notice");
+    for (const testId of [
+      "job-description-feedback",
+      "generation-feedback-resume",
+      "ats-feedback-resume",
+    ]) {
+      await waitForMissingTestId(client, sessionId, testId);
+    }
+    await waitForTestId(client, sessionId, "textarea-generated-resume");
     assert.equal(
       await evaluate(
         client,
         sessionId,
         `document.querySelector('[data-testid="button-analyze-ats-resume"]')?.disabled`,
       ),
-      false,
+      true,
     );
+    await clickTestId(client, sessionId, "link-settings");
+    await waitForTestId(client, sessionId, "input-api-key");
+    await setControlValue(client, sessionId, "input-api-key", TEST_API_KEY);
+    await clickTestId(client, sessionId, "button-save-settings");
+    await waitForPageText(client, sessionId, "Provider settings saved");
+    await clickTestId(client, sessionId, "link-back-workspace");
+    await waitForTestId(client, sessionId, "button-parse-job-description");
 
     // Reset from Settings, return to the same workspace, and verify that
     // parse, the still-available cover-letter generation action, and ATS all

@@ -228,6 +228,7 @@ function Home() {
   const jobDescriptionInteractionRef = useRef(false);
   const parseAttemptRef = useRef(0);
   const parseAbortControllerRef = useRef<AbortController | undefined>(undefined);
+  const providerReadyRef = useRef(false);
   const generationAttemptRef = useRef<Record<GenerationType, number>>({
     resume: 0,
     coverLetter: 0,
@@ -297,6 +298,42 @@ function Home() {
   const coverLetterGenerationMutation = useGenerateContent();
   const resumeAtsMutation = useCheckAts();
   const coverLetterAtsMutation = useCheckAts();
+
+  useEffect(() => {
+    if (providerReadyRef.current && !providerReady) {
+      // Provider-backed feedback is only meaningful for the provider session
+      // that produced it. Keep local records and resume-save feedback intact,
+      // but invalidate any request that is still settling after access is
+      // revoked so a late response cannot recreate stale success feedback.
+      parseAttemptRef.current += 1;
+      parseAbortControllerRef.current?.abort();
+      parseAbortControllerRef.current = undefined;
+      generationAttemptRef.current.resume += 1;
+      generationAttemptRef.current.coverLetter += 1;
+      generationAbortControllerRef.current.resume?.abort();
+      generationAbortControllerRef.current.coverLetter?.abort();
+      delete generationAbortControllerRef.current.resume;
+      delete generationAbortControllerRef.current.coverLetter;
+      atsAttemptRef.current.resume += 1;
+      atsAttemptRef.current.coverLetter += 1;
+      atsAbortControllerRef.current.resume?.abort();
+      atsAbortControllerRef.current.coverLetter?.abort();
+      delete atsAbortControllerRef.current.resume;
+      delete atsAbortControllerRef.current.coverLetter;
+      resumeGenerationMutation.reset();
+      coverLetterGenerationMutation.reset();
+      resumeAtsMutation.reset();
+      coverLetterAtsMutation.reset();
+      setRealParsePending(false);
+      setFixtureParsePending(false);
+      setFixtureGenerationPending({});
+      setFixtureAtsPending({});
+      setJobDescriptionFeedback(undefined);
+      setGenerationFeedback({});
+      setAtsFeedback({});
+    }
+    providerReadyRef.current = providerReady;
+  }, [providerReady]);
 
   const retainStorageRecovery = (
     error: unknown,
