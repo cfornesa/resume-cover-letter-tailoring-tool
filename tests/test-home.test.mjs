@@ -21,6 +21,14 @@ const INVALID_PROVIDER_RESPONSE_DETAIL =
   "private-invalid-provider-fixture-response";
 const PRIVATE_BROWSER_INPUT = "private-browser-request-text";
 const PRIVATE_GENERATED_CONTENT = "private-generated-resume-text";
+const PRIVATE_UNICODE_JOB_DESCRIPTION = "求人票非公開-日本語-🔒";
+const PRIVATE_UNICODE_RESUME = "履歴書非公開-résumé-Ελληνικά-🔒";
+const PRIVATE_UNICODE_GENERATED_CONTENT = "草稿非公開-محتوى-中文-🔒";
+const PRIVATE_UNICODE_MARKERS = [
+  PRIVATE_UNICODE_JOB_DESCRIPTION,
+  PRIVATE_UNICODE_RESUME,
+  PRIVATE_UNICODE_GENERATED_CONTENT,
+];
 const SUPPORTED_BASE_PATHS = [
   "/resume-tailoring/",
   "/candidate-review",
@@ -5539,9 +5547,9 @@ test("keeps mounted provider failures private through the browser proxy", async 
         client,
         sessionId,
       );
-      const privateJobDescription = `Senior platform engineer ${PRIVATE_BROWSER_INPUT}`;
-      const privateResume = `Alex Candidate\nFrontend Engineer\n${PRIVATE_BROWSER_INPUT}`;
-      const privateGeneratedContent = `Tailored resume ${PRIVATE_GENERATED_CONTENT}`;
+      const privateJobDescription = `Senior platform engineer ${PRIVATE_UNICODE_JOB_DESCRIPTION}`;
+      const privateResume = `Alex Candidate\nFrontend Engineer\n${PRIVATE_UNICODE_RESUME}`;
+      const privateGeneratedContent = `Tailored resume ${PRIVATE_UNICODE_GENERATED_CONTENT}`;
       const mountedFailureModes = [
         {
           mode: "malformed-response",
@@ -5613,6 +5621,7 @@ test("keeps mounted provider failures private through the browser proxy", async 
           new RegExp(
             [
               ...failure.privateMarkers,
+              ...PRIVATE_UNICODE_MARKERS,
               PRIVATE_BROWSER_INPUT,
               RAW_UPSTREAM_PAYLOAD,
               TEST_API_KEY,
@@ -5759,6 +5768,7 @@ test("keeps mounted provider failures private through the browser proxy", async 
             [
               ...failure.privateMarkers,
               INVALID_PROVIDER_RESPONSE_DETAIL,
+              ...PRIVATE_UNICODE_MARKERS,
               PRIVATE_BROWSER_INPUT,
               PRIVATE_GENERATED_CONTENT,
               RAW_UPSTREAM_PAYLOAD,
@@ -5854,6 +5864,7 @@ test("keeps mounted provider failures private through the browser proxy", async 
             [
               ...failure.privateMarkers,
               INVALID_PROVIDER_RESPONSE_DETAIL,
+              ...PRIVATE_UNICODE_MARKERS,
               PRIVATE_BROWSER_INPUT,
               PRIVATE_GENERATED_CONTENT,
               RAW_UPSTREAM_PAYLOAD,
