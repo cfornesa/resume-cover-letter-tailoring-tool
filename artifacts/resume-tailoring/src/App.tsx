@@ -47,9 +47,12 @@ import {
   createResume,
   createJobDescription,
   createGeneration,
+  clearPendingAtsRecovery,
   deleteJobDescription,
   deleteResume,
+  getGeneration,
   getJobDescription,
+  getPendingAtsRecovery,
   getResume,
   getWorkspaceSnapshot,
   listJobDescriptions,
@@ -63,9 +66,12 @@ import {
   updateGeneration,
   updateResume as updateStoredResume,
   LibraryRecordConflictError,
+  LocalStorageError,
+  savePendingAtsRecovery,
   WorkspaceDraftConflictError,
   getLocalStorageErrorKind,
   type LocalStorageErrorKind,
+  type PendingAtsRecovery,
   type WorkspaceDraft,
 } from '@/lib/indexed-db';
 import { ExportGateDialog } from '@/components/export-gate';
@@ -226,6 +232,9 @@ function Home() {
     useState<LocalStorageErrorKind | false>(false);
   const [storageRetryLabel, setStorageRetryLabel] = useState<string>();
   const [storageRetryPending, setStorageRetryPending] = useState(false);
+  const [pendingAtsRecovery, setPendingAtsRecovery] = useState<
+    PendingAtsRecovery | undefined
+  >(() => getPendingAtsRecovery());
   const [draftConflict, setDraftConflict] = useState<WorkspaceDraft>();
   const [resumeFeedback, setResumeFeedback] = useState<{
     kind: 'success' | 'error';
@@ -291,6 +300,12 @@ function Home() {
   const storageRecoveryRef = useRef<StorageRecoveryAction | undefined>(
     undefined,
   );
+  const pendingAtsRecoveryRef = useRef<PendingAtsRecovery | undefined>(
+    pendingAtsRecovery,
+  );
+  const retryPendingAtsRecoveryRef = useRef<() => Promise<void>>(() =>
+    Promise.resolve(),
+  );
   const storageRetryInFlightRef = useRef<Promise<void> | null>(null);
   const retryWorkspaceRestoreRef = useRef<() => Promise<void>>(() =>
     Promise.resolve(),
@@ -335,6 +350,7 @@ function Home() {
     resumeText: resume,
     jobDescriptionText: jobDescription,
   };
+  pendingAtsRecoveryRef.current = pendingAtsRecovery;
   generationsRef.current = generations;
   generatedDraftsRef.current = generatedDrafts;
 
@@ -478,6 +494,30 @@ function Home() {
 
       setActiveProfileId(snapshot.profile?.id);
       setGenerations(snapshot.generations);
+      const restoredAtsRecovery = getPendingAtsRecovery();
+      if (restoredAtsRecovery) {
+        const recoveredGeneration = snapshot.generations.find(
+          (generation) => generation.id === restoredAtsRecovery.generationId,
+        );
+        if (recoveredGeneration) {
+          setPendingAtsRecovery(restoredAtsRecovery);
+          retainStorageRecovery(
+            new LocalStorageError(restoredAtsRecovery.storageErrorKind),
+            {
+              category: 'generation',
+              label: `Retry save ${
+                restoredAtsRecovery.type === 'resume'
+                  ? 'resume'
+                  : 'cover letter'
+              } analysis`,
+              retry: () => retryPendingAtsRecoveryRef.current(),
+            },
+          );
+        } else {
+          clearPendingAtsRecovery();
+          setPendingAtsRecovery(undefined);
+        }
+      }
       setResumeId(snapshot.resume?.id);
       setSavedResumeText(snapshot.resume?.rawText ?? '');
       if (!resumeInteractionRef.current) {
@@ -1180,6 +1220,51 @@ function Home() {
       );
     })();
 
+  const retryPendingAtsRecovery = async () => {
+    const pending = pendingAtsRecoveryRef.current;
+    if (!pending) {
+      clearStorageRecovery('generation');
+      return;
+    }
+
+    const current = await getGeneration(pending.generationId);
+    if (!current || current.type !== pending.type) {
+      clearPendingAtsRecovery();
+      setPendingAtsRecovery(undefined);
+      clearStorageRecovery('generation');
+      return;
+    }
+
+    const saved = await updateGeneration(
+      current.id,
+      { atsReport: pending.report },
+      { expectedRecord: current },
+    );
+    generationBaselineRef.current[pending.type] = saved;
+    setGenerations((currentGenerations) =>
+      currentGenerations.map((item) =>
+        item.id === saved.id ? saved : item,
+      ),
+    );
+    setAtsFeedback((currentFeedback) => ({
+      ...currentFeedback,
+      [pending.type]: {
+        kind: 'success',
+        message: 'ATS analysis saved with this draft in your browser.',
+      },
+    }));
+    clearPendingAtsRecovery();
+    setPendingAtsRecovery(undefined);
+    clearStorageRecovery('generation');
+  };
+  retryPendingAtsRecoveryRef.current = retryPendingAtsRecovery;
+
+  const discardPendingAtsRecovery = () => {
+    clearPendingAtsRecovery();
+    setPendingAtsRecovery(undefined);
+    clearStorageRecovery('generation');
+  };
+
   const generate = async (type: GenerationType) => {
     const fixtureSettings = getProviderFixtureSettings();
     const providerSettings =
@@ -1450,6 +1535,7 @@ function Home() {
       type === 'resume' ? resumeAtsMutation : coverLetterAtsMutation;
 
     let localSaveRetry: StorageRecoveryAction | undefined;
+    let reportForRecovery: AtsReport | undefined;
     try {
       const response: unknown = fixtureSettings
         ? await requestProviderFixture(
@@ -1462,6 +1548,7 @@ function Home() {
           });
       if (atsAttemptRef.current[type] !== attempt) return;
       const report = AtsReportSchema.parse(response);
+      reportForRecovery = report;
       const saveAtsReport = async () => {
         const saved = await updateGeneration(
           record.id,
@@ -1480,6 +1567,8 @@ function Home() {
             message: 'ATS analysis saved with this draft in your browser.',
           },
         }));
+        clearPendingAtsRecovery();
+        setPendingAtsRecovery(undefined);
         clearStorageRecovery('generation');
       };
       localSaveRetry = {
@@ -1502,6 +1591,15 @@ function Home() {
         return;
       }
       if (localSaveRetry) {
+        if (!reportForRecovery) return;
+        const pendingRecovery: PendingAtsRecovery = {
+          generationId: record.id,
+          type,
+          report: reportForRecovery,
+          storageErrorKind: getLocalStorageErrorKind(caught),
+        };
+        savePendingAtsRecovery(pendingRecovery);
+        setPendingAtsRecovery(pendingRecovery);
         retainStorageRecovery(caught, localSaveRetry);
         setAtsFeedback((current) => ({
           ...current,
@@ -2140,6 +2238,17 @@ function Home() {
                     ? 'Retrying…'
                     : (storageRetryLabel ?? 'Retry save')}
                 </button>
+                {pendingAtsRecovery && (
+                  <button
+                    type="button"
+                    data-testid="button-discard-ats-recovery"
+                    onClick={discardPendingAtsRecovery}
+                    disabled={storageRetryPending}
+                    className="font-semibold underline underline-offset-4 transition hover:text-destructive/75"
+                  >
+                    Discard ATS recovery
+                  </button>
+                )}
               </div>
             )}
             <section
@@ -2218,6 +2327,17 @@ function Home() {
                   ? 'Retrying…'
                   : (storageRetryLabel ?? 'Retry save')}
               </button>
+              {pendingAtsRecovery && (
+                <button
+                  type="button"
+                  data-testid="button-discard-ats-recovery"
+                  onClick={discardPendingAtsRecovery}
+                  disabled={storageRetryPending}
+                  className="font-semibold underline underline-offset-4 transition hover:text-destructive/75"
+                >
+                  Discard ATS recovery
+                </button>
+              )}
             </div>
           )}
           {!providerReady && (

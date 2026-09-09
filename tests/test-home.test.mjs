@@ -5071,6 +5071,48 @@ test("recovers a saved ATS report after a temporary generation-store failure", a
     assert.doesNotMatch(failedSaveState.atsFeedback, new RegExp(submittedText));
     assert.doesNotMatch(failedSaveState.atsPanel, new RegExp(submittedText));
 
+    await reloadPage(client, sessionId, {
+      resumeText: "Alex Candidate\nFrontend Engineer\nTypeScript and React",
+      jobDescriptionText: `Senior frontend engineer building reliable products. ${submittedText}`,
+    });
+    await waitForTestIdText(
+      client,
+      sessionId,
+      "storage-recovery-alert",
+      "Retry save resume analysis",
+    );
+    await installProviderMock(client, sessionId);
+    await evaluate(
+      client,
+      sessionId,
+      `import("/src/lib/provider-settings.ts").then(({ providerSettingsStore }) => {
+        providerSettingsStore.save({
+          provider: "openai",
+          apiKey: ${JSON.stringify(TEST_API_KEY)},
+        });
+        return true;
+      })`,
+    );
+    await waitForMissingTestId(client, sessionId, "provider-setup-notice");
+    const restoredRecoveryState = await evaluate(
+      client,
+      sessionId,
+      `(() => {
+        const raw = sessionStorage.getItem("draftline-pending-ats-recovery");
+        return {
+          raw,
+          hasResumeText: raw?.includes("Alex Candidate") ?? false,
+          hasJobDescriptionText: raw?.includes(${JSON.stringify(submittedText)}) ?? false,
+          hasDiscardAction: Boolean(
+            document.querySelector('[data-testid="button-discard-ats-recovery"]'),
+          ),
+        };
+      })()`,
+    );
+    assert.equal(restoredRecoveryState.hasResumeText, false);
+    assert.equal(restoredRecoveryState.hasJobDescriptionText, false);
+    assert.equal(restoredRecoveryState.hasDiscardAction, true);
+
     await setStorageRetryMode(client, sessionId, "success");
     await clickTestId(client, sessionId, "button-retry-draft-save");
     await waitForMissingTestId(client, sessionId, "storage-recovery-alert");
@@ -5087,8 +5129,23 @@ test("recovers a saved ATS report after a temporary generation-store failure", a
         sessionId,
         `window.__providerMock.requests.filter(({ operation }) => operation === "ats").length`,
       ),
-      1,
-      "the local retry must not request another ATS analysis",
+      0,
+      "the local retry after refresh must not request another ATS analysis",
+    );
+
+    await setStorageRetryMode(client, sessionId, "fail");
+    await clickTestId(client, sessionId, "button-analyze-ats-resume");
+    await waitForTestId(client, sessionId, "button-discard-ats-recovery");
+    await clickTestId(client, sessionId, "button-discard-ats-recovery");
+    await waitForMissingTestId(client, sessionId, "storage-recovery-alert");
+    assert.equal(
+      await evaluate(
+        client,
+        sessionId,
+        `sessionStorage.getItem("draftline-pending-ats-recovery")`,
+      ),
+      null,
+      "discarding ATS recovery must remove the refresh-persistent state",
     );
 
     const recoveredRecord = await evaluate(

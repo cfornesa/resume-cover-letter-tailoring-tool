@@ -23,3 +23,4 @@
 - [Library switch browser coverage](library-switch-browser-coverage.md) — seed saved-job fixtures from the mounted library and assert ID, source text, and parsed fields after switching and reload.
 - [Production logger bindings](production-logger-bindings.md) — Pino child and setBindings context bypass call-field hooks and must be sanitized separately while preserving pino-http serializers.
 - [Express startup errors](express-startup-errors.md) — attach startup diagnostics to server events because Express can route listen errors through the callback.
+- [Browser provider fixtures](browser-provider-fixtures.md) — page-reload tests must reinstall page-memory provider mocks and transient settings before retrying provider-backed actions.

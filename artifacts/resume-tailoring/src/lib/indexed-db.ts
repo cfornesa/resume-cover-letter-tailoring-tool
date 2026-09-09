@@ -8,7 +8,11 @@ import type {
   Resume,
   ResumeSource,
 } from "@workspace/api-zod";
-import { JobDescriptionSchema } from "@workspace/api-zod";
+import {
+  AtsReportSchema,
+  GenerationTypeSchema,
+  JobDescriptionSchema,
+} from "@workspace/api-zod";
 
 export const LOCAL_DATABASE_NAME = "draftline-local";
 export const LOCAL_DATABASE_VERSION = 1;
@@ -163,6 +167,22 @@ export type LocalStorageErrorKind =
   | "blocked"
   | "unavailable"
   | "temporary";
+const localStorageErrorKinds = new Set<LocalStorageErrorKind>([
+  "quota",
+  "blocked",
+  "unavailable",
+  "temporary",
+]);
+
+export const PENDING_ATS_RECOVERY_STORAGE_KEY =
+  "draftline-pending-ats-recovery";
+
+export interface PendingAtsRecovery {
+  generationId: string;
+  type: GenerationType;
+  report: AtsReport;
+  storageErrorKind: LocalStorageErrorKind;
+}
 
 const localStorageErrorMessages: Record<LocalStorageErrorKind, string> = {
   quota: "Browser storage is full.",
@@ -247,6 +267,82 @@ export function getLocalStorageErrorKind(
 function asLocalStorageError(error: unknown): LocalStorageError {
   if (error instanceof LocalStorageError) return error;
   return new LocalStorageError(getLocalStorageErrorKind(error));
+}
+
+function browserRecoveryStorage(): Storage | undefined {
+  if (typeof window === "undefined") return undefined;
+  try {
+    return window.sessionStorage;
+  } catch {
+    try {
+      return window.localStorage;
+    } catch {
+      return undefined;
+    }
+  }
+}
+
+/**
+ * ATS provider responses can arrive after the generated record already exists,
+ * leaving only the metadata write to recover. Keep that short-lived recovery
+ * outside IndexedDB so a failed IndexedDB write does not erase the retry on a
+ * page refresh. The record intentionally contains no resume or job-description
+ * text.
+ */
+export function savePendingAtsRecovery(
+  recovery: PendingAtsRecovery,
+): boolean {
+  const storage = browserRecoveryStorage();
+  if (!storage) return false;
+  try {
+    storage.setItem(PENDING_ATS_RECOVERY_STORAGE_KEY, JSON.stringify(recovery));
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+export function getPendingAtsRecovery(): PendingAtsRecovery | undefined {
+  const storage = browserRecoveryStorage();
+  if (!storage) return undefined;
+  try {
+    const raw = storage.getItem(PENDING_ATS_RECOVERY_STORAGE_KEY);
+    if (!raw) return undefined;
+    const parsed: unknown = JSON.parse(raw);
+    if (typeof parsed !== "object" || parsed === null) return undefined;
+    const candidate = parsed as Record<string, unknown>;
+    if (
+      typeof candidate.generationId !== "string" ||
+      !candidate.generationId.trim() ||
+      !GenerationTypeSchema.safeParse(candidate.type).success ||
+      typeof candidate.storageErrorKind !== "string" ||
+      !localStorageErrorKinds.has(
+        candidate.storageErrorKind as LocalStorageErrorKind,
+      )
+    ) {
+      return undefined;
+    }
+    const report = AtsReportSchema.safeParse(candidate.report);
+    if (!report.success) return undefined;
+    return {
+      generationId: candidate.generationId,
+      type: candidate.type as GenerationType,
+      report: report.data,
+      storageErrorKind: candidate.storageErrorKind as LocalStorageErrorKind,
+    };
+  } catch {
+    return undefined;
+  }
+}
+
+export function clearPendingAtsRecovery(): void {
+  const storage = browserRecoveryStorage();
+  if (!storage) return;
+  try {
+    storage.removeItem(PENDING_ATS_RECOVERY_STORAGE_KEY);
+  } catch {
+    // A blocked cleanup must not prevent the in-memory recovery from clearing.
+  }
 }
 
 export interface LocalStoreOptions {
