@@ -140,6 +140,13 @@
   ::selection { background: hsl(var(--primary) / 0.18); color: hsl(var(--foreground)); }
 }
 
+/* AppFrame owns navigation on every route. Keep legacy route-local triggers
+   out of the visual and accessibility tree while older route markup settles. */
+button[data-testid="button-open-mobile-nav-settings"],
+button[data-testid="button-open-mobile-nav-library"] {
+  display: none;
+}
+
 @layer utilities {
   .hover-elevate::after, .active-elevate::after { border-radius: inherit; }
 }

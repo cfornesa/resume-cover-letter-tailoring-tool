@@ -58,7 +58,8 @@ Use Settings from the sidebar or the `Choose your provider` card.
 | CFG-04 | Reload the page after saving provider settings. Inspect the provider, optional fields, and key field without copying any secret. | Non-secret preferences may be restored. The API key is not restored and the UI asks for a key again before a provider request. | [ ] PASS [ ] FAIL [ ] N/A — |
 | CFG-05 | In browser storage inspection, inspect `draftline-provider-settings`. | The entry contains only non-secret preferences. It has no `apiKey` field and no resume, JD, prompt, or generated content. | [ ] PASS [ ] FAIL [ ] N/A — |
 | CFG-06 | Choose Reset in Settings, then reload. | The provider settings are reset, the transient key is cleared, and the persisted non-secret entry is removed. | [ ] PASS [ ] FAIL [ ] N/A — |
-| CFG-07 | With no key configured, try Parse, Generate resume, Generate cover letter, and ATS analysis when each control is available. | Each action fails locally with an actionable “Add a provider API key in Settings” message; no request is sent. | [ ] PASS [ ] FAIL [ ] N/A — |
+| CFG-07 | With no key configured, inspect the workspace after entering valid local inputs and try Parse, Generate resume, Generate cover letter, and ATS analysis when each control is available. | The workspace visibly says provider setup is required, links to Settings, and keeps each provider-dependent control disabled; no request is sent. Local save/edit actions remain available. | [ ] PASS [ ] FAIL [ ] N/A — |
+| CFG-07a | Save a disposable key in Settings, return to Workspace, then reset it and return again without reloading. | The provider gate opens after saving and closes again after reset; disabled states and the setup notice update reactively. | [ ] PASS [ ] FAIL [ ] N/A — |
 | CFG-08 | For a repeatable no-key pass, start the API with `NODE_ENV=development DRAFTLINE_PROVIDER_FIXTURE=1` and the frontend with `NODE_ENV=development VITE_DRAFTLINE_PROVIDER_FIXTURE=1`. On Workspace, enable **Local provider fixture**. | The development-only control is visible. It sends no API key or provider credential and uses only the local fixture route. | [ ] PASS [ ] FAIL [ ] N/A — |
 | CFG-09 | With the fixture enabled, run Parse, Generate resume, Generate cover letter, and ATS analysis using the **Success** scenario. | All three provider operations complete with deterministic local results that can be saved and inspected without contacting a third party. | [ ] PASS [ ] FAIL [ ] N/A — |
 | CFG-10 | Switch the fixture scenario to **Retryable safe error**, retry each failed operation, then switch to **Malformed response** and retry again. | Retry labels and safe error feedback remain visible; malformed provider output is reduced to the documented safe error without raw response text. | [ ] PASS [ ] FAIL [ ] N/A — |
@@ -206,7 +207,7 @@ available.
 | A11Y-01 | Press Tab from the page start through the main navigation, forms, actions, and footer. | Focus is visible, order is logical, every actionable control is reachable, and no control requires a pointer. | [ ] PASS [ ] FAIL [ ] N/A — |
 | A11Y-02 | Inspect labels for profile, resume, JD, parsed-insight, provider, optional settings, generated-result, and export controls. | Inputs have meaningful accessible names; placeholder text is not the only label. | [ ] PASS [ ] FAIL [ ] N/A — |
 | A11Y-03 | Trigger validation, provider, import, storage, generation, ATS, and export feedback. | Errors are announced as alerts and success/loading changes use status/live-region semantics without trapping focus. | [ ] PASS [ ] FAIL [ ] N/A — |
-| A11Y-04 | Open the mobile menu with its Menu button. Tab repeatedly, use Shift+Tab, press Escape, then reopen and use the close button. | The menu is a modal navigation dialog, focus stays inside while open, Escape/close dismisses it, and focus returns to the opener. | [ ] PASS [ ] FAIL [ ] N/A — |
+| A11Y-04 | On Workspace, Saved library, and Settings, open navigation with the shared upper-right icon button. Tab repeatedly, use Shift+Tab, press Escape, then reopen and use the close button. | The icon has an accessible name and expanded state. The right-side drawer is a modal navigation dialog on smaller screens, focus stays inside while open, Escape/close dismisses it, and focus returns to the opener. On desktop, the right-side sidebar toggles without an overlay. | [ ] PASS [ ] FAIL [ ] N/A — |
 | A11Y-05 | Open the ATS export dialog. Tab through the gap list, checkbox, cancel, and confirm controls; try confirm before checking the box. | Dialog focus is contained, the title/description are announced, cancel works, and confirm is disabled until acknowledgment. | [ ] PASS [ ] FAIL [ ] N/A — |
 | A11Y-06 | Zoom the browser to 200% and review the core workflow. | Content and controls remain usable without clipped text or an interaction that depends on hover. | [ ] PASS [ ] FAIL [ ] N/A — |
 
@@ -217,14 +218,16 @@ in [`responsive-checklist.md`](responsive-checklist.md).
 
 | Profile | Viewport | Required observations | Result / evidence |
 | --- | --- | --- | --- |
-| Phone | 390 × 844 | Single-column content, reachable Menu, stacked actions, no horizontal page scroll. | [ ] PASS [ ] FAIL [ ] N/A — |
+| Phone | 390 × 844 | Single-column content, reachable upper-right menu icon, stacked actions, no horizontal page scroll. | [ ] PASS [ ] FAIL [ ] N/A — |
 | Narrow phone | 320 × 740 | Same as phone; long keywords, errors, dialogs, and buttons wrap or scroll internally without clipping. | [ ] PASS [ ] FAIL [ ] N/A — |
-| Tablet | 768 × 1024 | Single-column workspace, reachable mobile navigation, wrapped controls, readable history/library rows. | [ ] PASS [ ] FAIL [ ] N/A — |
-| Desktop | 1440 × 1000 | Persistent sidebar, two-column workspace, full action groups, and sidebar available while main content scrolls. | [ ] PASS [ ] FAIL [ ] N/A — |
+| Tablet | 768 × 1024 | Single-column workspace, reachable upper-right menu icon, wrapped controls, readable history/library rows. | [ ] PASS [ ] FAIL [ ] N/A — |
+| Desktop | 1440 × 1000 | Right-aligned persistent sidebar, two-column workspace, full action groups, and sidebar available while main content scrolls. | [ ] PASS [ ] FAIL [ ] N/A — |
 
 At every size, check Settings, Saved library, the critical-gap dialog, long
 generated text, long keyword lists, provider errors, and empty states. Nothing
-should widen the page or make a required action unreachable.
+should widen the page or make a required action unreachable. From the workspace,
+choose a saved resume, verify that the selected text is loaded only after the
+explicit Use saved resume action, and confirm before replacing unsaved edits.
 
 ## 10. Explicit non-goals and release sign-off
 

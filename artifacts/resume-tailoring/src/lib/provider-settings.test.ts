@@ -105,6 +105,27 @@ test("rejects invalid settings before writing and supports reset", () => {
   assert.equal(store.getTransientProviderRequestSettings(), undefined);
 });
 
+test("notifies subscribers when transient provider access changes", () => {
+  const store = createProviderSettingsStore(new MemoryStorage());
+  const snapshots: Array<{ hasApiKey: boolean; provider: string }> = [];
+  const unsubscribe = store.subscribe((snapshot) => {
+    snapshots.push({
+      hasApiKey: snapshot.hasApiKey,
+      provider: snapshot.provider,
+    });
+  });
+
+  store.save({ provider: "gemini", apiKey: "transient-key" });
+  store.reset();
+  unsubscribe();
+  store.save({ provider: "anthropic", apiKey: "another-transient-key" });
+
+  assert.deepEqual(snapshots, [
+    { hasApiKey: true, provider: "gemini" },
+    { hasApiKey: false, provider: "openai" },
+  ]);
+});
+
 test("masks keys without exposing any key characters", () => {
   assert.equal(maskApiKey("sk-live-123456"), "••••••••");
   assert.equal(maskApiKey(""), "");

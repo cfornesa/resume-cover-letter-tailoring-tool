@@ -3647,6 +3647,22 @@ test("recovers a generated library result after a quota-shaped save failure", as
     await reloadPage(client, sessionId);
     await waitForTestId(client, sessionId, "select-active-profile");
     await installProviderMock(client, sessionId);
+    assert.match(
+      await evaluate(
+        client,
+        sessionId,
+        `document.querySelector('[data-testid="provider-setup-notice"]')?.textContent`,
+      ),
+      /Provider setup is required before parsing a role, generating drafts, or checking ATS fit/,
+    );
+    assert.equal(
+      await evaluate(
+        client,
+        sessionId,
+        `document.querySelector('[data-testid="button-parse-job-description"]')?.disabled`,
+      ),
+      true,
+    );
 
     await clickTestId(client, sessionId, "link-settings");
     await waitForTestId(client, sessionId, "input-api-key");
@@ -8098,6 +8114,14 @@ test("covers generation, ATS recovery, local association, and reload restoration
     await waitForPageText(client, sessionId, "Provider settings saved");
     await clickTestId(client, sessionId, "link-back-workspace");
     await waitForTestId(client, sessionId, "button-parse-job-description");
+    assert.equal(
+      await evaluate(
+        client,
+        sessionId,
+        `document.querySelector('[data-testid="provider-setup-notice"]')`,
+      ),
+      null,
+    );
 
     const activeProfile = await evaluate(
       client,

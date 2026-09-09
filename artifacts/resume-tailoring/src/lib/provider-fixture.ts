@@ -20,6 +20,7 @@ export const providerFixtureAvailable =
 
 let enabled = false;
 let mode: ProviderFixtureMode = "success";
+const listeners = new Set<() => void>();
 
 export function getProviderFixtureSettings():
   | { fixtureMode: ProviderFixtureMode }
@@ -29,6 +30,7 @@ export function getProviderFixtureSettings():
 
 export function setProviderFixtureEnabled(next: boolean): void {
   enabled = providerFixtureAvailable && next;
+  for (const listener of listeners) listener();
 }
 
 export function setProviderFixtureMode(next: ProviderFixtureMode): void {
@@ -37,6 +39,11 @@ export function setProviderFixtureMode(next: ProviderFixtureMode): void {
 
 export function getProviderFixtureMode(): ProviderFixtureMode {
   return mode;
+}
+
+export function subscribeProviderFixture(listener: () => void): () => void {
+  listeners.add(listener);
+  return () => listeners.delete(listener);
 }
 
 export async function requestProviderFixture(

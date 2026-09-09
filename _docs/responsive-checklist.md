@@ -8,10 +8,10 @@ and repeat the checks at each viewport below.
 
 | Profile | Width × height | Expected layout |
 | --- | --- | --- |
-| Phone | 390 × 844 | Single-column content, mobile navigation button, stacked actions |
+| Phone | 390 × 844 | Single-column content, upper-right menu icon, stacked actions |
 | Narrow phone | 320 × 740 | Same as phone; no horizontal page scrolling |
-| Tablet | 768 × 1024 | Single-column workspace, mobile navigation button, wrapped action groups |
-| Desktop | 1440 × 1000 | Persistent sidebar, two-column workspace, full action groups |
+| Tablet | 768 × 1024 | Single-column workspace, upper-right menu icon, wrapped action groups |
+| Desktop | 1440 × 1000 | Right-aligned persistent sidebar, two-column workspace, full action groups |
 
 ## Pass criteria
 
@@ -30,11 +30,19 @@ and repeat the checks at each viewport below.
 - [ ] Export override dialogs and library create/edit/delete dialogs fit inside
   the viewport, scroll internally when content is tall, and keep both actions
   reachable.
-- [ ] The mobile menu opens from workspace, library, and settings, traps Tab
-  focus inside the menu, closes with Escape or its close button, and returns
-  focus to the opener.
-- [ ] On desktop, the sidebar remains available while the long workspace is
-  scrolled.
+- [ ] The shared upper-right menu icon opens the right-side navigation from
+  workspace, library, and settings. On smaller screens it opens a modal
+  right-side drawer with an overlay, traps Tab focus inside the drawer, closes
+  with Escape or its close button, and returns focus to the opener.
+- [ ] On desktop, the right-side navigation remains available while the long
+  workspace is scrolled and closes after route navigation.
+- [ ] Without a provider key or explicitly enabled development fixture, the
+  workspace shows the Settings link and keeps parse, generation, and ATS
+  controls disabled. Saving or resetting Settings updates those controls
+  without a reload.
+- [ ] When saved resumes exist for the active profile, the workspace offers an
+  explicit reuse action. Replacing unsaved text requires confirmation; local
+  save/edit/delete and library restore behavior remain available.
 
 ## Audit record
 

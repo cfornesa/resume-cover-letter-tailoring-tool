@@ -28,6 +28,7 @@ export interface ProviderSettingsStore {
   save(input: ProviderSettingsForm): ProviderSettingsSnapshot;
   reset(): ProviderSettingsSnapshot;
   getTransientProviderRequestSettings(): ProviderSettings | undefined;
+  subscribe(listener: (snapshot: ProviderSettingsSnapshot) => void): () => void;
 }
 
 const DEFAULT_PROVIDER: Provider = "openai";
@@ -93,9 +94,14 @@ export function createProviderSettingsStore(
   let persisted = readPersistedSettings(storage);
   let transientApiKey = "";
   let transientProvider: Provider | undefined;
+  const listeners = new Set<(snapshot: ProviderSettingsSnapshot) => void>();
 
   const load = (): ProviderSettingsSnapshot =>
     toSnapshot(persisted, transientApiKey);
+  const notify = () => {
+    const snapshot = load();
+    for (const listener of listeners) listener(snapshot);
+  };
 
   const save = (input: ProviderSettingsForm): ProviderSettingsSnapshot => {
     const normalized = normalizeProviderSettingsInput(input);
@@ -126,7 +132,9 @@ export function createProviderSettingsStore(
       // current tab still keeps the non-secret settings and transient key.
     }
 
-    return toSnapshot(persisted, transientApiKey);
+    const snapshot = toSnapshot(persisted, transientApiKey);
+    notify();
+    return snapshot;
   };
 
   const reset = (): ProviderSettingsSnapshot => {
@@ -138,7 +146,9 @@ export function createProviderSettingsStore(
     } catch {
       // Resetting the in-memory state remains useful when storage is blocked.
     }
-    return toSnapshot(persisted, transientApiKey);
+    const snapshot = toSnapshot(persisted, transientApiKey);
+    notify();
+    return snapshot;
   };
 
   const getTransientProviderRequestSettings = () => {
@@ -159,6 +169,10 @@ export function createProviderSettingsStore(
     save,
     reset,
     getTransientProviderRequestSettings,
+    subscribe(listener) {
+      listeners.add(listener);
+      return () => listeners.delete(listener);
+    },
   };
 }
 

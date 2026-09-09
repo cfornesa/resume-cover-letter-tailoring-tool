@@ -37,6 +37,7 @@ import {
   type ParseJobDescriptionRequest,
   type ParsedJobDescription,
   type Profile,
+  type Resume,
 } from '@workspace/api-zod';
 import {
   importResumeFile,
@@ -54,7 +55,9 @@ import {
   listJobDescriptions,
   listGenerations,
   listProfiles,
+  listResumes,
   saveWorkspaceDraft,
+  subscribeToLibrary,
   subscribeToWorkspaceDraft,
   updateJobDescription as updateStoredJobDescription,
   updateGeneration,
@@ -81,6 +84,7 @@ import {
   getProviderFixtureSettings,
   providerFixtureAvailable,
   requestProviderFixture,
+  subscribeProviderFixture,
   setProviderFixtureEnabled,
   setProviderFixtureMode,
 } from '@/lib/provider-fixture';
@@ -155,6 +159,10 @@ function Home() {
   const [resume, setResume] = useState('');
   const [resumeId, setResumeId] = useState<string>();
   const [savedResumeText, setSavedResumeText] = useState('');
+  const [savedResumes, setSavedResumes] = useState<Resume[]>([]);
+  const [selectedSavedResumeId, setSelectedSavedResumeId] = useState('');
+  const [resumeSelectionConfirmation, setResumeSelectionConfirmation] =
+    useState<Resume>();
   const [profiles, setProfiles] = useState<Profile[]>([]);
   const [activeProfileId, setActiveProfileId] = useState<string>();
   const [jobDescription, setJobDescription] = useState('');
@@ -208,7 +216,12 @@ function Home() {
   const [fixtureAtsPending, setFixtureAtsPending] = useState<
     Partial<Record<GenerationType, boolean>>
   >({});
-  const [mobileNavOpen, setMobileNavOpen] = useState(false);
+  const [providerAccess, setProviderAccess] = useState(() => ({
+    hasApiKey: Boolean(
+      providerSettingsStore.getTransientProviderRequestSettings(),
+    ),
+    fixtureEnabled: Boolean(getProviderFixtureSettings()),
+  }));
   const resumeRef = useRef<HTMLTextAreaElement>(null);
   const draftHydratedRef = useRef(false);
   const resumeInteractionRef = useRef(false);
@@ -250,6 +263,28 @@ function Home() {
   const persistedDraftVersionRef = useRef(0);
   const persistedDraftRef = useRef<WorkspaceDraft | undefined>(undefined);
   const health = useHealthCheck();
+  const providerReady =
+    providerAccess.hasApiKey || providerAccess.fixtureEnabled;
+
+  useEffect(() => {
+    const refreshProviderAccess = () => {
+      setProviderAccess({
+        hasApiKey: Boolean(
+          providerSettingsStore.getTransientProviderRequestSettings(),
+        ),
+        fixtureEnabled: Boolean(getProviderFixtureSettings()),
+      });
+    };
+    refreshProviderAccess();
+    const unsubscribeSettings = providerSettingsStore.subscribe(
+      refreshProviderAccess,
+    );
+    const unsubscribeFixture = subscribeProviderFixture(refreshProviderAccess);
+    return () => {
+      unsubscribeSettings();
+      unsubscribeFixture();
+    };
+  }, []);
   latestDraftRef.current = {
     profileId: activeProfileId,
     resumeId,
@@ -308,11 +343,12 @@ function Home() {
     let mounted = true;
     void Promise.all([
       getWorkspaceDraft(),
-      listProfiles(),
+        listProfiles(),
+        listResumes(),
       listJobDescriptions(),
       listGenerations(),
     ])
-      .then(async ([draft, nextProfiles, nextJobDescriptions, nextGenerations]) => {
+      .then(async ([draft, nextProfiles, nextResumes, nextJobDescriptions, nextGenerations]) => {
         if (!mounted) return;
         persistedDraftRef.current = draft;
         if (draft && requestedDraftVersionRef.current === 0) {
@@ -331,6 +367,9 @@ function Home() {
             ? draft.profileId
             : nextProfiles[0]?.id;
         setActiveProfileId(profileId);
+        setSavedResumes(
+          nextResumes.filter((resume) => resume.profileId === profileId),
+        );
         const savedResume = draft?.resumeId
           ? await getResume(draft.resumeId)
           : undefined;
@@ -390,6 +429,40 @@ function Home() {
       mounted = false;
     };
   }, []);
+
+  useEffect(() => {
+    if (!activeProfileId) {
+      setSavedResumes([]);
+      setSelectedSavedResumeId('');
+      return;
+    }
+
+    let mounted = true;
+    const refreshSavedResumes = () => {
+      void listResumes(activeProfileId)
+        .then((nextResumes) => {
+          if (!mounted) return;
+          setSavedResumes(nextResumes);
+          setSelectedSavedResumeId((current) =>
+            nextResumes.some((resume) => resume.id === current) ? current : '',
+          );
+        })
+        .catch(() => undefined);
+    };
+    refreshSavedResumes();
+    const unsubscribe = subscribeToLibrary((change) => {
+      if (
+        change.recordType === 'resume' ||
+        (change.recordType === 'profile' && change.id === activeProfileId)
+      ) {
+        refreshSavedResumes();
+      }
+    });
+    return () => {
+      mounted = false;
+      unsubscribe();
+    };
+  }, [activeProfileId]);
 
   const persistWorkspaceDraft = useCallback(
     (
@@ -701,7 +774,7 @@ function Home() {
     const fixtureSettings = getProviderFixtureSettings();
     const providerSettings =
       providerSettingsStore.getTransientProviderRequestSettings();
-    if (!fixtureSettings && !providerSettings) {
+    if (!providerReady) {
       setJobDescriptionFeedback({
         kind: 'error',
         message:
@@ -838,7 +911,7 @@ function Home() {
     const providerSettings =
       providerSettingsStore.getTransientProviderRequestSettings();
     const profile = profiles.find((item) => item.id === activeProfileId);
-    if (!fixtureSettings && !providerSettings) {
+    if (!providerReady) {
       setGenerationFeedback((current) => ({
         ...current,
         [type]: {
@@ -1023,7 +1096,7 @@ function Home() {
     const record = generationRecord(type);
     const generatedContent = generatedDrafts[type]?.trim();
 
-    if (!fixtureSettings && !providerSettings) {
+    if (!providerReady) {
       setAtsFeedback((current) => ({
         ...current,
         [type]: {
@@ -1636,6 +1709,47 @@ function Home() {
       setResumeSaving(false);
     }
   };
+  const useSavedResume = async (saved: Resume, confirmed = false) => {
+    if (!confirmed && resumeDirty && saved.rawText !== resume) {
+      setResumeSelectionConfirmation(saved);
+      return;
+    }
+
+    resumeInteractionRef.current = true;
+    setResumeSelectionConfirmation(undefined);
+    setResume(saved.rawText);
+    setResumeId(saved.id);
+    setSavedResumeText(saved.rawText);
+    setSelectedSavedResumeId(saved.id);
+    setResumeFeedback({
+      kind: 'success',
+      message: `Loaded ${saved.source === 'paste' ? 'saved resume' : 'imported resume'} into the editor.`,
+    });
+    setGeneratedDrafts({});
+    setGenerationFeedback({});
+    setAtsFeedback({});
+    latestDraftRef.current = {
+      profileId: saved.profileId,
+      resumeId: saved.id,
+      jdId: latestDraftRef.current.jdId,
+      resumeText: saved.rawText,
+      jobDescriptionText: latestDraftRef.current.jobDescriptionText,
+    };
+    requestedDraftVersionRef.current += 1;
+    try {
+      await persistWorkspaceDraft({
+        profileId: saved.profileId,
+        resumeId: saved.id,
+        resumeText: saved.rawText,
+      });
+    } catch (caught) {
+      retainStorageRecovery(caught, {
+        category: 'resume',
+        label: 'Retry load saved resume',
+        retry: () => useSavedResume(saved),
+      });
+    }
+  };
   const useNewerTabDraft = () => {
     if (!draftConflict) return;
     void applyDraftSnapshot(draftConflict).catch((error: unknown) => {
@@ -1672,7 +1786,7 @@ function Home() {
       : 'Restoring local draft…';
 
   return (
-    <AppFrame mobileNavOpen={mobileNavOpen} onCloseNav={() => setMobileNavOpen(false)} health={health}>
+    <AppFrame health={health}>
       <div className="relative min-h-full overflow-x-clip">
         <div className="workspace-grid pointer-events-none absolute inset-x-0 top-0 h-[30rem] opacity-60" />
         <main className="relative mx-auto max-w-[1440px] px-5 pb-20 pt-8 sm:px-8 lg:px-12">
@@ -1696,16 +1810,6 @@ function Home() {
                   ? draftStatus
                   : 'Nothing saved yet'}
               </div>
-              <button
-                type="button"
-                data-testid="button-open-mobile-nav"
-                onClick={() => setMobileNavOpen(true)}
-                aria-expanded={mobileNavOpen}
-                aria-controls="mobile-navigation"
-                className="inline-flex h-10 items-center gap-2 rounded-lg border border-border bg-card px-3 text-sm font-semibold text-foreground shadow-sm transition hover:-translate-y-0.5 hover:border-primary/40 lg:hidden"
-              >
-                <Menu className="h-4 w-4" /> Menu
-              </button>
             </div>
           </header>
 
@@ -1728,6 +1832,25 @@ function Home() {
                   ? 'Retrying…'
                   : (storageRetryLabel ?? 'Retry save')}
               </button>
+            </div>
+          )}
+          {!providerReady && (
+            <div
+              role="status"
+              data-testid="provider-setup-notice"
+              className="mt-4 flex flex-wrap items-center justify-between gap-3 rounded-xl border border-accent/30 bg-accent/10 px-4 py-3 text-sm text-foreground"
+            >
+              <span>
+                Provider setup is required before parsing a role, generating
+                drafts, or checking ATS fit.
+              </span>
+              <Link
+                href="/settings"
+                data-testid="link-provider-setup"
+                className="font-semibold text-primary underline underline-offset-4"
+              >
+                Open Settings
+              </Link>
             </div>
           )}
           {draftConflict && (
@@ -1817,6 +1940,91 @@ function Home() {
                   placeholder="Paste your resume or a short profile here…"
                   className="min-h-36 w-full resize-y rounded-xl border border-dashed border-primary/25 bg-background/65 p-4 text-sm leading-6 text-foreground outline-none transition placeholder:text-muted-foreground/70 focus:border-primary/65 focus:ring-4 focus:ring-primary/10"
                 />
+                {savedResumes.length > 0 && (
+                  <div className="mt-3 rounded-xl border border-primary/15 bg-primary/[0.035] p-3">
+                    <div className="flex flex-col gap-3 sm:flex-row sm:items-end">
+                      <label className="min-w-0 flex-1">
+                        <span className="block text-[11px] font-semibold uppercase tracking-[0.14em] text-muted-foreground">
+                          Reuse a saved resume
+                        </span>
+                        <select
+                          value={selectedSavedResumeId}
+                          onChange={(event) => {
+                            setSelectedSavedResumeId(event.target.value);
+                            setResumeSelectionConfirmation(undefined);
+                          }}
+                          data-testid="select-saved-resume"
+                          aria-describedby="saved-resume-help"
+                          className="mt-2 w-full rounded-lg border border-border bg-background px-3 py-2 text-sm font-medium text-foreground outline-none focus:border-primary/60 focus:ring-4 focus:ring-primary/10"
+                        >
+                          <option value="">Choose a saved resume</option>
+                          {savedResumes.map((saved) => (
+                            <option key={saved.id} value={saved.id}>
+                              {saved.source === 'paste'
+                                ? 'Saved resume'
+                                : 'Imported resume'}{' '}
+                              · {saved.rawText.length.toLocaleString()} characters
+                            </option>
+                          ))}
+                        </select>
+                        <span
+                          id="saved-resume-help"
+                          className="mt-1 block text-[11px] leading-5 text-muted-foreground"
+                        >
+                          Loading one replaces the editable text below this
+                          control only after you confirm.
+                        </span>
+                      </label>
+                      <button
+                        type="button"
+                        data-testid="button-use-saved-resume"
+                        disabled={!selectedSavedResumeId || resumeSaving}
+                        onClick={() => {
+                          const saved = savedResumes.find(
+                            (item) => item.id === selectedSavedResumeId,
+                          );
+                          if (saved) void useSavedResume(saved);
+                        }}
+                        className="rounded-lg border border-primary/25 bg-background px-3 py-2 text-xs font-bold text-primary transition hover:border-primary/50 disabled:cursor-not-allowed disabled:opacity-40"
+                      >
+                        Use saved resume
+                      </button>
+                    </div>
+                    {resumeSelectionConfirmation && (
+                      <div
+                        role="alert"
+                        data-testid="saved-resume-confirmation"
+                        className="mt-3 rounded-lg border border-accent/30 bg-accent/10 px-3 py-2 text-xs leading-5 text-foreground"
+                      >
+                        <p>
+                          This will replace unsaved resume text in the editor.
+                        </p>
+                        <div className="mt-2 flex flex-wrap gap-2">
+                          <button
+                            type="button"
+                            data-testid="button-confirm-use-saved-resume"
+                            onClick={() =>
+                              void useSavedResume(
+                                resumeSelectionConfirmation,
+                                true,
+                              )
+                            }
+                            className="rounded-md bg-primary px-3 py-1.5 font-bold text-primary-foreground"
+                          >
+                            Replace with saved resume
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => setResumeSelectionConfirmation(undefined)}
+                            className="rounded-md border border-border bg-background px-3 py-1.5 font-semibold text-muted-foreground"
+                          >
+                            Keep editing
+                          </button>
+                        </div>
+                      </div>
+                    )}
+                  </div>
+                )}
                 <div className="mt-3 rounded-xl border border-border/80 bg-card/45 p-3">
                   <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
                     <div>
@@ -1942,7 +2150,8 @@ function Home() {
                     disabled={
                       realParsePending ||
                       fixtureParsePending ||
-                      !jobDescription.trim()
+                      !jobDescription.trim() ||
+                      !providerReady
                     }
                     data-testid="button-parse-job-description"
                     className="rounded-lg bg-accent px-3 py-2 text-xs font-bold text-accent-foreground transition hover:bg-accent/90 disabled:cursor-not-allowed disabled:opacity-50"
@@ -1992,6 +2201,7 @@ function Home() {
               <OutputCard
                 resumePresent={resume.trim().length > 0}
                 jobPresent={Boolean(jobDescriptionId && parsedJobDescription)}
+                providerReady={providerReady}
                 resumeResult={generatedDrafts.resume}
                 coverLetterResult={generatedDrafts.coverLetter}
                 resumeGeneration={generationRecord('resume')}
@@ -2081,36 +2291,55 @@ type HealthResult = ReturnType<typeof useHealthCheck>;
 
 function AppFrame({
   children,
-  mobileNavOpen,
-  onCloseNav,
+  mobileNavOpen: legacyMobileNavOpen = false,
+  onCloseNav: legacyOnCloseNav,
   health,
 }: {
   children: ReactNode;
-  mobileNavOpen: boolean;
-  onCloseNav: () => void;
+  mobileNavOpen?: boolean;
+  onCloseNav?: () => void;
   health: HealthResult;
 }) {
   const navPanelRef = useRef<HTMLDivElement>(null);
   const navCloseRef = useRef<HTMLButtonElement>(null);
-  const navReturnFocusRef = useRef<HTMLElement | null>(null);
+  const navToggleRef = useRef<HTMLButtonElement>(null);
+  const [location] = useLocation();
+  const [isDesktop, setIsDesktop] = useState(
+    () =>
+      typeof window !== 'undefined' &&
+      window.matchMedia('(min-width: 1024px)').matches,
+  );
+  const [navOpen, setNavOpen] = useState(
+    isDesktop || legacyMobileNavOpen,
+  );
 
   useEffect(() => {
-    if (!mobileNavOpen) {
-      navReturnFocusRef.current?.focus();
-      navReturnFocusRef.current = null;
-      return;
-    }
+    const mediaQuery = window.matchMedia('(min-width: 1024px)');
+    const handleViewportChange = () => {
+      const nextIsDesktop = mediaQuery.matches;
+      setIsDesktop(nextIsDesktop);
+      setNavOpen(nextIsDesktop);
+    };
+    handleViewportChange();
+    mediaQuery.addEventListener?.('change', handleViewportChange);
+    return () =>
+      mediaQuery.removeEventListener?.('change', handleViewportChange);
+  }, []);
 
-    navReturnFocusRef.current =
-      document.activeElement instanceof HTMLElement
-        ? document.activeElement
-        : null;
+  useEffect(() => {
+    setNavOpen(isDesktop || legacyMobileNavOpen);
+  }, [isDesktop, legacyMobileNavOpen, location]);
+
+  useEffect(() => {
+    if (!navOpen || isDesktop) return;
     navCloseRef.current?.focus();
 
     const handleNavigationKeyDown = (event: KeyboardEvent) => {
       if (event.key === 'Escape') {
         event.preventDefault();
-        onCloseNav();
+        setNavOpen(false);
+        legacyOnCloseNav?.();
+        navToggleRef.current?.focus();
         return;
       }
       if (event.key !== 'Tab') return;
@@ -2131,58 +2360,85 @@ function AppFrame({
     };
 
     document.addEventListener('keydown', handleNavigationKeyDown);
-    return () =>
-      document.removeEventListener('keydown', handleNavigationKeyDown);
-  }, [mobileNavOpen, onCloseNav]);
+    return () => document.removeEventListener('keydown', handleNavigationKeyDown);
+  }, [isDesktop, navOpen]);
+
+  const closeNavigation = () => {
+    setNavOpen(false);
+    legacyOnCloseNav?.();
+    navToggleRef.current?.focus();
+  };
 
   return (
     <div className="app-shell flex min-h-[100dvh]">
-      <Sidebar />
-      {mobileNavOpen && (
-        <div
-          id="mobile-navigation"
-          role="dialog"
-          aria-modal="true"
-          aria-labelledby="mobile-navigation-title"
-          data-testid="mobile-nav-dialog"
-          className="fixed inset-0 z-40 bg-foreground/30 backdrop-blur-sm lg:hidden"
-          onClick={onCloseNav}
-        >
-          <div
-            ref={navPanelRef}
-            className="h-full w-[285px] max-w-[calc(100vw-1rem)] shadow-2xl"
-            onClick={(event) => event.stopPropagation()}
-          >
-            <Sidebar
-              mobile
-              onClose={onCloseNav}
-              closeRef={navCloseRef}
-              titleId="mobile-navigation-title"
-            />
-          </div>
-        </div>
-      )}
       <div className="min-w-0 flex-1">
         <div className="flex h-14 items-center justify-between border-b border-border/75 bg-background/80 px-5 backdrop-blur-md lg:px-10">
           <div className="flex items-center gap-2 text-sm font-semibold tracking-tight">
             <span className="h-2 w-2 rounded-full bg-primary" />
             Tailor / workspace
           </div>
-          <HealthIndicator health={health} />
+          <div className="flex items-center gap-4">
+            <HealthIndicator health={health} />
+            <button
+              ref={navToggleRef}
+              type="button"
+              data-testid="button-open-mobile-nav"
+              data-navigation-toggle="true"
+              aria-label={navOpen ? 'Close navigation menu' : 'Open navigation menu'}
+              aria-expanded={navOpen}
+              aria-controls={isDesktop ? 'app-navigation' : 'mobile-navigation'}
+              onClick={() => setNavOpen((current) => !current)}
+              className="inline-flex h-9 w-9 items-center justify-center rounded-lg border border-border bg-card text-foreground shadow-sm transition hover:border-primary/40 hover:text-primary"
+            >
+              <Menu className="h-4 w-4" aria-hidden="true" />
+            </button>
+          </div>
         </div>
         {children}
       </div>
+      {isDesktop && navOpen && <Sidebar />}
+      {!isDesktop && !navOpen && (
+        <Sidebar hiddenOnSmallScreens ariaHidden />
+      )}
+      {!isDesktop && navOpen && (
+        <div
+          id="mobile-navigation"
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="mobile-navigation-title"
+          data-testid="mobile-nav-dialog"
+          className="fixed inset-0 z-40 bg-foreground/30 backdrop-blur-sm"
+          onClick={closeNavigation}
+        >
+          <div
+            ref={navPanelRef}
+            className="ml-auto h-full w-[min(21rem,calc(100vw-1rem))] shadow-2xl"
+            onClick={(event) => event.stopPropagation()}
+          >
+            <Sidebar
+              mobile
+              onClose={closeNavigation}
+              closeRef={navCloseRef}
+              titleId="mobile-navigation-title"
+            />
+          </div>
+        </div>
+      )}
     </div>
   );
 }
 
 function Sidebar({
   mobile = false,
+  hiddenOnSmallScreens = false,
+  ariaHidden = false,
   onClose,
   closeRef,
   titleId,
 }: {
   mobile?: boolean;
+  hiddenOnSmallScreens?: boolean;
+  ariaHidden?: boolean;
   onClose?: () => void;
   closeRef?: React.RefObject<HTMLButtonElement | null>;
   titleId?: string;
@@ -2191,7 +2447,9 @@ function Sidebar({
   return (
     <aside
       aria-label={mobile ? 'Mobile navigation' : 'Primary navigation'}
-      className={`${mobile ? 'flex h-full' : 'hidden lg:sticky lg:top-0 lg:flex lg:h-dvh'} w-[250px] shrink-0 flex-col border-r border-sidebar-border bg-sidebar text-sidebar-foreground`}
+      aria-hidden={ariaHidden || undefined}
+      id={mobile ? undefined : 'app-navigation'}
+      className={`${hiddenOnSmallScreens ? 'hidden' : mobile ? 'flex h-full' : 'sticky top-0 flex h-dvh'} w-[min(19rem,35vw)] min-w-[250px] shrink-0 flex-col border-l border-sidebar-border bg-sidebar text-sidebar-foreground`}
     >
       <div className="flex h-14 items-center justify-between border-b border-sidebar-border px-6">
         {mobile && <h2 id={titleId} className="sr-only">Mobile navigation</h2>}
@@ -2255,6 +2513,7 @@ function InputCard({ eyebrow, title, description, icon, tone, active, children }
 function OutputCard({
   resumePresent,
   jobPresent,
+  providerReady,
   resumeResult,
   coverLetterResult,
   resumeGeneration,
@@ -2283,6 +2542,7 @@ function OutputCard({
 }: {
   resumePresent: boolean;
   jobPresent: boolean;
+  providerReady: boolean;
   resumeResult?: string;
   coverLetterResult?: string;
   resumeGeneration?: Generation;
@@ -2480,6 +2740,7 @@ function OutputCard({
             type={type}
             result={result}
             generation={generation}
+            providerReady={providerReady}
             feedback={atsFeedback}
             loading={atsLoading}
             cancelable={atsCancelable}
@@ -2505,13 +2766,15 @@ function OutputCard({
         <div className="mt-4">
           <p className="text-xs leading-5 text-primary-foreground/65">
             {foundationReady
-              ? `Use your saved inputs to create a ${type === 'resume' ? 'role-focused resume' : 'role-specific letter'}.`
+              ? providerReady
+                ? `Use your saved inputs to create a ${type === 'resume' ? 'role-focused resume' : 'role-specific letter'}.`
+                : 'Open Settings to connect a provider before starting this draft.'
               : 'Add a profile, resume, and parsed job description first.'}
           </p>
           <button
             type="button"
             onClick={() => void onGenerate(type)}
-            disabled={!foundationReady || loading}
+            disabled={!foundationReady || !providerReady || loading}
             aria-busy={loading}
             data-testid={`button-generate-${type}`}
             className="mt-4 inline-flex items-center gap-2 rounded-lg bg-primary-foreground px-3 py-2.5 text-xs font-bold text-primary transition hover:bg-primary-foreground/90 disabled:cursor-not-allowed disabled:opacity-45"
@@ -2637,6 +2900,7 @@ function AtsReportPanel({
   type,
   result,
   generation,
+  providerReady,
   feedback,
   loading,
   cancelable,
@@ -2646,6 +2910,7 @@ function AtsReportPanel({
   type: GenerationType;
   result: string;
   generation?: Generation;
+  providerReady: boolean;
   feedback?: { kind: 'success' | 'error'; message: string };
   loading: boolean;
   cancelable: boolean;
@@ -2699,7 +2964,7 @@ function AtsReportPanel({
           <button
             type="button"
             onClick={onAnalyze}
-            disabled={loading}
+              disabled={loading || !providerReady}
             aria-busy={loading}
             data-testid={`button-analyze-ats-${type}`}
             className="mt-3 inline-flex items-center gap-2 rounded-lg border border-primary-foreground/25 px-3 py-2 text-xs font-bold text-primary-foreground transition hover:bg-primary-foreground/10 disabled:cursor-not-allowed disabled:opacity-50"
