@@ -10281,9 +10281,49 @@ test("covers generation, ATS recovery, local association, and reload restoration
       "ats-panel-coverLetter",
       "Saved locally",
     );
+    const editedCoverLetterAfterReload =
+      "Final edited cover letter after reload";
+    await setControlValue(
+      client,
+      sessionId,
+      "textarea-generated-coverLetter",
+      editedCoverLetterAfterReload,
+    );
+    await clickTestId(client, sessionId, "button-save-generated-coverLetter");
+    await waitForTestIdText(
+      client,
+      sessionId,
+      "generation-feedback-coverLetter",
+      "edits were saved",
+    );
+    const persistedCoverLetterAfterEdit = await evaluate(
+      client,
+      sessionId,
+      `import("/src/lib/indexed-db.ts").then(async ({ createLocalStore }) =>
+        (await createLocalStore().listGenerations()).find(
+          ({ type }) => type === "coverLetter",
+        )
+      )`,
+    );
+    assert.equal(
+      persistedCoverLetterAfterEdit?.content,
+      editedCoverLetterAfterReload,
+      "saving a restored cover letter must update its persisted generation record",
+    );
     const restoredMarkup = await readPageMarkup(client, sessionId);
     assert.equal(restoredMarkup.includes(TEST_API_KEY), false);
     assert.equal(restoredMarkup.includes(RAW_UPSTREAM_PAYLOAD), false);
+
+    await reloadPage(client, sessionId, {
+      resumeText: "Alex Candidate\nFrontend Engineer\nTypeScript and React",
+      jobDescriptionText: jobDescription,
+    });
+    await waitForTestId(client, sessionId, "textarea-generated-coverLetter");
+    assert.equal(
+      await readGeneratedValue(client, sessionId, "coverLetter"),
+      editedCoverLetterAfterReload,
+      "saved cover-letter edits must remain visible after a full-page reload",
+    );
 
     // The provider key and page mock are intentionally tab-memory state, so a
     // real reload clears both. Restore them before exercising fresh ATS
@@ -10296,6 +10336,14 @@ test("covers generation, ATS recovery, local association, and reload restoration
     await waitForPageText(client, sessionId, "Provider settings saved");
     await clickTestId(client, sessionId, "link-back-workspace");
     await waitForTestId(client, sessionId, "button-export-resume-markdown");
+    await clickTestId(client, sessionId, "button-analyze-ats-coverLetter");
+    await waitForTestId(client, sessionId, "ats-report");
+    await waitForTestIdText(
+      client,
+      sessionId,
+      "ats-feedback-coverLetter",
+      "analysis saved",
+    );
 
     // Intercept the browser save picker rather than the network. This keeps
     // export assertions deterministic and proves that all three formats are
@@ -10362,15 +10410,19 @@ test("covers generation, ATS recovery, local association, and reload restoration
         assert.match(file.filename, /^[a-z0-9-]+\.(markdown|md|pdf|docx)$/);
         const bytes = Buffer.from(file.bytes);
         const body = bytes.toString("utf8");
+        const expectedExportContent =
+          type === "resume"
+            ? /Edited generated/
+            : /Final edited cover letter after reload/;
         if (format === "markdown") {
           assert.equal(file.mimeType, "text/markdown;charset=utf-8");
           assert.match(body, /^# (Tailored Resume|Cover Letter)\n\n/);
-          assert.match(body, /Edited generated/);
+          assert.match(body, expectedExportContent);
           assert.equal(body.endsWith("\n"), true);
         } else if (format === "pdf") {
           assert.equal(file.mimeType, "application/pdf");
           assert.equal(body.startsWith("%PDF-1.4"), true);
-          assert.match(body, /Edited generated/);
+          assert.match(body, expectedExportContent);
           assert.match(body, /\/Type \/Catalog/);
           assert.match(body, /\/Type \/Pages/);
           assert.match(body, /xref/);
@@ -10387,7 +10439,7 @@ test("covers generation, ATS recovery, local association, and reload restoration
           assert.match(body, /PK\u0001\u0002/);
           assert.match(body, /PK\u0005\u0006/);
           assert.match(body, /word\/document\.xml/);
-          assert.match(body, /Edited generated/);
+          assert.match(body, expectedExportContent);
         }
       }
     }
@@ -10522,6 +10574,13 @@ test("covers generation, ATS recovery, local association, and reload restoration
       "generation-feedback-resume",
       "edits were saved",
     );
+    await clickTestId(client, sessionId, "button-analyze-ats-resume");
+    await waitForTestIdText(
+      client,
+      sessionId,
+      "ats-feedback-resume",
+      "analysis saved",
+    );
 
     for (const format of exportFormats) {
       await clearDownloadedFiles(client, sessionId);
@@ -10570,6 +10629,13 @@ test("covers generation, ATS recovery, local association, and reload restoration
       sessionId,
       "generation-feedback-coverLetter",
       "edits were saved",
+    );
+    await clickTestId(client, sessionId, "button-analyze-ats-coverLetter");
+    await waitForTestIdText(
+      client,
+      sessionId,
+      "ats-feedback-coverLetter",
+      "analysis saved",
     );
     for (const format of exportFormats) {
       await clearDownloadedFiles(client, sessionId);
