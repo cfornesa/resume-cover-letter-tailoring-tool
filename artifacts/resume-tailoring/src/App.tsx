@@ -1785,6 +1785,38 @@ function Home() {
       ? 'Draft saved in this browser'
       : 'Restoring local draft…';
 
+  if (!draftHydrated) {
+    return (
+      <AppFrame health={health}>
+        <main className="relative mx-auto flex min-h-[calc(100vh-4rem)] max-w-[1440px] items-center justify-center px-5 py-16 sm:px-8 lg:px-12">
+          <section
+            role="status"
+            aria-live="polite"
+            aria-busy="true"
+            data-testid="workspace-restoring"
+            className="w-full max-w-xl rounded-2xl border border-border bg-card/85 p-8 text-center shadow-[var(--shadow-soft)] sm:p-10"
+          >
+            <div
+              aria-hidden="true"
+              className="mx-auto flex h-12 w-12 items-center justify-center rounded-full bg-primary/10"
+            >
+              <Clock3 className="h-5 w-5 animate-pulse text-primary" />
+            </div>
+            <p className="label-caps mt-5">Workspace</p>
+            <h1 className="mt-2 font-serif text-3xl font-semibold tracking-[-0.03em]">
+              Restoring your saved work
+            </h1>
+            <p className="mx-auto mt-3 max-w-md text-sm leading-6 text-muted-foreground">
+              Your resume, job description, and generated drafts are loading
+              from this browser. Editing will be available as soon as they are
+              ready.
+            </p>
+          </section>
+        </main>
+      </AppFrame>
+    );
+  }
+
   return (
     <AppFrame health={health}>
       <div className="relative min-h-full overflow-x-clip">

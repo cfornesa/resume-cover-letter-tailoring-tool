@@ -8,3 +8,8 @@ Browser smoke tests must wait for a restored value or an explicit mounted-state 
 **Why:** The workspace intentionally hydrates saved drafts asynchronously, so DOM presence is not proof that React state or persistence-backed controls are ready.
 
 **How to apply:** After reloads or client-side navigation, wait for the expected textarea values before asserting or exporting. On a fresh page, wait for a state-specific rendered marker before dispatching synthetic input or clicking controls.
+
+When checking a transient restore marker over the browser protocol, capture its
+status and the absence of editable controls in one evaluation. Separate
+round-trips can allow hydration to finish between assertions and make a valid
+intermediate state look flaky.

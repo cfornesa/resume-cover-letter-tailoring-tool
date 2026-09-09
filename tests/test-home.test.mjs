@@ -3408,6 +3408,52 @@ function storageFailureDocumentScript(kind) {
   })()`;
 }
 
+const workspaceHydrationDelayDocumentScript = `(() => {
+  const realTransaction = IDBDatabase.prototype.transaction;
+  window.__workspaceHydrationTest = {
+    mode: sessionStorage.getItem("workspace-hydration-mode") ?? "success",
+    pending: [],
+    release() {
+      this.mode = "success";
+      sessionStorage.removeItem("workspace-hydration-mode");
+      const pending = this.pending.splice(0);
+      for (const callback of pending) callback();
+    },
+  };
+  IDBDatabase.prototype.transaction = function (...args) {
+    const mode = args[1] ?? "readonly";
+    const transaction = realTransaction.apply(this, args);
+    if (
+      mode !== "readonly" ||
+      window.__workspaceHydrationTest.mode !== "delay"
+    ) {
+      return transaction;
+    }
+
+    let oncomplete;
+    const proxy = new Proxy(transaction, {
+      get(target, property) {
+        if (property === "oncomplete") return oncomplete;
+        const value = Reflect.get(target, property, target);
+        return typeof value === "function" ? value.bind(target) : value;
+      },
+      set(target, property, value) {
+        if (property === "oncomplete") {
+          oncomplete = value;
+          target.oncomplete = (event) => {
+            window.__workspaceHydrationTest.pending.push(() =>
+              value?.(event),
+            );
+          };
+          return true;
+        }
+        return Reflect.set(target, property, value);
+      },
+    });
+    return proxy;
+  };
+})()`;
+
 const storageRetryControllerDocumentScript = `(() => {
   const realTransaction = IDBDatabase.prototype.transaction;
   window.__storageRetryTest = {
@@ -3628,6 +3674,118 @@ test("gives a safe recovery step when IndexedDB is unavailable", async () => {
     rawDetail: "IndexedDB unsupported implementation detail",
     profilePrefix: "unavailable-storage-browser",
   });
+});
+
+test("shows a restoring state before saved workspace interactions are available", async () => {
+  const appPort = await getFreePort();
+  const appProcess = spawn(
+    "pnpm",
+    ["--filter", "@workspace/resume-tailoring", "run", "dev"],
+    {
+      env: {
+        ...process.env,
+        BASE_PATH: "/",
+        PORT: String(appPort),
+        NODE_ENV: "test",
+      },
+      detached: true,
+      stdio: "ignore",
+    },
+  );
+  const browserProfile = await mkdtemp(
+    join(tmpdir(), "workspace-restoring-browser-"),
+  );
+  let browser;
+  let client;
+  let sessionId;
+
+  try {
+    const appUrl = `http://127.0.0.1:${appPort}/`;
+    await waitForHttp(appUrl);
+    ({ browser, client, sessionId } = await launchBrowser(
+      appUrl,
+      browserProfile,
+      workspaceHydrationDelayDocumentScript,
+    ));
+
+    await seedGenerationFailureWorkspace(client, sessionId);
+    await reloadPage(client, sessionId);
+    await waitForTextareas(client, sessionId, {
+      resume: `Alex Candidate\nFrontend Engineer\n${PRIVATE_BROWSER_INPUT}`,
+      jobDescription: `Senior platform engineer ${PRIVATE_BROWSER_INPUT}`,
+    });
+    await evaluate(
+      client,
+      sessionId,
+      `window.__workspaceHydrationTest.mode = "delay"; true`,
+    );
+
+    await clickTestId(client, sessionId, "link-settings");
+    await waitForTestId(client, sessionId, "input-api-key");
+    await clickTestId(client, sessionId, "link-back-workspace");
+    const restoringState = await evaluate(
+      client,
+      sessionId,
+      `new Promise((resolve, reject) => {
+        const deadline = Date.now() + 5_000;
+        const check = () => {
+          const restoring = document.querySelector('[data-testid="workspace-restoring"]');
+          if (restoring) {
+            resolve({
+              busy: restoring.getAttribute("aria-busy"),
+              resumeInput: Boolean(document.querySelector('[data-testid="textarea-resume"]')),
+              generationAction: Boolean(document.querySelector('[data-testid="button-generate-resume"]')),
+            });
+            return;
+          }
+          if (Date.now() >= deadline) {
+            reject(new Error("Timed out waiting for workspace restoring state."));
+            return;
+          }
+          setTimeout(check, 20);
+        };
+        check();
+      })`,
+    );
+    assert.deepEqual(restoringState, {
+      busy: "true",
+      resumeInput: false,
+      generationAction: false,
+    });
+
+    await evaluate(
+      client,
+      sessionId,
+      `window.__workspaceHydrationTest.release(); true`,
+    );
+    await waitForMissingTestId(client, sessionId, "workspace-restoring");
+    await waitForTextareas(client, sessionId, {
+      resume: `Alex Candidate\nFrontend Engineer\n${PRIVATE_BROWSER_INPUT}`,
+      jobDescription: `Senior platform engineer ${PRIVATE_BROWSER_INPUT}`,
+    });
+    await waitForTestId(client, sessionId, "textarea-generated-resume");
+    assert.equal(
+      await readGeneratedValue(client, sessionId, "resume"),
+      `Tailored resume ${PRIVATE_GENERATED_CONTENT}`,
+    );
+
+    const editedResume = `Restored resume edited after hydration ${PRIVATE_BROWSER_INPUT}`;
+    await setTextarea(client, sessionId, "textarea-resume", editedResume);
+    await waitForWorkspaceDraft(client, sessionId, {
+      resumeText: editedResume,
+      jobDescriptionText: `Senior platform engineer ${PRIVATE_BROWSER_INPUT}`,
+    });
+  } finally {
+    await client?.close();
+    await stopProcess(browser);
+    await stopProcess(appProcess);
+    await rm(browserProfile, {
+      recursive: true,
+      force: true,
+      maxRetries: 10,
+      retryDelay: 100,
+    });
+  }
 });
 
 test("recovers a generated library result after a quota-shaped save failure", async () => {
