@@ -6287,6 +6287,220 @@ test("rejects stale saved cover-letter edits across open tabs", async () => {
   }
 });
 
+test("rejects stale ATS saves across open tabs", async () => {
+  const appPort = await getFreePort();
+  const appProcess = spawn(
+    "pnpm",
+    ["--filter", "@workspace/resume-tailoring", "run", "dev"],
+    {
+      env: {
+        ...process.env,
+        BASE_PATH: "/",
+        PORT: String(appPort),
+        NODE_ENV: "test",
+      },
+      detached: true,
+      stdio: "ignore",
+    },
+  );
+  const browserProfile = await mkdtemp(
+    join(tmpdir(), "ats-generation-conflict-browser-"),
+  );
+  let browser;
+  let client;
+  let firstSessionId;
+  let secondSessionId;
+
+  try {
+    const appUrl = `http://127.0.0.1:${appPort}/`;
+    await waitForHttp(appUrl);
+    ({ browser, client, sessionId: firstSessionId } = await launchBrowser(
+      appUrl,
+      browserProfile,
+    ));
+
+    const generatedRecord = await evaluate(
+      client,
+      firstSessionId,
+      `import("/src/lib/indexed-db.ts").then(async ({ createLocalStore }) => {
+        const store = createLocalStore();
+        const profile = await store.createProfile({
+          name: "Alex Candidate",
+          skills: ["TypeScript"],
+          workHistory: [],
+          achievements: [],
+          education: [],
+        });
+        const resume = await store.createResume({
+          profileId: profile.id,
+          rawText: "Alex Candidate\\nFrontend Engineer",
+          source: "paste",
+        });
+        const job = await store.createJobDescription({
+          jdText: "Senior platform engineer",
+          parsedResult: {
+            requiredKeywords: ["TypeScript"],
+            preferredKeywords: [],
+            industry: "Technology",
+            seniorityLevel: "Senior",
+          },
+        });
+        const generation = await store.createGeneration({
+          profileId: profile.id,
+          jdId: job.id,
+          type: "resume",
+          content: "Original saved resume",
+          atsReport: {
+            matchScore: 61,
+            missingCritical: ["Original critical"],
+            missingPreferred: [],
+            inferredIndustryGaps: [],
+          },
+        });
+        await store.saveWorkspaceDraft({
+          profileId: profile.id,
+          resumeId: resume.id,
+          jdId: job.id,
+          resumeText: resume.rawText,
+          jobDescriptionText: job.jdText,
+        });
+        return { generationId: generation.id };
+      })`,
+    );
+
+    await reloadPage(client, firstSessionId, {
+      resumeText: "Alex Candidate\nFrontend Engineer",
+      jobDescriptionText: "Senior platform engineer",
+    });
+    await waitForTestId(client, firstSessionId, "textarea-generated-resume");
+
+    ({ sessionId: secondSessionId } = await openBrowserTab(client, appUrl));
+    await waitForTestId(client, secondSessionId, "textarea-generated-resume");
+    assert.equal(
+      await readGeneratedValue(client, secondSessionId, "resume"),
+      "Original saved resume",
+    );
+
+    await installProviderMock(client, firstSessionId);
+    await installProviderMock(client, secondSessionId);
+    for (const sessionId of [firstSessionId, secondSessionId]) {
+      await evaluate(
+        client,
+        sessionId,
+        `import("/src/lib/provider-settings.ts").then(({ providerSettingsStore }) => {
+          providerSettingsStore.save({
+            provider: "openai",
+            apiKey: ${JSON.stringify(TEST_API_KEY)},
+          });
+          return true;
+        })`,
+      );
+    }
+
+    // Keep the second tab's request on the original record while the first
+    // tab commits a newer content/report pair.
+    await setProviderMockModes(client, secondSessionId, {
+      atsMode: "loading",
+      atsMissingCritical: ["Stale ATS report"],
+    });
+    await waitForEnabledTestId(
+      client,
+      secondSessionId,
+      "button-analyze-ats-resume",
+    );
+    await clickTestId(client, secondSessionId, "button-analyze-ats-resume");
+    await waitForTestIdText(
+      client,
+      secondSessionId,
+      "button-analyze-ats-resume",
+      "Analyzing…",
+    );
+
+    const newerContent = "Newer resume saved from the first tab";
+    await setControlValue(
+      client,
+      firstSessionId,
+      "textarea-generated-resume",
+      newerContent,
+    );
+    await clickTestId(
+      client,
+      firstSessionId,
+      "button-save-generated-resume",
+    );
+    await waitForTestIdText(
+      client,
+      firstSessionId,
+      "generation-feedback-resume",
+      "Your edits were saved locally.",
+    );
+
+    await setProviderMockModes(client, firstSessionId, {
+      atsMissingCritical: ["Newer ATS report"],
+    });
+    await waitForEnabledTestId(
+      client,
+      firstSessionId,
+      "button-analyze-ats-resume",
+    );
+    await clickTestId(client, firstSessionId, "button-analyze-ats-resume");
+    await waitForTestIdText(
+      client,
+      firstSessionId,
+      "ats-feedback-resume",
+      "analysis saved",
+    );
+
+    await releaseDelayedAts(client, secondSessionId);
+    await waitForTestIdText(
+      client,
+      secondSessionId,
+      "ats-feedback-resume",
+      "This saved result changed in another browser tab. Review the latest version before saving ATS analysis again.",
+    );
+
+    const persistedGeneration = await evaluate(
+      client,
+      secondSessionId,
+      `import("/src/lib/indexed-db.ts").then(async ({ createLocalStore }) => {
+        const generation = await createLocalStore().getGeneration(${JSON.stringify(
+          generatedRecord.generationId,
+        )});
+        return {
+          content: generation?.content,
+          report: generation?.atsReport
+            ? {
+                matchScore: generation.atsReport.matchScore,
+                missingCritical: generation.atsReport.missingCritical,
+              }
+            : null,
+        };
+      })`,
+    );
+    assert.deepEqual(
+      persistedGeneration,
+      {
+        content: newerContent,
+        report: {
+          matchScore: 87,
+          missingCritical: ["Newer ATS report"],
+        },
+      },
+      "the stale ATS save must not replace the newer content or ATS report",
+    );
+  } finally {
+    await client?.close();
+    await stopProcess(browser);
+    await stopProcess(appProcess);
+    await rm(browserProfile, {
+      recursive: true,
+      force: true,
+      maxRetries: 10,
+      retryDelay: 100,
+    });
+  }
+});
+
 test("removes profile and job-description cascades from every open library tab", async () => {
   const appPort = await getFreePort();
   const appProcess = spawn(
