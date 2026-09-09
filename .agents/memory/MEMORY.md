@@ -11,6 +11,7 @@
 - [Related-record restoration](related-record-restoration.md) — restore generated records only after validating required parent records in one transaction.
 - [Production guard privacy](production-guard-privacy.md) — CI fixture checks should expose only safe stage labels, never build, source, or provider output.
 - [Production guard process cleanup](production-guard-process-cleanup.md) — signal-terminated Node children can keep exitCode null; cleanup must also inspect signalCode.
+- [Production error marker](production-error-marker.md) — sanitize allowed errors in the production hook so the safe marker survives without leaking logger details.
 - [Mounted history smoke tests](mounted-history-smoke.md) — reload the mounted route after browser back/forward before asserting SPA content in headless Chromium.
 - [Mounted browser module imports](mounted-browser-module-paths.md) — browser smoke imports must include the Vite base prefix when seeding mounted IndexedDB state.
 - [Browser provider-error privacy](browser-provider-error-privacy.md) — assert sanitized error feedback separately from visible source editors that intentionally retain submitted text.

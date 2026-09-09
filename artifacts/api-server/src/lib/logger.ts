@@ -105,6 +105,9 @@ function productionLogMethod(
       SAFE_PRODUCTION_LOG_FIELDS.has(key),
     ),
   );
+  if ("err" in safeFields) {
+    safeFields.err = errorLogSerializer(safeFields.err);
+  }
   method.apply(this, [safeFields, ...rest] as Parameters<LogFn>);
 }
 
@@ -124,7 +127,6 @@ export function createLogger(options: LoggerOptions = {}): Logger {
         "req.headers['x-api-key']",
         "req.headers['x-goog-api-key']",
         "res.headers['set-cookie']",
-        "err",
       ],
       serializers: {
         err: errorLogSerializer,

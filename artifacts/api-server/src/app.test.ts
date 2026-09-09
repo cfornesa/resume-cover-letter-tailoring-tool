@@ -1511,6 +1511,45 @@ test("production JSON logs keep provider, parser, and non-Error failures private
   );
 });
 
+test("production JSON logs keep startup listen failures private", () => {
+  const logOutput = new PassThrough();
+  const logLines: string[] = [];
+  logOutput.on("data", (chunk: Buffer) => {
+    logLines.push(chunk.toString());
+  });
+
+  const productionLogger = createLogger({
+    production: true,
+    destination: logOutput as unknown as pino.DestinationStream,
+  });
+  const providerCredential = "startup-private-provider-credential";
+  const listenFailure = new Error(
+    `listen EADDRINUSE: provider=${providerCredential}`,
+  );
+
+  productionLogger.error(
+    {
+      err: listenFailure,
+      port: 43127,
+      providerCredential,
+    },
+    "Error listening on port",
+  );
+  productionLogger.flush();
+
+  const serializedLog = logLines.join("");
+  assert.doesNotMatch(
+    serializedLog,
+    /EADDRINUSE|startup-private-provider-credential/,
+  );
+
+  const entry = JSON.parse(serializedLog.trim()) as Record<string, unknown>;
+  assert.equal(entry.msg, "Error listening on port");
+  assert.equal(entry.port, 43127);
+  assert.deepEqual(entry.err, { type: "request_error" });
+  assert.equal("providerCredential" in entry, false);
+});
+
 test("production logger keeps top-level diagnostics private", () => {
   const logOutput = new PassThrough();
   const logLines: string[] = [];
