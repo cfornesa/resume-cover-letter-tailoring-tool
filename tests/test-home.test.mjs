@@ -9133,6 +9133,29 @@ test("closes provider-gated actions after reset and reload", async () => {
       "ats-feedback-resume",
       "saved with this draft",
     );
+    const libraryRecordIdsBeforeReset = await evaluate(
+      client,
+      sessionId,
+      `import("/src/lib/indexed-db.ts").then(async ({ createLocalStore }) => {
+        const store = createLocalStore();
+        const [profiles, resumes, jobs, generations] = await Promise.all([
+          store.listProfiles(),
+          store.listResumes(),
+          store.listJobDescriptions(),
+          store.listGenerations(),
+        ]);
+        return {
+          profiles: profiles.map(({ id }) => id).sort(),
+          resumes: resumes.map(({ id }) => id).sort(),
+          jobs: jobs.map(({ id }) => id).sort(),
+          generations: generations.map(({ id }) => id).sort(),
+        };
+      })`,
+    );
+    assert.ok(libraryRecordIdsBeforeReset.profiles.length > 0);
+    assert.ok(libraryRecordIdsBeforeReset.resumes.length > 0);
+    assert.ok(libraryRecordIdsBeforeReset.jobs.length > 0);
+    assert.ok(libraryRecordIdsBeforeReset.generations.length > 0);
 
     // A reset can also happen while this workspace is still mounted (for
     // example, from another settings surface). Provider-operation feedback
@@ -9216,6 +9239,59 @@ test("closes provider-gated actions after reset and reload", async () => {
       sessionId,
       "resume-feedback",
       "Resume saved locally",
+    );
+    const libraryRecordIdsAfterReload = await evaluate(
+      client,
+      sessionId,
+      `import("/src/lib/indexed-db.ts").then(async ({ createLocalStore }) => {
+        const store = createLocalStore();
+        const [profiles, resumes, jobs, generations] = await Promise.all([
+          store.listProfiles(),
+          store.listResumes(),
+          store.listJobDescriptions(),
+          store.listGenerations(),
+        ]);
+        return {
+          profiles: profiles.map(({ id }) => id).sort(),
+          resumes: resumes.map(({ id }) => id).sort(),
+          jobs: jobs.map(({ id }) => id).sort(),
+          generations: generations.map(({ id }) => id).sort(),
+        };
+      })`,
+    );
+    assert.deepEqual(
+      libraryRecordIdsAfterReload,
+      libraryRecordIdsBeforeReset,
+      "provider reset and reload must preserve every saved library record",
+    );
+
+    // Provider credentials are transient, but the saved library is local
+    // history. Visit every tab after the reload so the browser coverage checks
+    // the user-visible restoration path as well as the IndexedDB records.
+    await clickTestId(client, sessionId, "link-library");
+    await waitForTestId(client, sessionId, "button-new-profile");
+    await waitForTestId(
+      client,
+      sessionId,
+      `button-edit-profile-${libraryRecordIdsAfterReload.profiles[0]}`,
+    );
+    await clickTestId(client, sessionId, "library-tab-resumes");
+    await waitForTestId(
+      client,
+      sessionId,
+      `button-edit-resume-${libraryRecordIdsAfterReload.resumes[0]}`,
+    );
+    await clickTestId(client, sessionId, "library-tab-jobs");
+    await waitForTestId(
+      client,
+      sessionId,
+      `button-use-job-${libraryRecordIdsAfterReload.jobs[0]}`,
+    );
+    await clickTestId(client, sessionId, "library-tab-generations");
+    await waitForTestId(
+      client,
+      sessionId,
+      `button-use-generation-${libraryRecordIdsAfterReload.generations[0]}`,
     );
 
     const pageMarkup = await readPageMarkup(client, sessionId);
