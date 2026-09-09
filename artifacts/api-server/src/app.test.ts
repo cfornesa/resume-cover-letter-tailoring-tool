@@ -772,7 +772,7 @@ test("keeps Unicode request text and raw provider payloads out of direct API fai
   );
 });
 
-test("keeps every direct multilingual provider failure private and normalized", async () => {
+test("keeps every direct multilingual provider failure private and normalized across providers", async () => {
   const privateValues = {
     jobDescription: "岗位描述 приватный النص الوظيفي",
     resume: "履歴書 résumé приватное резюме",
@@ -796,36 +796,6 @@ test("keeps every direct multilingual provider failure private and normalized", 
     industry: "Technology",
     seniorityLevel: "Senior",
   };
-  const requests = [
-    {
-      operation: "parse-jd",
-      body: {
-        jdText: privateValues.jobDescription,
-        provider: "openai",
-        apiKey: privateValues.credential,
-      },
-    },
-    {
-      operation: "generate",
-      body: {
-        type: "resume",
-        profile,
-        resumeText: privateValues.resume,
-        parsedJD,
-        provider: "openai",
-        apiKey: privateValues.credential,
-      },
-    },
-    {
-      operation: "ats-check",
-      body: {
-        generatedContent: privateValues.generatedDraft,
-        parsedJD,
-        provider: "openai",
-        apiKey: privateValues.credential,
-      },
-    },
-  ] as const;
   const failures = [
     {
       code: "timeout" as const,
@@ -858,22 +828,27 @@ test("keeps every direct multilingual provider failure private and normalized", 
       message: "The provider returned an invalid response.",
     },
   ];
-  let failureCode = failures[0].code;
-  const adapter = {
-    provider: "openai" as const,
-    parseJobDescription: () => runFailure(),
-    generate: () => runFailure(),
-    checkAts: () => runFailure(),
-  };
+  type FailureCode = (typeof failures)[number]["code"];
+  const providers = [
+    "openai",
+    "anthropic",
+    "gemini",
+    "mistral",
+    "opencode-go",
+  ] as const;
+  type SupportedProvider = (typeof providers)[number];
+  let failureCode: FailureCode = failures[0].code;
 
-  function runFailure(): unknown {
+  function runFailure(provider: SupportedProvider): unknown {
     if (failureCode === "malformed_response") {
-      return { invalidResponse: privateValues.providerPayload };
+      return {
+        invalidResponse: `${provider}-${privateValues.providerPayload}`,
+      };
     }
 
     throw {
       ...providerError(
-        "openai",
+        provider,
         failureCode,
         failureCode === "timeout" || failureCode === "rate_limited",
       ),
@@ -881,41 +856,81 @@ test("keeps every direct multilingual provider failure private and normalized", 
     };
   }
 
+  const adapters = providers.map((provider) => ({
+    provider,
+    parseJobDescription: () => runFailure(provider),
+    generate: () => runFailure(provider),
+    checkAts: () => runFailure(provider),
+  }));
+
   await withServer(
     createServer(
-      createApp(createProductRouter(new ProviderAdapterRegistry([adapter]))),
+      createApp(createProductRouter(new ProviderAdapterRegistry(adapters))),
     ),
     async (baseUrl) => {
-      for (const failure of failures) {
-        failureCode = failure.code;
-
-        for (const request of requests) {
-          const requestId = `multilingual-provider-${failure.code}-${request.operation}`;
-          const response = await post(
-            baseUrl,
-            `/api/${request.operation}`,
-            JSON.stringify(request.body),
-            { "x-request-id": requestId },
-          );
-
-          assert.equal(
-            response.status,
-            failure.status,
-            `${request.operation} ${failure.code} should keep its documented status`,
-          );
-          assert.deepEqual(JSON.parse(response.body), {
-            error: {
-              code: failure.safeCode,
-              message: failure.message,
-              requestId,
+      for (const provider of providers) {
+        const requests = [
+          {
+            operation: "parse-jd",
+            body: {
+              jdText: privateValues.jobDescription,
+              provider,
+              apiKey: privateValues.credential,
             },
-          });
-          for (const privateValue of Object.values(privateValues)) {
-            assert.equal(
-              response.body.includes(privateValue),
-              false,
-              `${request.operation} ${failure.code} must not expose private provider or request data`,
+          },
+          {
+            operation: "generate",
+            body: {
+              type: "resume",
+              profile,
+              resumeText: privateValues.resume,
+              parsedJD,
+              provider,
+              apiKey: privateValues.credential,
+            },
+          },
+          {
+            operation: "ats-check",
+            body: {
+              generatedContent: privateValues.generatedDraft,
+              parsedJD,
+              provider,
+              apiKey: privateValues.credential,
+            },
+          },
+        ] as const;
+
+        for (const failure of failures) {
+          failureCode = failure.code;
+
+          for (const request of requests) {
+            const requestId = `multilingual-${provider}-${failure.code}-${request.operation}`;
+            const response = await post(
+              baseUrl,
+              `/api/${request.operation}`,
+              JSON.stringify(request.body),
+              { "x-request-id": requestId },
             );
+
+            assert.equal(
+              response.status,
+              failure.status,
+              `${provider} ${request.operation} ${failure.code} should keep its documented status`,
+            );
+            assert.deepEqual(JSON.parse(response.body), {
+              error: {
+                code: failure.safeCode,
+                message: failure.message,
+                requestId,
+              },
+            });
+            for (const privateValue of Object.values(privateValues)) {
+              assert.equal(
+                response.body.includes(privateValue),
+                false,
+                `${provider} ${request.operation} ${failure.code} must not expose private provider or request data`,
+              );
+            }
           }
         }
       }
