@@ -2555,6 +2555,35 @@ async function waitForMissingTestId(
   );
 }
 
+async function waitForEnabledTestId(
+  client,
+  sessionId,
+  testId,
+  timeout = 5_000,
+) {
+  const encodedId = JSON.stringify(testId);
+  await evaluate(
+    client,
+    sessionId,
+    `new Promise((resolve, reject) => {
+      const deadline = Date.now() + ${timeout};
+      const check = () => {
+        const element = document.querySelector('[data-testid=' + ${encodedId} + ']');
+        if (element instanceof HTMLButtonElement && !element.disabled) {
+          resolve(true);
+          return;
+        }
+        if (Date.now() >= deadline) {
+          reject(new Error("Timed out waiting for enabled element: " + ${encodedId}));
+          return;
+        }
+        setTimeout(check, 20);
+      };
+      check();
+    })`,
+  );
+}
+
 async function waitForTestIdText(
   client,
   sessionId,
@@ -2740,17 +2769,22 @@ async function seedSourceRecords(client, sessionId, basePath = "/") {
   );
 }
 
-async function seedGenerationFailureWorkspace(client, sessionId) {
+async function seedGenerationFailureWorkspace(
+  client,
+  sessionId,
+  basePath = "/",
+) {
   const privateResume = `Alex Candidate\nFrontend Engineer\n${PRIVATE_BROWSER_INPUT}`;
   const privateGeneratedContent = `Tailored resume ${PRIVATE_GENERATED_CONTENT}`;
   const encodedPrivateResume = JSON.stringify(privateResume);
   const encodedPrivateGeneratedContent = JSON.stringify(
     privateGeneratedContent,
   );
+  const modulePath = JSON.stringify(`${basePath}src/lib/indexed-db.ts`);
   return evaluate(
     client,
     sessionId,
-    `import("/src/lib/indexed-db.ts").then(async ({ createLocalStore }) => {
+    `import(${modulePath}).then(async ({ createLocalStore }) => {
       const store = createLocalStore();
       const profile = await store.createProfile({
         name: "Alex Candidate",
@@ -3100,6 +3134,26 @@ async function captureProviderFixtureRequests(client, sessionId) {
     if (message.sessionId !== sessionId) return;
     const request = message.params.request;
     if (!request.url.includes("/api/provider-fixture/")) return;
+    requests.push({
+      url: request.url,
+      method: request.method,
+      postData: request.postData,
+    });
+  });
+  return requests;
+}
+
+async function captureProductRequests(client, sessionId) {
+  const requests = [];
+  await client.send("Network.enable", {}, sessionId);
+  const listeners =
+    client.listeners.get("Network.requestWillBeSent") ?? new Set();
+  client.listeners.set("Network.requestWillBeSent", listeners);
+  listeners.add((message) => {
+    if (message.sessionId !== sessionId) return;
+    const request = message.params.request;
+    const pathname = new URL(request.url).pathname;
+    if (!["/api/generate", "/api/ats-check"].includes(pathname)) return;
     requests.push({
       url: request.url,
       method: request.method,
@@ -6119,9 +6173,10 @@ test("keeps real provider failures private in browser feedback", async () => {
   }
 });
 
-test(
-  "keeps real generation and ATS provider retries safe in browser feedback",
-  async () => {
+async function runRealProviderGenerationAndAtsScenario(basePath = "/") {
+  const normalizedBasePath = basePath.endsWith("/")
+    ? basePath
+    : `${basePath}/`;
   const apiPort = await getFreePort();
   const appPort = await getFreePort();
   const upstreamRequests = [];
@@ -6214,7 +6269,7 @@ test(
     {
       env: {
         ...process.env,
-        BASE_PATH: "/",
+        BASE_PATH: basePath,
         PORT: String(appPort),
         API_SERVER_PORT: String(apiPort),
         NODE_ENV: "test",
@@ -6224,7 +6279,12 @@ test(
     },
   );
   const browserProfile = await mkdtemp(
-    join(tmpdir(), "real-generation-ats-failure-browser-"),
+    join(
+      tmpdir(),
+      `real-generation-ats-failure-browser-${normalizedBasePath
+        .replaceAll("/", "-")
+        .replace(/^-|-$/g, "") || "root"}-`,
+    ),
   );
   let browser;
   let client;
@@ -6232,19 +6292,36 @@ test(
 
   try {
     await waitForHttp(`http://127.0.0.1:${apiPort}/api/healthz`);
-    const appUrl = `http://127.0.0.1:${appPort}/`;
+    const appUrl = `http://127.0.0.1:${appPort}${normalizedBasePath}`;
     await waitForHttp(appUrl);
     ({ browser, client, sessionId } = await launchBrowser(
       appUrl,
       browserProfile,
     ));
 
-    await seedGenerationFailureWorkspace(client, sessionId);
+    await seedGenerationFailureWorkspace(
+      client,
+      sessionId,
+      normalizedBasePath,
+    );
     await reloadPage(client, sessionId);
+    await waitForTextareas(client, sessionId, {
+      resume: `Alex Candidate\nFrontend Engineer\n${PRIVATE_BROWSER_INPUT}`,
+      jobDescription: `Senior platform engineer ${PRIVATE_BROWSER_INPUT}`,
+    });
     await waitForTestId(client, sessionId, "textarea-resume");
     await waitForTestId(client, sessionId, "textarea-job-description");
     await waitForTestId(client, sessionId, "textarea-generated-resume");
     await waitForTestId(client, sessionId, "button-generate-coverLetter");
+    await waitForEnabledTestId(
+      client,
+      sessionId,
+      "button-generate-coverLetter",
+    );
+    const productRequests = await captureProductRequests(client, sessionId);
+    const indexedDbModulePath = JSON.stringify(
+      `${normalizedBasePath}src/lib/indexed-db.ts`,
+    );
 
     await clickTestId(client, sessionId, "link-settings");
     await waitForTestId(client, sessionId, "input-api-key");
@@ -6258,7 +6335,16 @@ test(
     await clickTestId(client, sessionId, "button-save-settings");
     await waitForPageText(client, sessionId, "Provider settings saved");
     await clickTestId(client, sessionId, "link-back-workspace");
+    await waitForTextareas(client, sessionId, {
+      resume: `Alex Candidate\nFrontend Engineer\n${PRIVATE_BROWSER_INPUT}`,
+      jobDescription: `Senior platform engineer ${PRIVATE_BROWSER_INPUT}`,
+    });
     await waitForTestId(client, sessionId, "button-generate-coverLetter");
+    await waitForEnabledTestId(
+      client,
+      sessionId,
+      "button-generate-coverLetter",
+    );
 
     await clickTestId(client, sessionId, "button-generate-coverLetter");
     await waitForTestIdText(
@@ -6266,6 +6352,7 @@ test(
       sessionId,
       "generation-feedback-coverLetter",
       "The provider request failed.",
+      15_000,
     );
 
     const generationFeedbackState = await evaluate(
@@ -6332,6 +6419,7 @@ test(
       sessionId,
       "generation-feedback-coverLetter",
       "saved in this browser",
+      15_000,
     );
     const generationSuccessFeedbackMarkup = await evaluate(
       client,
@@ -6362,7 +6450,7 @@ test(
       await evaluate(
         client,
         sessionId,
-        `import("/src/lib/indexed-db.ts").then(async ({ createLocalStore }) =>
+        `import(${indexedDbModulePath}).then(async ({ createLocalStore }) =>
           (await createLocalStore().listGenerations()).find(
             (generation) => generation.type === "coverLetter",
           )?.content
@@ -6379,6 +6467,7 @@ test(
       sessionId,
       "ats-feedback-resume",
       "The provider request failed.",
+      15_000,
     );
 
     const atsFeedbackState = await evaluate(
@@ -6452,6 +6541,7 @@ test(
       sessionId,
       "ats-feedback-resume",
       "analysis saved",
+      15_000,
     );
     const atsSuccessFeedbackMarkup = await evaluate(
       client,
@@ -6486,7 +6576,7 @@ test(
       await evaluate(
         client,
         sessionId,
-        `import("/src/lib/indexed-db.ts").then(async ({ createLocalStore }) =>
+        `import(${indexedDbModulePath}).then(async ({ createLocalStore }) =>
           (await createLocalStore().listGenerations()).find(
             (generation) => generation.type === "resume",
           )?.atsReport
@@ -6528,6 +6618,31 @@ test(
       ),
       "the ATS request must include the submitted generated draft upstream",
     );
+    assert.ok(
+      productRequests.length >= 4,
+      `${basePath} should send failed and retried generation and ATS requests through the app proxy`,
+    );
+    assert.ok(
+      productRequests.every(({ method, url }) => {
+        const requestUrl = new URL(url);
+        return (
+          method === "POST" &&
+          requestUrl.port === String(appPort) &&
+          ["/api/generate", "/api/ats-check"].includes(requestUrl.pathname)
+        );
+      }),
+      `${basePath} browser requests must use the mounted app proxy rather than the API server directly`,
+    );
+    assert.ok(
+      productRequests.some(({ url }) =>
+        url.endsWith("/api/generate"),
+      ),
+      `${basePath} browser must reach the real generation route through the app proxy`,
+    );
+    assert.ok(
+      productRequests.some(({ url }) => url.endsWith("/api/ats-check")),
+      `${basePath} browser must reach the real ATS route through the app proxy`,
+    );
   } finally {
     await client?.close();
     await stopProcess(browser);
@@ -6541,6 +6656,18 @@ test(
       retryDelay: 100,
     });
   }
+}
+
+test("keeps real generation and ATS provider retries safe in browser feedback", async () => {
+  await runRealProviderGenerationAndAtsScenario("/");
+});
+
+test(
+  "keeps real generation and ATS privacy safe through every mounted app proxy",
+  async () => {
+    for (const basePath of SUPPORTED_BASE_PATHS) {
+      await runRealProviderGenerationAndAtsScenario(basePath);
+    }
   },
 );
 
