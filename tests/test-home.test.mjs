@@ -3466,6 +3466,43 @@ function storageFailureDocumentScript(kind) {
   })()`;
 }
 
+function storageRecoveryDocumentScript() {
+  return `(() => {
+    const realFactory = window.indexedDB;
+    const errorMessage = "Retry test storage failure";
+    const shouldFail = sessionStorage.getItem("storage-recovery-mode") === "fail";
+    window.__storageFailureMode = shouldFail ? "fail" : "success";
+    window.__restoreIndexedDB = () => {
+      Object.defineProperty(window, "indexedDB", {
+        configurable: true,
+        value: realFactory,
+      });
+    };
+    if (!shouldFail) return;
+    const factory = Object.create(realFactory);
+    factory.open = (...args) => {
+      if (window.__storageFailureMode === "success") {
+        return realFactory.open.apply(realFactory, args);
+      }
+      const request = {
+        result: undefined,
+        error: new DOMException(errorMessage, "QuotaExceededError"),
+        transaction: null,
+        onupgradeneeded: null,
+        onsuccess: null,
+        onerror: null,
+        onblocked: null,
+      };
+      queueMicrotask(() => request.onerror?.({ target: request }));
+      return request;
+    };
+    Object.defineProperty(window, "indexedDB", {
+      configurable: true,
+      value: factory,
+    });
+  })()`;
+}
+
 const workspaceHydrationDelayDocumentScript = `(() => {
   const realTransaction = IDBDatabase.prototype.transaction;
   window.__workspaceHydrationTest = {
@@ -3792,6 +3829,124 @@ test("gives a safe recovery step when IndexedDB is unavailable", async () => {
     rawDetail: "IndexedDB unsupported implementation detail",
     profilePrefix: "unavailable-storage-browser",
   });
+});
+
+test("restores parsed job insights and generated results after storage retry", async () => {
+  const appPort = await getFreePort();
+  const appProcess = spawn(
+    "pnpm",
+    ["--filter", "@workspace/resume-tailoring", "run", "dev"],
+    {
+      env: {
+        ...process.env,
+        BASE_PATH: "/",
+        PORT: String(appPort),
+        NODE_ENV: "test",
+      },
+      detached: true,
+      stdio: "ignore",
+    },
+  );
+  const browserProfile = await mkdtemp(
+    join(tmpdir(), "parsed-job-recovery-browser-"),
+  );
+  let browser;
+  let client;
+  let sessionId;
+
+  try {
+    const appUrl = `http://127.0.0.1:${appPort}/`;
+    await waitForHttp(appUrl);
+    ({ browser, client, sessionId } = await launchBrowser(
+      appUrl,
+      browserProfile,
+      storageRecoveryDocumentScript(),
+    ));
+
+    await waitForTestId(client, sessionId, "textarea-resume");
+    await seedGenerationFailureWorkspace(client, sessionId);
+    await reloadPage(client, sessionId, {
+      resumeText: `Alex Candidate\nFrontend Engineer\n${PRIVATE_BROWSER_INPUT}`,
+      jobDescriptionText: `Senior platform engineer ${PRIVATE_BROWSER_INPUT}`,
+    });
+    await waitForTestId(client, sessionId, "parsed-job-description");
+    await waitForTestId(client, sessionId, "textarea-generated-resume");
+
+    await evaluate(
+      client,
+      sessionId,
+      `sessionStorage.setItem("storage-recovery-mode", "fail"); true`,
+    );
+    await reloadBrowserPage(client, sessionId);
+    await waitForTestId(client, sessionId, "storage-recovery-alert");
+    const pendingState = await evaluate(
+      client,
+      sessionId,
+      `(() => ({
+        restoring: Boolean(document.querySelector('[data-testid="workspace-restoring"]')),
+        restoringBusy: document.querySelector('[data-testid="workspace-restoring"]')?.getAttribute("aria-busy"),
+        resumeEditor: Boolean(document.querySelector('[data-testid="textarea-resume"]')),
+        parsedJob: Boolean(document.querySelector('[data-testid="parsed-job-description"]')),
+        generatedResult: Boolean(document.querySelector('[data-testid="textarea-generated-resume"]')),
+      }))()`,
+    );
+    assert.deepEqual(
+      pendingState,
+      {
+        restoring: true,
+        restoringBusy: "true",
+        resumeEditor: false,
+        parsedJob: false,
+        generatedResult: false,
+      },
+      "editing and dependent records must stay unavailable while workspace storage recovery is pending",
+    );
+
+    await setStorageFailureMode(client, sessionId, "success");
+    await clickTestId(client, sessionId, "button-retry-draft-save");
+    await waitForMissingTestId(client, sessionId, "workspace-restoring");
+    await waitForMissingTestId(client, sessionId, "storage-recovery-alert");
+    await waitForTextareas(client, sessionId, {
+      resume: `Alex Candidate\nFrontend Engineer\n${PRIVATE_BROWSER_INPUT}`,
+      jobDescription: `Senior platform engineer ${PRIVATE_BROWSER_INPUT}`,
+    });
+    await waitForTestId(client, sessionId, "parsed-job-description");
+    await waitForTestId(client, sessionId, "textarea-generated-resume");
+
+    assert.deepEqual(
+      await evaluate(
+        client,
+        sessionId,
+        `(() => ({
+          sourceText: document.querySelector('[data-testid="textarea-job-description"]')?.value ?? "",
+          industry: document.querySelector('[data-testid="input-jd-industry"]')?.value ?? "",
+          seniorityLevel: document.querySelector('[data-testid="input-jd-seniority"]')?.value ?? "",
+          requiredKeywords: document.querySelector('[data-testid="textarea-jd-required-keywords"]')?.value ?? "",
+          preferredKeywords: document.querySelector('[data-testid="textarea-jd-preferred-keywords"]')?.value ?? "",
+          generatedResult: document.querySelector('[data-testid="textarea-generated-resume"]')?.value ?? "",
+        }))()`,
+      ),
+      {
+        sourceText: `Senior platform engineer ${PRIVATE_BROWSER_INPUT}`,
+        industry: "Technology",
+        seniorityLevel: "Senior",
+        requiredKeywords: "TypeScript, React",
+        preferredKeywords: "GraphQL",
+        generatedResult: `Tailored resume ${PRIVATE_GENERATED_CONTENT}`,
+      },
+      "storage retry must restore the parsed job fields and generated result with the source text",
+    );
+  } finally {
+    await client?.close();
+    await stopProcess(browser);
+    await stopProcess(appProcess);
+    await rm(browserProfile, {
+      recursive: true,
+      force: true,
+      maxRetries: 10,
+      retryDelay: 100,
+    });
+  }
 });
 
 test("shows a restoring state before saved workspace interactions are available", async () => {
