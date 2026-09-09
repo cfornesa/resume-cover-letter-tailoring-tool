@@ -44,6 +44,7 @@ import {
   saveWorkspaceDraft,
   updateProfile,
   updateResume,
+  updateJobDescription,
   type CreateProfileInput,
   type LibraryChange,
 } from '@/lib/indexed-db';
@@ -60,6 +61,9 @@ type ResumeFormState = {
   profileId: string;
   rawText: string;
   source: 'paste' | 'upload';
+};
+type JobFormState = {
+  jdText: string;
 };
 type DeleteTarget =
   | { kind: 'profile'; record: Profile }
@@ -441,6 +445,116 @@ function ResumeForm({
   );
 }
 
+function JobForm({
+  job,
+  onClose,
+  onSaved,
+  conflict,
+}: {
+  job: JobDescription;
+  onClose: () => void;
+  onSaved: (job: JobDescription) => void | Promise<void>;
+  conflict?: string;
+}) {
+  const [form, setForm] = useState<JobFormState>(() => ({
+    jdText: job.jdText,
+  }));
+  const [error, setError] = useState('');
+  const [saving, setSaving] = useState(false);
+
+  const submit = async (event: React.FormEvent) => {
+    event.preventDefault();
+    if (!form.jdText.trim()) {
+      setError('Add some job description text before saving.');
+      return;
+    }
+    setSaving(true);
+    setError('');
+    try {
+      const saved = await updateJobDescription(
+        job.id,
+        { jdText: form.jdText.trim() },
+        { expectedRecord: job },
+      );
+      await onSaved(saved);
+    } catch (caught) {
+      setError(
+        caught instanceof Error
+          ? caught.message
+          : 'The job description could not be saved.',
+      );
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  return (
+    <form className="grid gap-4" onSubmit={submit}>
+      {conflict && (
+        <p
+          role="alert"
+          aria-atomic="true"
+          className="rounded-lg border border-amber-500/30 bg-amber-500/10 px-3 py-2 text-sm leading-5 text-amber-800 dark:text-amber-200"
+        >
+          {conflict}
+        </p>
+      )}
+      <Field
+        label="Job description"
+        hint="This edit keeps the current parsed details paired with the saved record. Reparse it from the workspace when you want to replace those details."
+      >
+        <textarea
+          autoFocus
+          value={form.jdText}
+          onChange={(event) =>
+            setForm((current) => ({ ...current, jdText: event.target.value }))
+          }
+          data-testid={`textarea-edit-job-${job.id}`}
+          placeholder="Paste the job description here…"
+          className="library-textarea min-h-64"
+        />
+      </Field>
+      <div className="rounded-xl border border-border bg-secondary/50 p-4 text-sm leading-6 text-muted-foreground">
+        <p className="font-semibold text-foreground">Current parsed details</p>
+        <p className="mt-1">
+          {job.parsedResult.industry} · {job.parsedResult.seniorityLevel}
+        </p>
+        <p className="mt-1">
+          {job.parsedResult.requiredKeywords.length} required keywords and{' '}
+          {job.parsedResult.preferredKeywords.length} preferred keywords
+        </p>
+      </div>
+      {error && (
+        <p
+          id="job-form-error"
+          role="alert"
+          aria-atomic="true"
+          className="rounded-lg bg-destructive/10 px-3 py-2 text-sm text-destructive"
+        >
+          {error}
+        </p>
+      )}
+      <div className="flex flex-col-reverse gap-2 pt-2 sm:flex-row sm:justify-end">
+        <button
+          type="button"
+          onClick={onClose}
+          className="library-button library-button-secondary"
+        >
+          Cancel
+        </button>
+        <button
+          type="submit"
+          data-testid={`button-save-job-${job.id}`}
+          disabled={saving}
+          className="library-button"
+        >
+          {saving ? 'Saving…' : 'Save changes'}
+        </button>
+      </div>
+    </form>
+  );
+}
+
 function RecordActions({
   itemLabel,
   onUse,
@@ -571,6 +685,7 @@ export function LibraryPage() {
   const [libraryConflict, setLibraryConflict] = useState('');
   const [profileForm, setProfileForm] = useState<Profile | null | undefined>(undefined);
   const [resumeForm, setResumeForm] = useState<Resume | null | undefined>(undefined);
+  const [jobForm, setJobForm] = useState<JobDescription | undefined>(undefined);
   const [deleteTarget, setDeleteTarget] = useState<DeleteTarget>();
   const [undoGenerations, setUndoGenerations] = useState<GenerationUndoEntry[]>([]);
   const [undoingGenerationId, setUndoingGenerationId] = useState<string>();
@@ -649,7 +764,9 @@ export function LibraryPage() {
         change.recordType === 'profile' && profileForm?.id === change.id;
       const resumeIsOpen =
         change.recordType === 'resume' && resumeForm?.id === change.id;
-      if (profileIsOpen || resumeIsOpen) {
+      const jobIsOpen =
+        change.recordType === 'jobDescription' && jobForm?.id === change.id;
+      if (profileIsOpen || resumeIsOpen || jobIsOpen) {
         setLibraryConflict(
           change.operation === 'deleted'
             ? 'This saved item was deleted in another tab. Your unsaved edits are still here, but they cannot replace that deletion.'
@@ -687,7 +804,7 @@ export function LibraryPage() {
       }
       void refresh();
     });
-  }, [deleteTarget, profileForm?.id, refresh, resumeForm?.id]);
+  }, [deleteTarget, jobForm?.id, profileForm?.id, refresh, resumeForm?.id]);
 
   useEffect(() => {
     setJobSelection((current) => {
@@ -707,6 +824,25 @@ export function LibraryPage() {
   const openResumeForm = (resume: Resume | null) => {
     setLibraryConflict('');
     setResumeForm(resume);
+  };
+
+  const openJobForm = (job: JobDescription) => {
+    setLibraryConflict('');
+    setJobForm(job);
+  };
+
+  const handleSavedJob = async (saved: JobDescription) => {
+    const draft = await getWorkspaceDraft();
+    if (draft?.jdId === saved.id) {
+      const savedDraft = await saveWorkspaceDraft({
+        jdId: saved.id,
+        jobDescriptionText: saved.jdText,
+      });
+      setActiveDraft(savedDraft);
+    }
+    setLibraryConflict('');
+    setJobForm(undefined);
+    await refresh();
   };
 
   const useProfile = async (profile: Profile) => {
@@ -913,7 +1049,7 @@ export function LibraryPage() {
                      : selected?.status === 'error'
                        ? <div data-testid={`job-selection-status-${job.id}`} role="alert" aria-live="assertive" className="mt-2 flex flex-wrap items-center gap-2 text-xs font-semibold text-destructive"><span>{selected.error ?? 'The job selection could not be saved.'}</span><button type="button" data-testid={`button-retry-job-${job.id}`} onClick={() => void useJob(job)} className="font-bold underline underline-offset-2 hover:no-underline">Retry selection</button></div>
                        : undefined;
-                  return <LibraryRow key={job.id} icon={<History className="h-4 w-4" />} title={`${job.parsedResult.industry} · ${job.parsedResult.seniorityLevel}`} meta={`Saved ${dateLabel(job.createdAt)} · ${job.parsedResult.requiredKeywords.length} required keywords · ${resultCount} result${resultCount === 1 ? '' : 's'}`} description={excerpt(job.jdText)} status={selectionStatus} actions={<RecordActions itemLabel={`job description for ${job.parsedResult.industry}`} useTestId={`button-use-job-${job.id}`} useDisabled={selected?.status === 'saving'} useLabel={selected?.status === 'saving' ? 'Saving…' : undefined} onUse={() => void useJob(job)} onDelete={() => setDeleteTarget({ kind: 'job', record: job })} deleteTestId={`button-delete-job-${job.id}`} />} />;
+                   return <LibraryRow key={job.id} icon={<History className="h-4 w-4" />} title={`${job.parsedResult.industry} · ${job.parsedResult.seniorityLevel}`} meta={`Saved ${dateLabel(job.createdAt)} · ${job.parsedResult.requiredKeywords.length} required keywords · ${resultCount} result${resultCount === 1 ? '' : 's'}`} description={excerpt(job.jdText)} status={selectionStatus} actions={<RecordActions itemLabel={`job description for ${job.parsedResult.industry}`} useTestId={`button-use-job-${job.id}`} useDisabled={selected?.status === 'saving'} useLabel={selected?.status === 'saving' ? 'Saving…' : undefined} onUse={() => void useJob(job)} onEdit={() => openJobForm(job)} editTestId={`button-edit-job-${job.id}`} onDelete={() => setDeleteTarget({ kind: 'job', record: job })} deleteTestId={`button-delete-job-${job.id}`} />} />;
               })}
                 {tab === 'generations' && generations.map((generation) => <LibraryRow key={generation.id} icon={<Check className="h-4 w-4" />} title={`${generation.type === 'coverLetter' ? 'Cover letter' : 'Tailored resume'} · ${profileById.get(generation.profileId)?.name ?? 'Unlinked profile'}`} meta={`Generated ${dateLabel(generation.createdAt)} · ${jobById.get(generation.jdId)?.parsedResult.industry ?? 'Saved role'}`} description={excerpt(generation.content)} actions={<RecordActions itemLabel={`${generation.type === 'coverLetter' ? 'cover letter' : 'tailored resume'} for ${profileById.get(generation.profileId)?.name ?? 'unlinked profile'}`} useTestId={`button-use-generation-${generation.id}`} onUse={() => void useGeneration(generation)} onDelete={() => setDeleteTarget({ kind: 'generation', record: generation })} deleteTestId={`button-delete-generation-${generation.id}`} />} />)}
               {((tab === 'profiles' && profiles.length === 0) || (tab === 'resumes' && resumes.length === 0) || (tab === 'jobs' && jobs.length === 0) || (tab === 'generations' && generations.length === 0)) && (
@@ -928,6 +1064,7 @@ export function LibraryPage() {
       </main>
       {profileForm !== undefined && <Modal title={profileForm ? 'Edit profile' : 'Create a profile'} description="Keep the structured details you want to reuse across applications." onClose={() => { setLibraryConflict(''); setProfileForm(undefined); }}><ProfileForm profile={profileForm ?? undefined} conflict={profileForm ? libraryConflict : undefined} onClose={() => { setLibraryConflict(''); setProfileForm(undefined); }} onSaved={() => { setLibraryConflict(''); setProfileForm(undefined); void refresh(); }} /></Modal>}
       {resumeForm !== undefined && <Modal title={resumeForm ? 'Edit saved resume' : 'Save a resume'} description={profiles.length ? 'Attach this source material to a saved profile.' : 'Create a profile first so this resume has a home.'} onClose={() => { setLibraryConflict(''); setResumeForm(undefined); }}><ResumeForm resume={resumeForm ?? undefined} conflict={resumeForm ? libraryConflict : undefined} profiles={profiles} onClose={() => { setLibraryConflict(''); setResumeForm(undefined); }} onSaved={() => { setLibraryConflict(''); setResumeForm(undefined); void refresh(); }} /></Modal>}
+      {jobForm && <Modal title="Edit saved job description" description="Correct the source text without breaking its saved parsed result." onClose={() => { setLibraryConflict(''); setJobForm(undefined); }}><JobForm job={jobForm} conflict={libraryConflict || undefined} onClose={() => { setLibraryConflict(''); setJobForm(undefined); }} onSaved={handleSavedJob} /></Modal>}
       <ConfirmDelete target={deleteTarget} relatedResumes={relatedResumes} relatedGenerations={relatedGenerations} onCancel={() => setDeleteTarget(undefined)} onConfirm={() => void confirmDelete()} />
     </>
   );

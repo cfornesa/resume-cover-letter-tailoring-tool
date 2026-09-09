@@ -529,6 +529,27 @@ function Home() {
     };
   }, [activeProfileId]);
 
+  useEffect(() => {
+    let mounted = true;
+    const refreshSavedJobDescriptions = () => {
+      void listJobDescriptions()
+        .then((nextJobDescriptions) => {
+          if (mounted) setJobDescriptionHistory(nextJobDescriptions);
+        })
+        .catch(() => undefined);
+    };
+    refreshSavedJobDescriptions();
+    const unsubscribe = subscribeToLibrary((change) => {
+      if (change.recordType === 'jobDescription') {
+        refreshSavedJobDescriptions();
+      }
+    });
+    return () => {
+      mounted = false;
+      unsubscribe();
+    };
+  }, []);
+
   const persistWorkspaceDraft = useCallback(
     (
       input: Parameters<typeof saveWorkspaceDraft>[0],
