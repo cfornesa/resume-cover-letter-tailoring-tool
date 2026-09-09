@@ -846,7 +846,7 @@ export function createLocalStore(options: LocalStoreOptions = {}): LocalStore {
                 generations = (request.result as Generation[]).filter(
                   (generation) => generation.jdId === draft?.jdId,
                 );
-                sortByCreatedAt(generations);
+                generations = sortByCreatedAt(generations);
               };
             }
           };

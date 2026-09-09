@@ -4044,6 +4044,12 @@ test("protects saved drafts during a slow full-page reload", async () => {
           jdId: ${JSON.stringify(sourceRecords.jobId)},
           type: "coverLetter",
           content: ${JSON.stringify(`Cover letter ${PRIVATE_GENERATED_COVER_LETTER}`)},
+          atsReport: {
+            matchScore: 87,
+            missingCritical: ["Kubernetes"],
+            missingPreferred: ["GraphQL"],
+            inferredIndustryGaps: ["Fintech"],
+          },
         });
         return true;
       })`,
@@ -4083,6 +4089,9 @@ test("protects saved drafts during a slow full-page reload", async () => {
               generatedCoverLetterResult: Boolean(document.querySelector('[data-testid="textarea-generated-coverLetter"]')),
               resumeGenerationAction: Boolean(document.querySelector('[data-testid="button-generate-resume"]')),
               coverLetterGenerationAction: Boolean(document.querySelector('[data-testid="button-generate-coverLetter"]')),
+              resumeAtsPanel: Boolean(document.querySelector('[data-testid="ats-panel-resume"]')),
+              coverLetterAtsPanel: Boolean(document.querySelector('[data-testid="ats-panel-coverLetter"]')),
+              coverLetterAtsAction: Boolean(document.querySelector('[data-testid="button-analyze-ats-coverLetter"]')),
             });
             return;
           }
@@ -4104,6 +4113,9 @@ test("protects saved drafts during a slow full-page reload", async () => {
       generatedCoverLetterResult: false,
       resumeGenerationAction: false,
       coverLetterGenerationAction: false,
+      resumeAtsPanel: false,
+      coverLetterAtsPanel: false,
+      coverLetterAtsAction: false,
     });
 
     await evaluate(
@@ -4115,6 +4127,7 @@ test("protects saved drafts during a slow full-page reload", async () => {
     await waitForTextareas(client, sessionId, expectedDraft);
     await waitForTestId(client, sessionId, "textarea-generated-resume");
     await waitForTestId(client, sessionId, "textarea-generated-coverLetter");
+    await waitForTestId(client, sessionId, "ats-panel-coverLetter");
     assert.deepEqual(
       await evaluate(
         client,
@@ -4141,6 +4154,25 @@ test("protects saved drafts during a slow full-page reload", async () => {
           generatedCoverLetter: document.querySelector(
             '[data-testid="textarea-generated-coverLetter"]',
           )?.value ?? "",
+          coverLetterAts: (() => {
+            const panel = document.querySelector(
+              '[data-testid="ats-panel-coverLetter"]',
+            );
+            return {
+              score: panel?.querySelector('[role="progressbar"]')?.getAttribute(
+                "aria-valuenow",
+              ) ?? null,
+              criticalHasKubernetes: panel?.querySelector(
+                '[data-testid="ats-gap-group-critical"]',
+              )?.textContent.includes("Kubernetes") ?? false,
+              advisoryHasGraphQLAndFintech: (() => {
+                const text = panel?.querySelector(
+                  '[data-testid="ats-gap-group-advisory"]',
+                )?.textContent ?? "";
+                return text.includes("GraphQL") && text.includes("Fintech");
+              })(),
+            };
+          })(),
         }))()`,
       ),
       {
@@ -4148,8 +4180,13 @@ test("protects saved drafts during a slow full-page reload", async () => {
         ...expectedParsedJobDescription,
         generatedResume: expectedGenerated,
         generatedCoverLetter: expectedCoverLetter,
+        coverLetterAts: {
+          score: "87",
+          criticalHasKubernetes: true,
+          advisoryHasGraphQLAndFintech: true,
+        },
       },
-      "delayed hydration must restore parsed job details with their generated results",
+      "delayed hydration must restore parsed job details, generated results, and cover-letter ATS analysis",
     );
 
     const persistedDraft = await readWorkspaceDraft(client, sessionId);
@@ -4163,6 +4200,7 @@ test("protects saved drafts during a slow full-page reload", async () => {
     await waitForTextareas(client, sessionId, expectedDraft, 10_000);
     await waitForTestId(client, sessionId, "textarea-generated-resume");
     await waitForTestId(client, sessionId, "textarea-generated-coverLetter");
+    await waitForTestId(client, sessionId, "ats-panel-coverLetter");
     assert.deepEqual(
       await evaluate(
         client,
@@ -4186,14 +4224,38 @@ test("protects saved drafts during a slow full-page reload", async () => {
           generatedCoverLetter: document.querySelector(
             '[data-testid="textarea-generated-coverLetter"]',
           )?.value ?? "",
+          coverLetterAts: (() => {
+            const panel = document.querySelector(
+              '[data-testid="ats-panel-coverLetter"]',
+            );
+            return {
+              score: panel?.querySelector('[role="progressbar"]')?.getAttribute(
+                "aria-valuenow",
+              ) ?? null,
+              criticalHasKubernetes: panel?.querySelector(
+                '[data-testid="ats-gap-group-critical"]',
+              )?.textContent.includes("Kubernetes") ?? false,
+              advisoryHasGraphQLAndFintech: (() => {
+                const text = panel?.querySelector(
+                  '[data-testid="ats-gap-group-advisory"]',
+                )?.textContent ?? "";
+                return text.includes("GraphQL") && text.includes("Fintech");
+              })(),
+            };
+          })(),
         }))()`,
       ),
       {
         ...expectedParsedJobDescription,
         generatedResume: expectedGenerated,
         generatedCoverLetter: expectedCoverLetter,
+        coverLetterAts: {
+          score: "87",
+          criticalHasKubernetes: true,
+          advisoryHasGraphQLAndFintech: true,
+        },
       },
-      "parsed job details must remain paired with generated results after reload",
+      "parsed job details, generated results, and cover-letter ATS analysis must remain paired after reload",
     );
   } finally {
     await client?.close();
