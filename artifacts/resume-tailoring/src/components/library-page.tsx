@@ -869,8 +869,9 @@ export function LibraryPage() {
   const useJob = async (job: JobDescription) => {
     setError('');
     setJobSelection({ job, status: 'saving' });
+    let savedDraft;
     try {
-      const savedDraft = await saveWorkspaceDraft({
+      savedDraft = await saveWorkspaceDraft({
         jdId: job.id,
         jobDescriptionText: job.jdText,
       });
@@ -880,9 +881,6 @@ export function LibraryPage() {
       ) {
         throw new Error('The job selection could not be confirmed. Try again.');
       }
-      setActiveDraft(savedDraft);
-      setJobSelection({ job, status: 'ready' });
-      await refresh();
     } catch (caught) {
       setJobSelection({
         job,
@@ -892,7 +890,13 @@ export function LibraryPage() {
             ? caught.message
             : 'The job selection could not be saved. Try again.',
       });
+      return;
     }
+    // The draft write is the selection commit. A later library refresh is
+    // best-effort and must not turn that committed handoff back into an error.
+    setActiveDraft(savedDraft);
+    setJobSelection({ job, status: 'ready' });
+    await refresh();
   };
 
   const useGeneration = async (generation: Generation) => {
@@ -1019,7 +1023,7 @@ export function LibraryPage() {
           </div>
         </section>
 
-        {error && <div role="alert" className="mt-5 rounded-xl border border-destructive/20 bg-destructive/5 px-4 py-3 text-sm text-destructive">{error}</div>}
+        {error && <div data-testid="library-error" role="alert" className="mt-5 rounded-xl border border-destructive/20 bg-destructive/5 px-4 py-3 text-sm text-destructive">{error}</div>}
         {generationSelection?.status === 'ready' && <p data-testid="generation-selection-status" role="status" aria-live="polite" className="mt-5 rounded-xl border border-primary/20 bg-primary/5 px-4 py-3 text-sm text-foreground">Generated result restored in the workspace.</p>}
         {undoGenerations.length > 0 && (
           <div role="status" aria-live="polite" className="mt-5 grid gap-3 rounded-xl border border-primary/20 bg-primary/5 px-4 py-3 text-sm text-foreground">

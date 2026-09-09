@@ -3675,6 +3675,7 @@ const storageRetryControllerDocumentScript = `(() => {
     mode: "success",
     writeAttempts: 0,
     openedWriteTransactions: 0,
+    draftWriteCount: 0,
     abortTriggered: false,
     pendingTransactions: [],
     released: false,
@@ -3687,6 +3688,15 @@ const storageRetryControllerDocumentScript = `(() => {
   };
   IDBDatabase.prototype.transaction = function (...args) {
     const mode = args[1] ?? "readonly";
+    if (
+      mode === "readonly" &&
+      window.__storageRetryTest.mode === "fail-library-refresh"
+    ) {
+      throw new DOMException(
+        "Post-selection library refresh failure",
+        "QuotaExceededError",
+      );
+    }
     if (mode !== "readwrite") {
       return realTransaction.apply(this, args);
     }
@@ -3744,6 +3754,9 @@ const storageRetryControllerDocumentScript = `(() => {
   };
   IDBObjectStore.prototype.put = function (...args) {
     const request = realPut.apply(this, args);
+    if (this.name === "drafts") {
+      window.__storageRetryTest.draftWriteCount += 1;
+    }
     if (
       this.name === "drafts" &&
       window.__storageRetryTest.mode === "abort" &&
@@ -6253,6 +6266,91 @@ test("recovers saved-job selection after a storage failure without losing select
       `job-selection-status-${savedJobs.firstJobId}`,
       "Ready to use in the workspace.",
     );
+
+    // The draft write can commit even when the follow-up library refresh
+    // cannot read browser storage. The committed selection must stay ready
+    // and the workspace handoff must remain available without another write.
+    await setStorageRetryMode(client, sessionId, "fail-library-refresh");
+    await clickTestId(
+      client,
+      sessionId,
+      `button-use-job-${savedJobs.firstJobId}`,
+    );
+    await waitForTestIdText(
+      client,
+      sessionId,
+      "library-error",
+      "Browser storage is full.",
+    );
+    assert.equal(
+      await evaluate(
+        client,
+        sessionId,
+        `document.querySelector('[data-testid="job-selection-status-${savedJobs.firstJobId}"]')?.textContent`,
+      ),
+      "Ready to use in the workspace.",
+      "a failed post-selection library refresh must not downgrade the committed selection",
+    );
+    assert.equal(
+      await evaluate(
+        client,
+        sessionId,
+        `document.querySelector('[data-testid="button-retry-job-${savedJobs.firstJobId}"]')`,
+      ),
+      null,
+      "a committed selection must not offer a write retry after a refresh-only failure",
+    );
+    assert.equal(
+      await evaluate(
+        client,
+        sessionId,
+        `document.querySelector('[data-testid="link-back-workspace"]')?.getAttribute("aria-disabled")`,
+      ),
+      "false",
+      "the workspace handoff must remain available after a refresh-only failure",
+    );
+    await setStorageRetryMode(client, sessionId, "success");
+    const committedSelection = await waitForWorkspaceDraft(client, sessionId, {
+      resumeText: "Alex Candidate\nFrontend Engineer\nTypeScript and React",
+      jobDescriptionText:
+        "Senior frontend engineer for a reliable web platform",
+    });
+    const draftWritesAfterSelection = await evaluate(
+      client,
+      sessionId,
+      "window.__storageRetryTest.draftWriteCount",
+    );
+    await clickTestId(client, sessionId, "link-back-workspace");
+    await waitForTestId(client, sessionId, "textarea-resume");
+    await waitForTextareas(client, sessionId, {
+      resume: "Alex Candidate\nFrontend Engineer\nTypeScript and React",
+      jobDescription:
+        "Senior frontend engineer for a reliable web platform",
+    });
+    assert.equal(
+      (
+        await waitForWorkspaceDraft(client, sessionId, {
+          resumeText: "Alex Candidate\nFrontend Engineer\nTypeScript and React",
+          jobDescriptionText:
+            "Senior frontend engineer for a reliable web platform",
+        })
+      ).jdId,
+      committedSelection.jdId,
+      "storage recovery must reuse the committed selection instead of requiring another write",
+    );
+    assert.equal(
+      await evaluate(
+        client,
+        sessionId,
+        "window.__storageRetryTest.draftWriteCount",
+      ),
+      draftWritesAfterSelection,
+      "storage recovery must not rewrite an already committed selection",
+    );
+
+    await clickTestId(client, sessionId, "link-library");
+    await waitForTestId(client, sessionId, "button-new-profile");
+    await clickTestId(client, sessionId, "library-tab-jobs");
 
     // A later write failure must keep the same selection and expose an
     // actionable retry instead of clearing the saved-job state.

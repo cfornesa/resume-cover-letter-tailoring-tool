@@ -1579,12 +1579,16 @@ function transactionRequest<T>(
   mode: IDBTransactionMode,
   operation: (transaction: IDBTransaction) => IDBRequest<T>,
 ): IDBRequest<T> {
-  const transaction = database.transaction(storeName, mode);
-  const request = operation(transaction);
-  transaction.onerror = () => {
-    // The request's error handler reports the useful error to the caller.
-  };
-  return request;
+  try {
+    const transaction = database.transaction(storeName, mode);
+    const request = operation(transaction);
+    transaction.onerror = () => {
+      // The request's error handler reports the useful error to the caller.
+    };
+    return request;
+  } catch (error) {
+    throw asLocalStorageError(error);
+  }
 }
 
 export const localStore = createLocalStore();
