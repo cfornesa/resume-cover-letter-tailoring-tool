@@ -23,6 +23,8 @@ const INVALID_PROVIDER_RESPONSE_DETAIL =
 const PRIVATE_BROWSER_INPUT = "private-browser-request-text";
 const PRIVATE_UPDATED_JOB_DESCRIPTION = "private-updated-job-description";
 const PRIVATE_GENERATED_CONTENT = "private-generated-resume-text";
+const PRIVATE_GENERATED_COVER_LETTER =
+  "private-generated-cover-letter-text";
 const PRIVATE_UNICODE_JOB_DESCRIPTION = "求人票非公開-日本語-🔒";
 const PRIVATE_UNICODE_RESUME = "履歴書非公開-résumé-Ελληνικά-🔒";
 const PRIVATE_UNICODE_GENERATED_CONTENT = "草稿非公開-محتوى-中文-🔒";
@@ -3445,10 +3447,12 @@ const workspaceHydrationDelayDocumentScript = `(() => {
   const realTransaction = IDBDatabase.prototype.transaction;
   window.__workspaceHydrationTest = {
     mode: sessionStorage.getItem("workspace-hydration-mode") ?? "success",
+    released: false,
     pending: [],
     pendingRequests: [],
     release() {
       this.mode = "success";
+      this.released = true;
       sessionStorage.removeItem("workspace-hydration-mode");
       const pending = this.pending.splice(0);
       for (const callback of pending) callback();
@@ -3484,7 +3488,11 @@ const workspaceHydrationDelayDocumentScript = `(() => {
               if (
                 window.__workspaceHydrationTest.mode === "library-delay"
               ) {
-                window.__workspaceHydrationTest.pendingRequests.push(finish);
+                if (window.__workspaceHydrationTest.released) {
+                  finish();
+                } else {
+                  window.__workspaceHydrationTest.pendingRequests.push(finish);
+                }
               } else {
                 finish();
               }
@@ -3524,9 +3532,13 @@ const workspaceHydrationDelayDocumentScript = `(() => {
         if (property === "oncomplete") {
           oncomplete = value;
           target.oncomplete = (event) => {
-            window.__workspaceHydrationTest.pending.push(() =>
-              value?.(event),
-            );
+            if (window.__workspaceHydrationTest.released) {
+              value?.(event);
+            } else {
+              window.__workspaceHydrationTest.pending.push(() =>
+                value?.(event),
+              );
+            }
           };
           return true;
         }
@@ -4019,7 +4031,24 @@ test("protects saved drafts during a slow full-page reload", async () => {
       jobDescription: `Senior platform engineer ${PRIVATE_BROWSER_INPUT}`,
     };
     const expectedGenerated = `Tailored resume ${PRIVATE_GENERATED_CONTENT}`;
-    await seedGenerationFailureWorkspace(client, sessionId);
+    const sourceRecords = await seedGenerationFailureWorkspace(
+      client,
+      sessionId,
+    );
+    await evaluate(
+      client,
+      sessionId,
+      `import("/src/lib/indexed-db.ts").then(async ({ createLocalStore }) => {
+        await createLocalStore().createGeneration({
+          profileId: ${JSON.stringify(sourceRecords.profileId)},
+          jdId: ${JSON.stringify(sourceRecords.jobId)},
+          type: "coverLetter",
+          content: ${JSON.stringify(`Cover letter ${PRIVATE_GENERATED_COVER_LETTER}`)},
+        });
+        return true;
+      })`,
+    );
+    const expectedCoverLetter = `Cover letter ${PRIVATE_GENERATED_COVER_LETTER}`;
     await reloadPage(client, sessionId, {
       resumeText: expectedDraft.resume,
       jobDescriptionText: expectedDraft.jobDescription,
@@ -4043,7 +4072,10 @@ test("protects saved drafts during a slow full-page reload", async () => {
               busy: restoring.getAttribute("aria-busy"),
               resumeInput: Boolean(document.querySelector('[data-testid="textarea-resume"]')),
               jobDescriptionInput: Boolean(document.querySelector('[data-testid="textarea-job-description"]')),
-              generatedResult: Boolean(document.querySelector('[data-testid="textarea-generated-resume"]')),
+              generatedResumeResult: Boolean(document.querySelector('[data-testid="textarea-generated-resume"]')),
+              generatedCoverLetterResult: Boolean(document.querySelector('[data-testid="textarea-generated-coverLetter"]')),
+              resumeGenerationAction: Boolean(document.querySelector('[data-testid="button-generate-resume"]')),
+              coverLetterGenerationAction: Boolean(document.querySelector('[data-testid="button-generate-coverLetter"]')),
             });
             return;
           }
@@ -4060,7 +4092,10 @@ test("protects saved drafts during a slow full-page reload", async () => {
       busy: "true",
       resumeInput: false,
       jobDescriptionInput: false,
-      generatedResult: false,
+      generatedResumeResult: false,
+      generatedCoverLetterResult: false,
+      resumeGenerationAction: false,
+      coverLetterGenerationAction: false,
     });
 
     await evaluate(
@@ -4071,9 +4106,14 @@ test("protects saved drafts during a slow full-page reload", async () => {
     await waitForMissingTestId(client, sessionId, "workspace-restoring");
     await waitForTextareas(client, sessionId, expectedDraft);
     await waitForTestId(client, sessionId, "textarea-generated-resume");
+    await waitForTestId(client, sessionId, "textarea-generated-coverLetter");
     assert.equal(
       await readGeneratedValue(client, sessionId, "resume"),
       expectedGenerated,
+    );
+    assert.equal(
+      await readGeneratedValue(client, sessionId, "coverLetter"),
+      expectedCoverLetter,
     );
 
     const persistedDraft = await readWorkspaceDraft(client, sessionId);
@@ -4081,6 +4121,19 @@ test("protects saved drafts during a slow full-page reload", async () => {
     assert.equal(
       persistedDraft?.jobDescriptionText,
       expectedDraft.jobDescription,
+    );
+
+    await reloadBrowserPage(client, sessionId);
+    await waitForTextareas(client, sessionId, expectedDraft, 10_000);
+    await waitForTestId(client, sessionId, "textarea-generated-resume");
+    await waitForTestId(client, sessionId, "textarea-generated-coverLetter");
+    assert.equal(
+      await readGeneratedValue(client, sessionId, "resume"),
+      expectedGenerated,
+    );
+    assert.equal(
+      await readGeneratedValue(client, sessionId, "coverLetter"),
+      expectedCoverLetter,
     );
   } finally {
     await client?.close();
