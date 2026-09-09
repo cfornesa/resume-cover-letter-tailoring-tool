@@ -21,6 +21,7 @@ const RAW_UPSTREAM_PAYLOAD = "raw-upstream-provider-payload";
 const INVALID_PROVIDER_RESPONSE_DETAIL =
   "private-invalid-provider-fixture-response";
 const PRIVATE_BROWSER_INPUT = "private-browser-request-text";
+const PRIVATE_UPDATED_JOB_DESCRIPTION = "private-updated-job-description";
 const PRIVATE_GENERATED_CONTENT = "private-generated-resume-text";
 const PRIVATE_UNICODE_JOB_DESCRIPTION = "求人票非公開-日本語-🔒";
 const PRIVATE_UNICODE_RESUME = "履歴書非公開-résumé-Ελληνικά-🔒";
@@ -2689,11 +2690,11 @@ async function waitForTextareas(client, sessionId, expected, timeout = 5_000) {
   );
 }
 
-async function readWorkspaceDraft(client, sessionId) {
+async function readWorkspaceDraft(client, sessionId, basePath = "/") {
   return evaluate(
     client,
     sessionId,
-    `import("/src/lib/indexed-db.ts").then(async ({ createLocalStore }) => {
+    `import(${JSON.stringify(`${basePath}src/lib/indexed-db.ts`)}).then(async ({ createLocalStore }) => {
       const draft = await createLocalStore().getWorkspaceDraft();
       return draft
         ? { ...draft, revision: draft.revision }
@@ -2723,11 +2724,12 @@ async function waitForWorkspaceDraft(
   sessionId,
   expected,
   timeout = 5_000,
+  basePath = "/",
 ) {
   const deadline = Date.now() + timeout;
   let lastDraft;
   while (Date.now() < deadline) {
-    const draft = await readWorkspaceDraft(client, sessionId);
+    const draft = await readWorkspaceDraft(client, sessionId, basePath);
     lastDraft = draft;
     if (
       draft?.resumeText === expected.resumeText &&
@@ -6631,6 +6633,8 @@ async function runRealProviderGenerationAndAtsScenario(
   const normalizedBasePath = basePath.endsWith("/")
     ? basePath
     : `${basePath}/`;
+  const initialJobDescription = `Senior platform engineer ${PRIVATE_BROWSER_INPUT}`;
+  const updatedJobDescription = `Staff platform engineer ${PRIVATE_UPDATED_JOB_DESCRIPTION}`;
   const apiPort = await getFreePort();
   const appPort = await getFreePort();
   const upstreamRequests = [];
@@ -6683,12 +6687,21 @@ async function runRealProviderGenerationAndAtsScenario(
       if (upstreamMode === "success") {
         const content =
           operation === "parse-jd"
-            ? JSON.stringify({
-                requiredKeywords: ["TypeScript", "React", "Kubernetes"],
-                preferredKeywords: ["GraphQL"],
-                industry: "Technology",
-                seniorityLevel: "Senior",
-              })
+            ? JSON.stringify(
+                prompt.includes(updatedJobDescription)
+                  ? {
+                      requiredKeywords: ["Go", "PostgreSQL"],
+                      preferredKeywords: ["Kafka"],
+                      industry: "Finance",
+                      seniorityLevel: "Staff",
+                    }
+                  : {
+                      requiredKeywords: ["TypeScript", "React", "Kubernetes"],
+                      preferredKeywords: ["GraphQL"],
+                      industry: "Technology",
+                      seniorityLevel: "Senior",
+                    },
+              )
             : operation === "generate"
               ? JSON.stringify({
                   type: "coverLetter",
@@ -6809,15 +6822,67 @@ async function runRealProviderGenerationAndAtsScenario(
       browserProfile,
     ));
 
-    await seedGenerationFailureWorkspace(
+    await waitForMissingTestId(client, sessionId, "workspace-restoring");
+    await waitForWorkspaceDraft(
+      client,
+      sessionId,
+      {
+        resumeText: "",
+        jobDescriptionText: "",
+      },
+      5_000,
+      normalizedBasePath,
+    );
+    const sourceRecords = await seedSourceRecords(
       client,
       sessionId,
       normalizedBasePath,
     );
+    const encodedPrivateResume = JSON.stringify(
+      `Alex Candidate\nFrontend Engineer\n${PRIVATE_BROWSER_INPUT}`,
+    );
+    const encodedPrivateGeneratedContent = JSON.stringify(
+      `Tailored resume ${PRIVATE_GENERATED_CONTENT}`,
+    );
+    await evaluate(
+      client,
+      sessionId,
+      `import(${JSON.stringify(`${normalizedBasePath}src/lib/indexed-db.ts`)}).then(async ({ createLocalStore }) => {
+        const store = createLocalStore();
+        const job = await store.createJobDescription({
+          jdText: ${JSON.stringify(initialJobDescription)},
+          parsedResult: {
+            requiredKeywords: ["TypeScript", "React"],
+            preferredKeywords: ["GraphQL"],
+            industry: "Technology",
+            seniorityLevel: "Senior",
+          },
+        });
+        await store.updateResume(${JSON.stringify(
+          sourceRecords.resumeId,
+        )}, {
+          rawText: ${encodedPrivateResume},
+        });
+        await store.createGeneration({
+          profileId: ${JSON.stringify(sourceRecords.profileId)},
+          jdId: job.id,
+          type: "resume",
+          content: ${encodedPrivateGeneratedContent},
+        });
+        await store.saveWorkspaceDraft({
+          profileId: ${JSON.stringify(sourceRecords.profileId)},
+          resumeId: ${JSON.stringify(sourceRecords.resumeId)},
+          jdId: job.id,
+          resumeText: ${encodedPrivateResume},
+          jobDescriptionText: ${JSON.stringify(initialJobDescription)},
+        });
+        return job.id;
+      })`,
+    );
     await reloadPage(client, sessionId);
     await waitForTextareas(client, sessionId, {
       resume: `Alex Candidate\nFrontend Engineer\n${PRIVATE_BROWSER_INPUT}`,
-      jobDescription: `Senior platform engineer ${PRIVATE_BROWSER_INPUT}`,
+      jobDescription: initialJobDescription,
     });
     await waitForTestId(client, sessionId, "textarea-resume");
     await waitForTestId(client, sessionId, "textarea-job-description");
@@ -6849,7 +6914,7 @@ async function runRealProviderGenerationAndAtsScenario(
     await clickTestId(client, sessionId, "link-back-workspace");
     await waitForTextareas(client, sessionId, {
       resume: `Alex Candidate\nFrontend Engineer\n${PRIVATE_BROWSER_INPUT}`,
-      jobDescription: `Senior platform engineer ${PRIVATE_BROWSER_INPUT}`,
+      jobDescription: initialJobDescription,
     });
     await waitForTestId(client, sessionId, "button-generate-coverLetter");
     await waitForEnabledTestId(
@@ -6896,7 +6961,7 @@ async function runRealProviderGenerationAndAtsScenario(
     );
     assert.equal(
       parseFeedbackState.sourceText,
-      `Senior platform engineer ${PRIVATE_BROWSER_INPUT}`,
+      initialJobDescription,
     );
     assert.equal(parseFeedbackState.industry, "Technology");
     assert.equal(parseFeedbackState.seniorityLevel, "Senior");
@@ -6920,9 +6985,7 @@ async function runRealProviderGenerationAndAtsScenario(
         sessionId,
         `import(${indexedDbModulePath}).then(async ({ createLocalStore }) =>
           (await createLocalStore().listJobDescriptions()).find(
-            (job) => job.jdText === ${JSON.stringify(
-              `Senior platform engineer ${PRIVATE_BROWSER_INPUT}`,
-            )},
+            (job) => job.jdText === ${JSON.stringify(initialJobDescription)},
           )?.parsedResult
         )`,
       ),
@@ -6935,6 +6998,85 @@ async function runRealProviderGenerationAndAtsScenario(
       `${provider} parse results must be saved without provider-specific fields`,
     );
 
+    await setTextarea(
+      client,
+      sessionId,
+      "textarea-job-description",
+      updatedJobDescription,
+    );
+    await clickTestId(client, sessionId, "button-parse-job-description");
+    await waitForTestIdText(
+      client,
+      sessionId,
+      "job-description-feedback",
+      "parsed and saved",
+      15_000,
+    );
+    const updatedParseState = await evaluate(
+      client,
+      sessionId,
+      `(() => ({
+        sourceText: document.querySelector(
+          '[data-testid="textarea-job-description"]',
+        )?.value ?? "",
+        requiredKeywords: document.querySelector(
+          '[data-testid="textarea-jd-required-keywords"]',
+        )?.value ?? "",
+        preferredKeywords: document.querySelector(
+          '[data-testid="textarea-jd-preferred-keywords"]',
+        )?.value ?? "",
+        industry: document.querySelector(
+          '[data-testid="input-jd-industry"]',
+        )?.value ?? "",
+        seniorityLevel: document.querySelector(
+          '[data-testid="input-jd-seniority"]',
+        )?.value ?? "",
+      }))()`,
+    );
+    assert.deepEqual(updatedParseState, {
+      sourceText: updatedJobDescription,
+      requiredKeywords: "Go, PostgreSQL",
+      preferredKeywords: "Kafka",
+      industry: "Finance",
+      seniorityLevel: "Staff",
+    });
+    const updatedSavedJob = await evaluate(
+      client,
+      sessionId,
+      `import(${indexedDbModulePath}).then(async ({ createLocalStore }) =>
+        (await createLocalStore().listJobDescriptions()).find(
+          (job) => job.jdText === ${JSON.stringify(updatedJobDescription)},
+        )
+      )`,
+    );
+    assert.deepEqual(
+      updatedSavedJob?.parsedResult,
+      {
+        requiredKeywords: ["Go", "PostgreSQL"],
+        preferredKeywords: ["Kafka"],
+        industry: "Finance",
+        seniorityLevel: "Staff",
+      },
+      `${provider} reparsing must replace the existing saved normalized fields`,
+    );
+    assert.equal(
+      updatedSavedJob?.jdText,
+      updatedJobDescription,
+      `${provider} reparsing must pair the new normalized fields with the edited text`,
+    );
+    assert.equal(
+      await evaluate(
+        client,
+        sessionId,
+        `import(${indexedDbModulePath}).then(async ({ createLocalStore }) =>
+          (await createLocalStore().listJobDescriptions()).some(
+            (job) => job.jdText === ${JSON.stringify(initialJobDescription)},
+          )
+        )`,
+      ),
+      false,
+      `${provider} reparsing must not leave the old saved job description behind`,
+    );
     upstreamMode = "failure";
     await clickTestId(client, sessionId, "button-generate-coverLetter");
     await waitForTestIdText(
@@ -6983,7 +7125,7 @@ async function runRealProviderGenerationAndAtsScenario(
     );
     assert.equal(
       generationFeedbackState.jobDescriptionText,
-      `Senior platform engineer ${PRIVATE_BROWSER_INPUT}`,
+      updatedJobDescription,
     );
     assert.doesNotMatch(
       `${generationFeedbackState.text}\n${generationFeedbackState.markup}`,
@@ -7105,7 +7247,7 @@ async function runRealProviderGenerationAndAtsScenario(
     );
     assert.equal(
       atsFeedbackState.jobDescriptionText,
-      `Senior platform engineer ${PRIVATE_BROWSER_INPUT}`,
+      updatedJobDescription,
     );
     assert.doesNotMatch(
       `${atsFeedbackState.text}\n${atsFeedbackState.markup}`,
@@ -7180,6 +7322,36 @@ async function runRealProviderGenerationAndAtsScenario(
       },
       "the successful ATS retry should persist the recovered report",
     );
+    await reloadPage(client, sessionId, {
+      resumeText: `Alex Candidate\nFrontend Engineer\n${PRIVATE_BROWSER_INPUT}`,
+      jobDescriptionText: updatedJobDescription,
+    });
+    await waitForTestId(client, sessionId, "parsed-job-description");
+    assert.deepEqual(
+      await evaluate(
+        client,
+        sessionId,
+        `(() => ({
+          sourceText: document.querySelector(
+            '[data-testid="textarea-job-description"]',
+          )?.value ?? "",
+          requiredKeywords: document.querySelector(
+            '[data-testid="textarea-jd-required-keywords"]',
+          )?.value ?? "",
+          preferredKeywords: document.querySelector(
+            '[data-testid="textarea-jd-preferred-keywords"]',
+          )?.value ?? "",
+          industry: document.querySelector(
+            '[data-testid="input-jd-industry"]',
+          )?.value ?? "",
+          seniorityLevel: document.querySelector(
+            '[data-testid="input-jd-seniority"]',
+          )?.value ?? "",
+        }))()`,
+      ),
+      updatedParseState,
+      `${provider} reparsed fields must survive a browser reload`,
+    );
 
     const providerRequests = upstreamRequests.filter(
       ({ provider: requestProvider }) => requestProvider === provider,
@@ -7204,9 +7376,16 @@ async function runRealProviderGenerationAndAtsScenario(
       providerRequests.some(
         ({ operation, body }) =>
           operation === "parse-jd" &&
-          body.includes(`Senior platform engineer ${PRIVATE_BROWSER_INPUT}`),
+          body.includes(initialJobDescription),
       ),
       `${provider} parsing must include the submitted job description upstream`,
+    );
+    assert.ok(
+      providerRequests.some(
+        ({ operation, body }) =>
+          operation === "parse-jd" && body.includes(updatedJobDescription),
+      ),
+      `${provider} reparsing must send the edited job description upstream`,
     );
     assert.ok(
       providerRequests.some(
