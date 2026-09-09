@@ -1,6 +1,60 @@
 import pino, { type DestinationStream, type Logger } from "pino";
 import type { IncomingMessage, ServerResponse } from "node:http";
 
+export type ProviderFailureOperation = "parse-jd" | "generate" | "ats-check";
+
+export type ProviderFailureClassification =
+  | "configuration_error"
+  | "timeout"
+  | "rate_limited"
+  | "malformed_response"
+  | "refused"
+  | "upstream_error"
+  | "unknown";
+
+export type ProviderFailureDiagnostic = Readonly<{
+  operation: ProviderFailureOperation;
+  classification: ProviderFailureClassification;
+  statusCode: number;
+  requestId?: string;
+}>;
+
+export type ProviderFailureDiagnosticEvent = ProviderFailureDiagnostic & {
+  event: "provider_failure";
+};
+
+type DiagnosticLogger = {
+  warn(fields: ProviderFailureDiagnosticEvent, message: string): void;
+};
+
+/**
+ * Build the only event shape allowed for provider-failure diagnostics.
+ *
+ * Do not spread the input here: callers may be holding a caught provider
+ * value or a future object with request/upstream data attached to it.
+ */
+export function providerFailureDiagnostic(
+  diagnostic: ProviderFailureDiagnostic,
+): ProviderFailureDiagnosticEvent {
+  return {
+    event: "provider_failure",
+    operation: diagnostic.operation,
+    classification: diagnostic.classification,
+    statusCode: diagnostic.statusCode,
+    ...(diagnostic.requestId ? { requestId: diagnostic.requestId } : {}),
+  };
+}
+
+export function logProviderFailure(
+  target: DiagnosticLogger,
+  diagnostic: ProviderFailureDiagnostic,
+): void {
+  target.warn(
+    providerFailureDiagnostic(diagnostic),
+    "Provider request failed",
+  );
+}
+
 export function errorLogSerializer(_error: unknown) {
   // Provider and parser errors can contain prompts, generated content, or
   // credentials. Keep the error shape useful only as a failure marker; the

@@ -26,6 +26,8 @@ import {
 import {
   createLogger,
   errorLogSerializer,
+  logProviderFailure,
+  providerFailureDiagnostic,
   requestLogSerializer,
   responseLogSerializer,
 } from "./lib/logger";
@@ -1326,6 +1328,62 @@ test("request logging excludes body, query, and credentials", () => {
   assert.deepEqual(responseLogSerializer({ statusCode: 502 } as never), {
     statusCode: 502,
   });
+});
+
+test("provider failure diagnostics reject raw payload and credential fields", () => {
+  const privatePayload = "raw-provider-payload-private-marker";
+  const privateCredential = "private-provider-credential";
+  const diagnostic = providerFailureDiagnostic({
+    operation: "generate",
+    classification: "upstream_error",
+    statusCode: 502,
+    requestId: "provider-diagnostic-correlation-1",
+    rawPayload: privatePayload,
+    credential: privateCredential,
+  } as unknown as {
+    operation: "generate";
+    classification: "upstream_error";
+    statusCode: number;
+    requestId: string;
+  });
+
+  assert.deepEqual(diagnostic, {
+    event: "provider_failure",
+    operation: "generate",
+    classification: "upstream_error",
+    statusCode: 502,
+    requestId: "provider-diagnostic-correlation-1",
+  });
+  assert.doesNotMatch(
+    JSON.stringify(diagnostic),
+    /raw-provider-payload-private-marker|private-provider-credential/,
+  );
+});
+
+test("provider failure logs contain only safe diagnostic fields", () => {
+  const messages: Array<Record<string, unknown>> = [];
+  const target = {
+    warn(fields: Record<string, unknown>, _message: string) {
+      messages.push(fields);
+    },
+  };
+
+  logProviderFailure(target, {
+    operation: "parse-jd",
+    classification: "malformed_response",
+    statusCode: 502,
+    requestId: "provider-log-correlation-2",
+  });
+
+  assert.deepEqual(messages, [
+    {
+      event: "provider_failure",
+      operation: "parse-jd",
+      classification: "malformed_response",
+      statusCode: 502,
+      requestId: "provider-log-correlation-2",
+    },
+  ]);
 });
 
 test("production JSON logs keep provider, parser, and non-Error failures private", async () => {

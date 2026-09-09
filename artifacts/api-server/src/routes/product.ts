@@ -15,6 +15,11 @@ import {
   ProviderAdapterRegistry,
   type ProviderAdapters,
 } from "../adapters";
+import {
+  logProviderFailure,
+  type ProviderFailureClassification,
+  type ProviderFailureOperation,
+} from "../lib/logger";
 import { SAFE_MESSAGES, requestIdFor, sendSafeError } from "./errors";
 
 export type { ProviderAdapters } from "../adapters";
@@ -23,6 +28,7 @@ function providerErrorResponse(error: unknown): {
   status: number;
   code: "provider_error" | "configuration_error";
   message: string;
+  classification: ProviderFailureClassification;
 } {
   const parsedError = ProviderErrorSchema.safeParse(error);
 
@@ -31,6 +37,7 @@ function providerErrorResponse(error: unknown): {
       status: 502,
       code: "provider_error",
       message: SAFE_MESSAGES.providerRequestFailed,
+      classification: "unknown",
     };
   }
 
@@ -40,52 +47,67 @@ function providerErrorResponse(error: unknown): {
         status: 400,
         code: "configuration_error",
         message: SAFE_MESSAGES.providerConfiguration,
+        classification: "configuration_error",
       };
     case "timeout":
       return {
         status: 504,
         code: "provider_error",
         message: SAFE_MESSAGES.providerTimeout,
+        classification: "timeout",
       };
     case "rate_limited":
       return {
         status: 429,
         code: "provider_error",
         message: SAFE_MESSAGES.providerRateLimited,
+        classification: "rate_limited",
       };
     case "malformed_response":
       return {
         status: 502,
         code: "provider_error",
         message: SAFE_MESSAGES.invalidProviderResponse,
+        classification: "malformed_response",
       };
     case "refused":
       return {
         status: 502,
         code: "provider_error",
         message: SAFE_MESSAGES.providerRefused,
+        classification: "refused",
       };
     case "upstream_error":
       return {
         status: 502,
         code: "provider_error",
         message: SAFE_MESSAGES.providerUpstreamFailure,
+        classification: "upstream_error",
       };
     default:
       return {
         status: 502,
         code: "provider_error",
         message: SAFE_MESSAGES.providerRequestFailed,
+        classification: "unknown",
       };
   }
 }
 
 function sendProviderError(
+  operation: ProviderFailureOperation,
+  request: Request,
   response: Response,
   error: unknown,
   requestId: string | undefined,
 ): void {
   const failure = providerErrorResponse(error);
+  logProviderFailure(request.log, {
+    operation,
+    classification: failure.classification,
+    statusCode: failure.status,
+    requestId,
+  });
   sendSafeError(
     response,
     failure.status,
@@ -96,9 +118,17 @@ function sendProviderError(
 }
 
 function sendInvalidProviderResponse(
+  operation: ProviderFailureOperation,
+  request: Request,
   response: Response,
   requestId: string | undefined,
 ): void {
+  logProviderFailure(request.log, {
+    operation,
+    classification: "malformed_response",
+    statusCode: 502,
+    requestId,
+  });
   sendSafeError(
     response,
     502,
@@ -137,13 +167,13 @@ async function handleParseJobDescription(
       ParseJobDescriptionResponseSchema.safeParse(providerResponse);
 
     if (!parsedResponse.success) {
-      sendInvalidProviderResponse(response, requestId);
+      sendInvalidProviderResponse("parse-jd", request, response, requestId);
       return;
     }
 
     response.json(parsedResponse.data);
   } catch (error: unknown) {
-    sendProviderError(response, error, requestId);
+    sendProviderError("parse-jd", request, response, error, requestId);
   }
 }
 
@@ -171,13 +201,13 @@ async function handleGenerate(
     const parsedResponse = GenerateResponseSchema.safeParse(providerResponse);
 
     if (!parsedResponse.success) {
-      sendInvalidProviderResponse(response, requestId);
+      sendInvalidProviderResponse("generate", request, response, requestId);
       return;
     }
 
     response.json(parsedResponse.data);
   } catch (error: unknown) {
-    sendProviderError(response, error, requestId);
+    sendProviderError("generate", request, response, error, requestId);
   }
 }
 
@@ -205,13 +235,13 @@ async function handleAtsCheck(
     const parsedResponse = AtsCheckResponseSchema.safeParse(providerResponse);
 
     if (!parsedResponse.success) {
-      sendInvalidProviderResponse(response, requestId);
+      sendInvalidProviderResponse("ats-check", request, response, requestId);
       return;
     }
 
     response.json(parsedResponse.data);
   } catch (error: unknown) {
-    sendProviderError(response, error, requestId);
+    sendProviderError("ats-check", request, response, error, requestId);
   }
 }
 
