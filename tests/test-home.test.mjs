@@ -3164,6 +3164,8 @@ async function installProviderMock(client, sessionId) {
         releaseParse: null,
         releaseAts: null,
         parseAborted: 0,
+        generateCount: 0,
+        generateContents: null,
       };
       const response = (body, status = 200) => new Response(
         JSON.stringify(body),
@@ -3219,23 +3221,30 @@ async function installProviderMock(client, sessionId) {
             seniorityLevel: "Senior",
           });
         }
-        if (operation === "generate" && mode === "loading") {
-          return new Promise((resolve) => {
-            window.__providerMock.releaseGenerate = () => resolve(response({
-              type: body.type,
-              content: body.type === "resume"
-                ? "Generated resume for Alex"
-                : "Generated cover letter for Alex",
-            }));
-          });
-        }
         if (operation === "generate") {
-          return response({
+          const configuredContent =
+            Array.isArray(window.__providerMock.generateContents) &&
+            typeof window.__providerMock.generateContents[
+              window.__providerMock.generateCount
+            ] === "string"
+              ? window.__providerMock.generateContents[
+                  window.__providerMock.generateCount
+                ]
+              : body.type === "resume"
+                ? "Generated resume for Alex"
+                : "Generated cover letter for Alex";
+          window.__providerMock.generateCount += 1;
+          const generatedResponse = response({
             type: body.type,
-            content: body.type === "resume"
-              ? "Generated resume for Alex"
-              : "Generated cover letter for Alex",
+            content: configuredContent,
           });
+          if (mode === "loading") {
+            return new Promise((resolve) => {
+              window.__providerMock.releaseGenerate = () =>
+                resolve(generatedResponse);
+            });
+          }
+          return generatedResponse;
         }
         if (operation === "ats" && mode === "loading") {
           return new Promise((resolve) => {
@@ -5341,6 +5350,7 @@ test("clears a saved cover-letter ATS report when the letter is revised", async 
     await clickTestId(client, sessionId, "button-save-settings");
     await waitForPageText(client, sessionId, "Provider settings saved");
     await clickTestId(client, sessionId, "link-back-workspace");
+    await waitForTestId(client, sessionId, "select-active-profile");
     await waitForTestId(client, sessionId, "button-parse-job-description");
 
     assert.equal(
@@ -5515,6 +5525,259 @@ test("clears a saved cover-letter ATS report when the letter is revised", async 
         inferredIndustryGaps: ["Fintech"],
       },
     });
+  } finally {
+    await client?.close();
+    await stopProcess(browser);
+    await stopProcess(appProcess);
+    await rm(browserProfile, {
+      recursive: true,
+      force: true,
+      maxRetries: 10,
+      retryDelay: 100,
+    });
+  }
+});
+
+test("does not reuse an earlier ATS report when a cover letter is regenerated", async () => {
+  const appPort = await getFreePort();
+  const appProcess = spawn(
+    "pnpm",
+    ["--filter", "@workspace/resume-tailoring", "run", "dev"],
+    {
+      env: {
+        ...process.env,
+        BASE_PATH: "/",
+        PORT: String(appPort),
+        NODE_ENV: "test",
+      },
+      detached: true,
+      stdio: "ignore",
+    },
+  );
+  const browserProfile = await mkdtemp(
+    join(tmpdir(), "cover-letter-regeneration-browser-"),
+  );
+  let browser;
+  let client;
+  let sessionId;
+
+  const originalContent =
+    "Original cover letter with the earlier ATS analysis.";
+  const regeneratedContent =
+    "Regenerated cover letter with new evidence and no prior ATS analysis.";
+  const expectedAtsReport = {
+    matchScore: 87,
+    missingCritical: ["Kubernetes"],
+    missingPreferred: ["GraphQL"],
+    inferredIndustryGaps: ["Fintech"],
+  };
+  const expectedDraft = {
+    resumeText: "Alex Candidate\nFrontend Engineer\nTypeScript and React",
+    jobDescriptionText:
+      "Senior frontend engineer building reliable TypeScript and React products.",
+  };
+
+  try {
+    const appUrl = `http://127.0.0.1:${appPort}/`;
+    await waitForHttp(appUrl);
+    ({ browser, client, sessionId } = await launchBrowser(
+      appUrl,
+      browserProfile,
+      storageRetryControllerDocumentScript,
+    ));
+
+    const sourceRecords = await seedSourceRecords(client, sessionId);
+    await reloadPage(client, sessionId);
+    await waitForTestId(client, sessionId, "select-active-profile");
+    await installProviderMock(client, sessionId);
+    await setProviderMockModes(client, sessionId, {
+      generateContents: [originalContent, regeneratedContent],
+    });
+    await clickTestId(client, sessionId, "link-settings");
+    await waitForTestId(client, sessionId, "input-api-key");
+    await setControlValue(client, sessionId, "input-api-key", TEST_API_KEY);
+    await clickTestId(client, sessionId, "button-save-settings");
+    await waitForPageText(client, sessionId, "Provider settings saved");
+    await clickTestId(client, sessionId, "link-back-workspace");
+    await waitForTestId(client, sessionId, "button-parse-job-description");
+
+    assert.equal(
+      await evaluate(
+        client,
+        sessionId,
+        `document.querySelector('[data-testid="select-active-profile"]')?.value`,
+      ),
+      sourceRecords.profileId,
+    );
+    await setTextarea(
+      client,
+      sessionId,
+      "textarea-resume",
+      expectedDraft.resumeText,
+    );
+    await setTextarea(
+      client,
+      sessionId,
+      "textarea-job-description",
+      expectedDraft.jobDescriptionText,
+    );
+    await clickTestId(client, sessionId, "button-parse-job-description");
+    await waitForTestId(client, sessionId, "parsed-job-description");
+    await waitForTestIdText(
+      client,
+      sessionId,
+      "job-description-feedback",
+      "parsed and saved",
+    );
+
+    await waitForEnabledTestId(
+      client,
+      sessionId,
+      "button-generate-coverLetter",
+    );
+    await clickTestId(client, sessionId, "button-generate-coverLetter");
+    await waitForGeneratedValue(
+      client,
+      sessionId,
+      "coverLetter",
+      originalContent,
+    );
+    await waitForTestIdText(
+      client,
+      sessionId,
+      "generation-feedback-coverLetter",
+      "saved in this browser",
+    );
+    await clickTestId(client, sessionId, "button-analyze-ats-coverLetter");
+    await waitForTestId(client, sessionId, "ats-report");
+    await waitForTestIdText(
+      client,
+      sessionId,
+      "ats-feedback-coverLetter",
+      "analysis saved",
+    );
+
+    const originalRecord = await evaluate(
+      client,
+      sessionId,
+      `import("/src/lib/indexed-db.ts").then(async ({ createLocalStore }) => {
+        const generation = (await createLocalStore().listGenerations())
+          .find(({ type, content }) =>
+            type === "coverLetter" && content === ${JSON.stringify(originalContent)}
+          );
+        return {
+          content: generation?.content,
+          report: generation?.atsReport ?? null,
+        };
+      })`,
+    );
+    assert.deepEqual(originalRecord, {
+      content: originalContent,
+      report: expectedAtsReport,
+    });
+
+    await clickTestId(
+      client,
+      sessionId,
+      "button-reset-generated-coverLetter",
+    );
+    await waitForTestId(client, sessionId, "button-generate-coverLetter");
+    await clickTestId(client, sessionId, "button-generate-coverLetter");
+    await waitForGeneratedValue(
+      client,
+      sessionId,
+      "coverLetter",
+      regeneratedContent,
+    );
+    await waitForMissingTestId(client, sessionId, "ats-report");
+    assert.deepEqual(
+      await evaluate(
+        client,
+        sessionId,
+        `(() => {
+          const panel = document.querySelector('[data-testid="ats-panel-coverLetter"]');
+          return {
+            content: document.querySelector(
+              '[data-testid="textarea-generated-coverLetter"]',
+            )?.value ?? null,
+            score: panel?.querySelector('[role="progressbar"]')?.getAttribute(
+              "aria-valuenow",
+            ) ?? null,
+            containsEarlierGap: panel?.textContent.includes("Kubernetes") ?? false,
+          };
+        })()`,
+      ),
+      {
+        content: regeneratedContent,
+        score: null,
+        containsEarlierGap: false,
+      },
+      "regeneration must clear the earlier ATS report from the visible draft",
+    );
+
+    const generationsAfterRegeneration = await evaluate(
+      client,
+      sessionId,
+      `import("/src/lib/indexed-db.ts").then(async ({ createLocalStore }) =>
+        (await createLocalStore().listGenerations())
+          .filter(({ type }) => type === "coverLetter")
+          .map(({ content, atsReport }) => ({
+            content,
+            report: atsReport ?? null,
+          }))
+          .sort((left, right) => left.content.localeCompare(right.content))
+      )`,
+    );
+    assert.deepEqual(generationsAfterRegeneration, [
+      { content: originalContent, report: expectedAtsReport },
+      { content: regeneratedContent, report: null },
+    ]);
+
+    await reloadPage(client, sessionId, expectedDraft);
+    await waitForTestId(client, sessionId, "textarea-generated-coverLetter");
+    await waitForMissingTestId(client, sessionId, "ats-report");
+    assert.deepEqual(
+      await evaluate(
+        client,
+        sessionId,
+        `(() => ({
+          content: document.querySelector(
+            '[data-testid="textarea-generated-coverLetter"]',
+          )?.value ?? null,
+          score: document.querySelector(
+            '[data-testid="ats-panel-coverLetter"] [role="progressbar"]',
+          )?.getAttribute("aria-valuenow") ?? null,
+          containsEarlierGap: document.querySelector(
+            '[data-testid="ats-panel-coverLetter"]',
+          )?.textContent.includes("Kubernetes") ?? false,
+        }))()`,
+      ),
+      {
+        content: regeneratedContent,
+        score: null,
+        containsEarlierGap: false,
+      },
+      "reload must restore the regenerated content without the earlier ATS report",
+    );
+
+    const generationsAfterReload = await evaluate(
+      client,
+      sessionId,
+      `import("/src/lib/indexed-db.ts").then(async ({ createLocalStore }) =>
+        (await createLocalStore().listGenerations())
+          .filter(({ type }) => type === "coverLetter")
+          .map(({ content, atsReport }) => ({
+            content,
+            report: atsReport ?? null,
+          }))
+          .sort((left, right) => left.content.localeCompare(right.content))
+      )`,
+    );
+    assert.deepEqual(
+      generationsAfterReload,
+      generationsAfterRegeneration,
+      "reload must preserve each generation's content/report pairing",
+    );
   } finally {
     await client?.close();
     await stopProcess(browser);

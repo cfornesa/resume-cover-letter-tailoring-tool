@@ -27,4 +27,6 @@ case alone before attributing the failure to a focused UI change. When browser
 cases share local dev-server and Chromium resources, run the full file with
 test concurrency disabled to avoid cross-case timing noise, and use
 `git diff --check` plus the focused diff to ensure validation formatting does
-not expand the task's scope.
+not expand the task's scope. After navigating back from Settings, wait for the
+hydrated library selector before asserting the active saved profile; workspace
+action controls can appear first.
