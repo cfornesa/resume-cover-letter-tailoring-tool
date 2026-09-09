@@ -24,3 +24,4 @@
 - [Production logger bindings](production-logger-bindings.md) — Pino child and setBindings context bypass call-field hooks and must be sanitized separately while preserving pino-http serializers.
 - [Express startup errors](express-startup-errors.md) — attach startup diagnostics to server events because Express can route listen errors through the callback.
 - [Browser provider fixtures](browser-provider-fixtures.md) — page-reload tests must reinstall page-memory provider mocks and transient settings before retrying provider-backed actions.
+- [In-flight generated results](in-flight-generated-results.md) — cross-tab deletion can clear a saved baseline before a late provider response returns; retain request ownership separately until completion.

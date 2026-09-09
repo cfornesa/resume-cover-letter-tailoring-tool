@@ -66,6 +66,7 @@ import {
   updateGeneration,
   updateResume as updateStoredResume,
   LibraryRecordConflictError,
+  LibraryRecordNotFoundError,
   LocalStorageError,
   savePendingAtsRecovery,
   WorkspaceDraftConflictError,
@@ -284,6 +285,9 @@ function Home() {
     resume: 0,
     coverLetter: 0,
   });
+  const atsGenerationRef = useRef<
+    Partial<Record<GenerationType, Generation>>
+  >({});
   const atsAbortControllerRef = useRef<
     Partial<Record<GenerationType, AbortController>>
   >({});
@@ -600,7 +604,8 @@ function Home() {
       if (
         baseline &&
         baseline.profileId === activeProfileId &&
-        baseline.jdId === jobDescriptionId
+        baseline.jdId === jobDescriptionId &&
+        generations.some((generation) => generation.id === baseline.id)
       ) {
         continue;
       }
@@ -969,8 +974,23 @@ function Home() {
         jobDescriptionId,
         current.coverLetter,
       );
+      const deletedResumeBaseline =
+        (generationBaselineRef.current.resume ||
+          atsGenerationRef.current.resume) &&
+        current.resume ===
+          (generationBaselineRef.current.resume ||
+            atsGenerationRef.current.resume)!.content &&
+        !selectedResume;
+      const deletedCoverLetterBaseline =
+        (generationBaselineRef.current.coverLetter ||
+          atsGenerationRef.current.coverLetter) &&
+        current.coverLetter ===
+          (generationBaselineRef.current.coverLetter ||
+            atsGenerationRef.current.coverLetter)!.content &&
+        !selectedCoverLetter;
       return {
         ...(generationEditedRef.current.resume ||
+        deletedResumeBaseline ||
         (generationBaselineRef.current.resume &&
           current.resume !== generationBaselineRef.current.resume.content)
           ? { resume: current.resume }
@@ -978,6 +998,7 @@ function Home() {
             ? { resume: selectedResume.content }
             : {}),
         ...(generationEditedRef.current.coverLetter ||
+        deletedCoverLetterBaseline ||
         (generationBaselineRef.current.coverLetter &&
           current.coverLetter !==
             generationBaselineRef.current.coverLetter.content)
@@ -1516,6 +1537,7 @@ function Home() {
 
     const attempt = atsAttemptRef.current[type] + 1;
     atsAttemptRef.current[type] = attempt;
+    atsGenerationRef.current[type] = record;
     setAtsFeedback((current) => {
       const next = { ...current };
       delete next[type];
@@ -1579,6 +1601,22 @@ function Home() {
       await saveAtsReport();
     } catch (caught) {
       if (atsAttemptRef.current[type] !== attempt) return;
+      if (caught instanceof LibraryRecordNotFoundError) {
+        if (pendingAtsRecoveryRef.current?.generationId === record.id) {
+          clearPendingAtsRecovery();
+          pendingAtsRecoveryRef.current = undefined;
+          setPendingAtsRecovery(undefined);
+        }
+        setAtsFeedback((current) => ({
+          ...current,
+          [type]: {
+            kind: 'error',
+            message:
+              'This generated result was deleted before ATS analysis finished. Open another saved result or generate a new draft to retry.',
+          },
+        }));
+        return;
+      }
       if (caught instanceof LibraryRecordConflictError) {
         setAtsFeedback((current) => ({
           ...current,
@@ -1621,6 +1659,9 @@ function Home() {
         },
       }));
     } finally {
+      if (atsGenerationRef.current[type]?.id === record.id) {
+        delete atsGenerationRef.current[type];
+      }
       if (atsAbortControllerRef.current[type] === atsAbortController) {
         delete atsAbortControllerRef.current[type];
       }

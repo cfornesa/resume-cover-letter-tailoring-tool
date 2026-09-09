@@ -142,6 +142,13 @@ export class LibraryRecordConflictError extends Error {
   }
 }
 
+export class LibraryRecordNotFoundError extends Error {
+  constructor() {
+    super("This saved item no longer exists.");
+    this.name = "LibraryRecordNotFoundError";
+  }
+}
+
 export type GenerationRestoreSource = "profile" | "jobDescription";
 
 export class GenerationSourceMissingError extends Error {
@@ -829,7 +836,7 @@ export function createLocalStore(options: LocalStoreOptions = {}): LocalStore {
       request.onsuccess = () => {
         const existing = request.result as StoreRecordMap[Name] | undefined;
         if (!existing) {
-          failure = new Error(`Saved item "${id}" was not found.`);
+          failure = new LibraryRecordNotFoundError();
           return;
         }
         if (

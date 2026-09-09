@@ -2802,6 +2802,51 @@ async function seedSourceRecords(client, sessionId, basePath = "/") {
   );
 }
 
+async function seedAtsDeletionScenario(client, sessionId, sourceRecords) {
+  const encodedProfileId = JSON.stringify(sourceRecords.profileId);
+  const encodedResumeId = JSON.stringify(sourceRecords.resumeId);
+  return evaluate(
+    client,
+    sessionId,
+    `import("/src/lib/indexed-db.ts").then(async ({ createLocalStore }) => {
+      const store = createLocalStore();
+      const job = await store.createJobDescription({
+        jdText: "Senior frontend engineer for a reliable web platform",
+        parsedResult: {
+          requiredKeywords: ["TypeScript", "React"],
+          preferredKeywords: ["GraphQL"],
+          industry: "Technology",
+          seniorityLevel: "Senior",
+        },
+      });
+      const resume = await store.createGeneration({
+        profileId: ${encodedProfileId},
+        jdId: job.id,
+        type: "resume",
+        content: "Saved tailored resume pending ATS deletion",
+      });
+      const coverLetter = await store.createGeneration({
+        profileId: ${encodedProfileId},
+        jdId: job.id,
+        type: "coverLetter",
+        content: "Saved cover letter must keep its own ATS metadata",
+      });
+      await store.saveWorkspaceDraft({
+        profileId: ${encodedProfileId},
+        resumeId: ${encodedResumeId},
+        jdId: job.id,
+        resumeText: resume.content,
+        jobDescriptionText: job.jdText,
+      });
+      return {
+        jobId: job.id,
+        resumeGenerationId: resume.id,
+        coverLetterGenerationId: coverLetter.id,
+      };
+    })`,
+  );
+}
+
 async function seedGenerationFailureWorkspace(
   client,
   sessionId,
@@ -3117,6 +3162,7 @@ async function installProviderMock(client, sessionId) {
         requests: [],
         releaseGenerate: null,
         releaseParse: null,
+        releaseAts: null,
         parseAborted: 0,
       };
       const response = (body, status = 200) => new Response(
@@ -3191,6 +3237,16 @@ async function installProviderMock(client, sessionId) {
               : "Generated cover letter for Alex",
           });
         }
+        if (operation === "ats" && mode === "loading") {
+          return new Promise((resolve) => {
+            window.__providerMock.releaseAts = () => resolve(response({
+              matchScore: 87,
+              missingCritical: window.__providerMock.atsMissingCritical,
+              missingPreferred: ["GraphQL"],
+              inferredIndustryGaps: ["Fintech"],
+            }));
+          });
+        }
         return response({
           matchScore: 87,
           missingCritical: window.__providerMock.atsMissingCritical,
@@ -3226,6 +3282,21 @@ async function releaseDelayedGeneration(client, sessionId) {
       }
       window.__providerMock.releaseGenerate();
       window.__providerMock.releaseGenerate = null;
+      return true;
+    })()`,
+  );
+}
+
+async function releaseDelayedAts(client, sessionId) {
+  await evaluate(
+    client,
+    sessionId,
+    `(() => {
+      if (!window.__providerMock?.releaseAts) {
+        throw new Error("No delayed ATS request is waiting for release.");
+      }
+      window.__providerMock.releaseAts();
+      window.__providerMock.releaseAts = null;
       return true;
     })()`,
   );
@@ -11941,6 +12012,163 @@ test("keeps ATS reports paired when two tabs switch saved generations", async ()
       "Saved tailored resume draft A",
       61,
       "Safe critical A",
+    );
+  } finally {
+    await client?.close();
+    await stopProcess(browser);
+    await stopProcess(appProcess);
+    await rm(browserProfile, {
+      recursive: true,
+      force: true,
+      maxRetries: 10,
+      retryDelay: 100,
+    });
+  }
+});
+
+test("does not attach a late ATS report after its generated result is deleted", async () => {
+  const appPort = await getFreePort();
+  const appProcess = spawn(
+    "pnpm",
+    ["--filter", "@workspace/resume-tailoring", "run", "dev"],
+    {
+      env: {
+        ...process.env,
+        BASE_PATH: "/",
+        PORT: String(appPort),
+        NODE_ENV: "test",
+      },
+      detached: true,
+      stdio: "ignore",
+    },
+  );
+  const browserProfile = await mkdtemp(
+    join(tmpdir(), "late-ats-delete-browser-"),
+  );
+  let browser;
+  let client;
+  let firstSessionId;
+  let secondSessionId;
+
+  try {
+    const appUrl = `http://127.0.0.1:${appPort}/`;
+    await waitForHttp(appUrl);
+    ({ browser, client, sessionId: firstSessionId } = await launchBrowser(
+      appUrl,
+      browserProfile,
+    ));
+    const sourceRecords = await seedSourceRecords(client, firstSessionId);
+    const generationRecords = await seedAtsDeletionScenario(
+      client,
+      firstSessionId,
+      sourceRecords,
+    );
+    await reloadPage(client, firstSessionId);
+    await waitForTestId(client, firstSessionId, "select-active-profile");
+    await installProviderMock(client, firstSessionId);
+
+    await clickTestId(client, firstSessionId, "link-settings");
+    await waitForTestId(client, firstSessionId, "input-api-key");
+    await setControlValue(
+      client,
+      firstSessionId,
+      "input-api-key",
+      TEST_API_KEY,
+    );
+    await clickTestId(client, firstSessionId, "button-save-settings");
+    await waitForPageText(client, firstSessionId, "Provider settings saved");
+    await clickTestId(client, firstSessionId, "link-back-workspace");
+    await waitForTestId(
+      client,
+      firstSessionId,
+      "textarea-generated-resume",
+    );
+    await waitForTestId(
+      client,
+      firstSessionId,
+      "textarea-generated-coverLetter",
+    );
+
+    await setProviderMockModes(client, firstSessionId, { atsMode: "loading" });
+    await clickTestId(
+      client,
+      firstSessionId,
+      "button-analyze-ats-resume",
+    );
+    await waitForTestIdText(
+      client,
+      firstSessionId,
+      "button-analyze-ats-resume",
+      "Analyzing…",
+    );
+
+    ({ sessionId: secondSessionId } = await openBrowserTab(client, appUrl));
+    await waitForTestId(client, secondSessionId, "link-library");
+    await clickTestId(client, secondSessionId, "link-library");
+    await waitForTestId(client, secondSessionId, "button-new-profile");
+    await clickTestId(client, secondSessionId, "library-tab-generations");
+    const deleteTestId = `button-delete-generation-${generationRecords.resumeGenerationId}`;
+    await waitForTestId(client, secondSessionId, deleteTestId);
+    await clickTestId(client, secondSessionId, deleteTestId);
+    await waitForTestIdText(
+      client,
+      secondSessionId,
+      "library-dialog",
+      "This removes only this generated result",
+    );
+    await clickTestId(client, secondSessionId, "button-confirm-delete");
+    await waitForMissingTestId(client, secondSessionId, "library-dialog");
+    await waitForMissingTestId(client, secondSessionId, deleteTestId);
+
+    await releaseDelayedAts(client, firstSessionId);
+    const safeFeedback =
+      "This generated result was deleted before ATS analysis finished. Open another saved result or generate a new draft to retry.";
+    await waitForTestIdText(
+      client,
+      firstSessionId,
+      "ats-feedback-resume",
+      safeFeedback,
+    );
+    assert.equal(
+      await evaluate(
+        client,
+        firstSessionId,
+        `document.querySelector('[data-testid="storage-recovery-alert"]')?.textContent ?? ""`,
+      ),
+      "",
+      "a deleted result must not create a misleading storage recovery action",
+    );
+    assert.doesNotMatch(
+      await evaluate(
+        client,
+        firstSessionId,
+        `document.querySelector('[data-testid="ats-feedback-resume"]')?.textContent ?? ""`,
+      ),
+      /Saved tailored resume pending ATS deletion|Senior frontend engineer/,
+      "deleted-result feedback must not expose submitted source text",
+    );
+
+    const remainingGenerations = await evaluate(
+      client,
+      firstSessionId,
+      `import("/src/lib/indexed-db.ts").then(async ({ createLocalStore }) =>
+        (await createLocalStore().listGenerations()).map(({ id, type, atsReport }) => ({
+          id,
+          type,
+          hasReport: Boolean(atsReport),
+        }))
+      )`,
+    );
+    assert.deepEqual(
+      remainingGenerations,
+      [
+        {
+          id: generationRecords.coverLetterGenerationId,
+          type: "coverLetter",
+          hasReport: false,
+        },
+      ],
+      "the deleted result must stay deleted and the sibling result must keep its own metadata",
     );
   } finally {
     await client?.close();
