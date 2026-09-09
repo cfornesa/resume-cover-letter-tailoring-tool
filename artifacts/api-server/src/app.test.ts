@@ -768,6 +768,157 @@ test("keeps Unicode request text and raw provider payloads out of direct API fai
   );
 });
 
+test("keeps every direct multilingual provider failure private and normalized", async () => {
+  const privateValues = {
+    jobDescription: "岗位描述 приватный النص الوظيفي",
+    resume: "履歴書 résumé приватное резюме",
+    generatedDraft: "生成された下書き مسودة خاصة",
+    credential: "private-multilingual-provider-credential",
+    providerPayload: "raw-provider-payload-private-marker",
+  };
+  const profile = {
+    id: "profile-multilingual-failures",
+    name: "Private Candidate",
+    skills: ["TypeScript"],
+    workHistory: [],
+    achievements: [],
+    education: [],
+    createdAt: "2026-09-05T12:00:00.000Z",
+    updatedAt: "2026-09-05T12:00:00.000Z",
+  };
+  const parsedJD = {
+    requiredKeywords: ["TypeScript"],
+    preferredKeywords: [],
+    industry: "Technology",
+    seniorityLevel: "Senior",
+  };
+  const requests = [
+    {
+      operation: "parse-jd",
+      body: {
+        jdText: privateValues.jobDescription,
+        provider: "openai",
+        apiKey: privateValues.credential,
+      },
+    },
+    {
+      operation: "generate",
+      body: {
+        type: "resume",
+        profile,
+        resumeText: privateValues.resume,
+        parsedJD,
+        provider: "openai",
+        apiKey: privateValues.credential,
+      },
+    },
+    {
+      operation: "ats-check",
+      body: {
+        generatedContent: privateValues.generatedDraft,
+        parsedJD,
+        provider: "openai",
+        apiKey: privateValues.credential,
+      },
+    },
+  ] as const;
+  const failures = [
+    {
+      code: "timeout" as const,
+      status: 504,
+      safeCode: "provider_error",
+      message: "The provider request timed out.",
+    },
+    {
+      code: "rate_limited" as const,
+      status: 429,
+      safeCode: "provider_error",
+      message: "The provider is rate limited.",
+    },
+    {
+      code: "refused" as const,
+      status: 502,
+      safeCode: "provider_error",
+      message: "The provider refused the request.",
+    },
+    {
+      code: "configuration_error" as const,
+      status: 400,
+      safeCode: "configuration_error",
+      message: "Provider configuration is invalid.",
+    },
+    {
+      code: "malformed_response" as const,
+      status: 502,
+      safeCode: "provider_error",
+      message: "The provider returned an invalid response.",
+    },
+  ];
+  let failureCode = failures[0].code;
+  const adapter = {
+    provider: "openai" as const,
+    parseJobDescription: () => runFailure(),
+    generate: () => runFailure(),
+    checkAts: () => runFailure(),
+  };
+
+  function runFailure(): unknown {
+    if (failureCode === "malformed_response") {
+      return { invalidResponse: privateValues.providerPayload };
+    }
+
+    throw {
+      ...providerError(
+        "openai",
+        failureCode,
+        failureCode === "timeout" || failureCode === "rate_limited",
+      ),
+      message: privateValues.providerPayload,
+    };
+  }
+
+  await withServer(
+    createServer(
+      createApp(createProductRouter(new ProviderAdapterRegistry([adapter]))),
+    ),
+    async (baseUrl) => {
+      for (const failure of failures) {
+        failureCode = failure.code;
+
+        for (const request of requests) {
+          const requestId = `multilingual-provider-${failure.code}-${request.operation}`;
+          const response = await post(
+            baseUrl,
+            `/api/${request.operation}`,
+            JSON.stringify(request.body),
+            { "x-request-id": requestId },
+          );
+
+          assert.equal(
+            response.status,
+            failure.status,
+            `${request.operation} ${failure.code} should keep its documented status`,
+          );
+          assert.deepEqual(JSON.parse(response.body), {
+            error: {
+              code: failure.safeCode,
+              message: failure.message,
+              requestId,
+            },
+          });
+          for (const privateValue of Object.values(privateValues)) {
+            assert.equal(
+              response.body.includes(privateValue),
+              false,
+              `${request.operation} ${failure.code} must not expose private provider or request data`,
+            );
+          }
+        }
+      }
+    },
+  );
+});
+
 test("maps timeout and rate-limit responses safely for every provider adapter", async () => {
   const upstreamRequests: Array<{ mode: string; body: string }> = [];
   let upstreamMode: "timeout" | "rate-limited" = "rate-limited";
