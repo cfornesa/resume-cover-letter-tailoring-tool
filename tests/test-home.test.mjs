@@ -3168,7 +3168,11 @@ async function captureProductRequests(client, sessionId) {
     if (message.sessionId !== sessionId) return;
     const request = message.params.request;
     const pathname = new URL(request.url).pathname;
-    if (!["/api/generate", "/api/ats-check"].includes(pathname)) return;
+    if (
+      !["/api/parse-jd", "/api/generate", "/api/ats-check"].includes(pathname)
+    ) {
+      return;
+    }
     requests.push({
       url: request.url,
       method: request.method,
@@ -6502,11 +6506,13 @@ async function runRealProviderGenerationAndAtsScenario(
       ]
         .filter((value) => typeof value === "string")
         .join("\n");
-      const operation = prompt.includes("ATS analysis")
-        ? "ats-check"
-        : prompt.includes("tailored content generator")
-          ? "generate"
-          : "unknown";
+      const operation = prompt.includes("job description parser")
+        ? "parse-jd"
+        : prompt.includes("ATS analysis")
+          ? "ats-check"
+          : prompt.includes("tailored content generator")
+            ? "generate"
+            : "unknown";
       upstreamRequests.push({
         operation,
         provider: requestProvider,
@@ -6517,11 +6523,18 @@ async function runRealProviderGenerationAndAtsScenario(
       });
       if (upstreamMode === "success") {
         const content =
-          operation === "generate"
+          operation === "parse-jd"
             ? JSON.stringify({
-                type: "coverLetter",
-                content: "Recovered cover letter after provider outage",
+                requiredKeywords: ["TypeScript", "React", "Kubernetes"],
+                preferredKeywords: ["GraphQL"],
+                industry: "Technology",
+                seniorityLevel: "Senior",
               })
+            : operation === "generate"
+              ? JSON.stringify({
+                  type: "coverLetter",
+                  content: "Recovered cover letter after provider outage",
+                })
             : JSON.stringify({
                 matchScore: 92,
                 missingCritical: [],
@@ -6686,6 +6699,84 @@ async function runRealProviderGenerationAndAtsScenario(
       "button-generate-coverLetter",
     );
 
+    upstreamMode = "success";
+    await clickTestId(client, sessionId, "button-parse-job-description");
+    await waitForTestIdText(
+      client,
+      sessionId,
+      "job-description-feedback",
+      "parsed and saved",
+      15_000,
+    );
+    const parseFeedbackState = await evaluate(
+      client,
+      sessionId,
+      `(() => {
+        const feedback = document.querySelector(
+          '[data-testid="job-description-feedback"]',
+        );
+        return {
+          text: feedback?.textContent ?? "",
+          markup: feedback?.outerHTML ?? "",
+          sourceText: document.querySelector(
+            '[data-testid="textarea-job-description"]',
+          )?.value ?? "",
+          industry: document.querySelector(
+            '[data-testid="input-jd-industry"]',
+          )?.value ?? "",
+          seniorityLevel: document.querySelector(
+            '[data-testid="input-jd-seniority"]',
+          )?.value ?? "",
+        };
+      })()`,
+    );
+    assert.equal(
+      parseFeedbackState.text,
+      "Job description parsed and saved in this browser.",
+      `${provider} parse feedback must use the provider-agnostic saved message`,
+    );
+    assert.equal(
+      parseFeedbackState.sourceText,
+      `Senior platform engineer ${PRIVATE_BROWSER_INPUT}`,
+    );
+    assert.equal(parseFeedbackState.industry, "Technology");
+    assert.equal(parseFeedbackState.seniorityLevel, "Senior");
+    assert.doesNotMatch(
+      `${parseFeedbackState.text}\n${parseFeedbackState.markup}`,
+      new RegExp(
+        [
+          RAW_UPSTREAM_PAYLOAD,
+          TEST_API_KEY,
+          PRIVATE_BROWSER_INPUT,
+          "credential",
+          "prompt",
+        ].join("|"),
+        "i",
+      ),
+      `${provider} parse feedback must stay free of provider details and submitted text`,
+    );
+    assert.deepEqual(
+      await evaluate(
+        client,
+        sessionId,
+        `import(${indexedDbModulePath}).then(async ({ createLocalStore }) =>
+          (await createLocalStore().listJobDescriptions()).find(
+            (job) => job.jdText === ${JSON.stringify(
+              `Senior platform engineer ${PRIVATE_BROWSER_INPUT}`,
+            )},
+          )?.parsedResult
+        )`,
+      ),
+      {
+        requiredKeywords: ["TypeScript", "React", "Kubernetes"],
+        preferredKeywords: ["GraphQL"],
+        industry: "Technology",
+        seniorityLevel: "Senior",
+      },
+      `${provider} parse results must be saved without provider-specific fields`,
+    );
+
+    upstreamMode = "failure";
     await clickTestId(client, sessionId, "button-generate-coverLetter");
     await waitForTestIdText(
       client,
@@ -6936,8 +7027,8 @@ async function runRealProviderGenerationAndAtsScenario(
     );
     assert.deepEqual(
       new Set(providerRequests.map(({ operation }) => operation)),
-      new Set(["generate", "ats-check"]),
-      `${provider} must receive both real product provider operations`,
+      new Set(["parse-jd", "generate", "ats-check"]),
+      `${provider} must receive every real product provider operation`,
     );
     assert.ok(
       providerRequests.every(
@@ -6953,8 +7044,15 @@ async function runRealProviderGenerationAndAtsScenario(
     assert.ok(
       providerRequests.some(
         ({ operation, body }) =>
-          operation === "generate" &&
-          body.includes(PRIVATE_BROWSER_INPUT),
+          operation === "parse-jd" &&
+          body.includes(`Senior platform engineer ${PRIVATE_BROWSER_INPUT}`),
+      ),
+      `${provider} parsing must include the submitted job description upstream`,
+    );
+    assert.ok(
+      providerRequests.some(
+        ({ operation, body }) =>
+          operation === "generate" && body.includes(PRIVATE_BROWSER_INPUT),
       ),
       `${provider} generation must include the submitted resume upstream`,
     );
@@ -6967,8 +7065,8 @@ async function runRealProviderGenerationAndAtsScenario(
       `${provider} ATS must include the submitted generated draft upstream`,
     );
     assert.ok(
-      productRequests.length >= 4,
-      `${basePath} should send failed and retried generation and ATS requests through the app proxy`,
+      productRequests.length >= 5,
+      `${basePath} should send parsing plus failed and retried generation and ATS requests through the app proxy`,
     );
     assert.ok(
       productRequests.every(({ method, url }) => {
@@ -6976,15 +7074,19 @@ async function runRealProviderGenerationAndAtsScenario(
         return (
           method === "POST" &&
           requestUrl.port === String(appPort) &&
-          ["/api/generate", "/api/ats-check"].includes(requestUrl.pathname)
+          ["/api/parse-jd", "/api/generate", "/api/ats-check"].includes(
+            requestUrl.pathname,
+          )
         );
       }),
       `${basePath} browser requests must use the mounted app proxy rather than the API server directly`,
     );
     assert.ok(
-      productRequests.some(({ url }) =>
-        url.endsWith("/api/generate"),
-      ),
+      productRequests.some(({ url }) => url.endsWith("/api/parse-jd")),
+      `${basePath} browser must reach the real parse route through the app proxy`,
+    );
+    assert.ok(
+      productRequests.some(({ url }) => url.endsWith("/api/generate")),
       `${basePath} browser must reach the real generation route through the app proxy`,
     );
     assert.ok(
