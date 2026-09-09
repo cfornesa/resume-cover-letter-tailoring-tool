@@ -8082,6 +8082,242 @@ test("keeps mounted routes and every production asset working after a refresh", 
 });
 });
 
+test("closes provider-gated actions after reset and reload", async () => {
+  const appPort = await getFreePort();
+  const appProcess = spawn(
+    "pnpm",
+    ["--filter", "@workspace/resume-tailoring", "run", "dev"],
+    {
+      env: {
+        ...process.env,
+        BASE_PATH: "/",
+        PORT: String(appPort),
+        NODE_ENV: "test",
+      },
+      detached: true,
+      stdio: "ignore",
+    },
+  );
+  const browserProfile = await mkdtemp(
+    join(tmpdir(), "provider-reset-browser-"),
+  );
+  let browser;
+  let client;
+  let sessionId;
+  const consoleMessages = [];
+
+  const readProviderGateState = () =>
+    evaluate(
+      client,
+      sessionId,
+      `(() => {
+        const text = (testId) =>
+          document.querySelector('[data-testid="' + testId + '"]')?.textContent
+            ?.replace(/\\s+/g, " ")
+            .trim() ?? null;
+        const disabled = (testId) =>
+          document.querySelector('[data-testid="' + testId + '"]')?.disabled ?? null;
+        return {
+          setupNotice: text("provider-setup-notice"),
+          parseDisabled: disabled("button-parse-job-description"),
+          generateResumeDisabled: disabled("button-generate-resume"),
+          generateCoverLetterDisabled: disabled("button-generate-coverLetter"),
+          atsResumeDisabled: disabled("button-analyze-ats-resume"),
+          atsCoverLetterDisabled: disabled("button-analyze-ats-coverLetter"),
+          resumeSaveDisabled: disabled("button-save-resume"),
+        };
+      })()`,
+    );
+
+  const assertProviderSetupGate = async ({
+    atsResumeDisabled = null,
+    atsCoverLetterDisabled = null,
+    generateResumeDisabled = true,
+    generateCoverLetterDisabled = true,
+  } = {}) => {
+    assert.deepEqual(await readProviderGateState(), {
+      setupNotice:
+        "Provider setup is required before parsing a role, generating drafts, or checking ATS fit.Open Settings",
+      parseDisabled: true,
+      generateResumeDisabled,
+      generateCoverLetterDisabled,
+      atsResumeDisabled,
+      atsCoverLetterDisabled,
+      resumeSaveDisabled: false,
+    });
+  };
+
+  try {
+    await waitForHttp(`http://127.0.0.1:${appPort}/`);
+    ({ browser, client, sessionId } = await launchBrowser(
+      `http://127.0.0.1:${appPort}/`,
+      browserProfile,
+    ));
+    client.listeners.set(
+      "Runtime.consoleAPICalled",
+      new Set([
+        (message) => {
+          if (message.sessionId !== sessionId) return;
+          consoleMessages.push(
+            (message.params.args ?? [])
+              .map((argument) => argument.value ?? argument.description ?? "")
+              .join(" "),
+          );
+        },
+      ]),
+    );
+
+    await seedSourceRecords(client, sessionId);
+    await reloadPage(client, sessionId);
+    await waitForTestId(client, sessionId, "select-active-profile");
+    await installProviderMock(client, sessionId);
+    await waitForTestId(client, sessionId, "provider-setup-notice");
+
+    const privateResume = `Alex Candidate\nFrontend Engineer\n${PRIVATE_BROWSER_INPUT}`;
+    const privateJobDescription = `Senior platform engineer ${PRIVATE_BROWSER_INPUT}`;
+    await setTextarea(client, sessionId, "textarea-resume", privateResume);
+    await clickTestId(client, sessionId, "button-save-resume");
+    await waitForTestIdText(
+      client,
+      sessionId,
+      "resume-feedback",
+      "Resume saved locally",
+    );
+    await assertProviderSetupGate();
+
+    // Saving settings removes the setup gate in the current tab and enables
+    // all provider-backed actions without putting the key in browser storage.
+    await clickTestId(client, sessionId, "link-settings");
+    await waitForTestId(client, sessionId, "input-api-key");
+    await setControlValue(client, sessionId, "input-api-key", TEST_API_KEY);
+    await clickTestId(client, sessionId, "button-save-settings");
+    await waitForPageText(client, sessionId, "Provider settings saved");
+    await clickTestId(client, sessionId, "link-back-workspace");
+    await waitForTestId(client, sessionId, "button-parse-job-description");
+    await setTextarea(
+      client,
+      sessionId,
+      "textarea-job-description",
+      privateJobDescription,
+    );
+    assert.equal(
+      await evaluate(
+        client,
+        sessionId,
+        `document.querySelector('[data-testid="provider-setup-notice"]') === null`,
+      ),
+      true,
+    );
+    assert.deepEqual(await readProviderGateState(), {
+      setupNotice: null,
+      parseDisabled: false,
+      generateResumeDisabled: true,
+      generateCoverLetterDisabled: true,
+      atsResumeDisabled: null,
+      atsCoverLetterDisabled: null,
+      resumeSaveDisabled: false,
+    });
+
+    await clickTestId(client, sessionId, "button-parse-job-description");
+    await waitForTestId(client, sessionId, "parsed-job-description");
+    await waitForTestIdText(
+      client,
+      sessionId,
+      "job-description-feedback",
+      "parsed and saved",
+    );
+    await clickTestId(client, sessionId, "button-generate-resume");
+    await waitForTestId(client, sessionId, "textarea-generated-resume");
+    await waitForTestIdText(
+      client,
+      sessionId,
+      "generation-feedback-resume",
+      "saved in this browser",
+    );
+    assert.equal(
+      await evaluate(
+        client,
+        sessionId,
+        `document.querySelector('[data-testid="button-analyze-ats-resume"]')?.disabled`,
+      ),
+      false,
+    );
+
+    // Reset from Settings, return to the same workspace, and verify that
+    // parse, the still-available cover-letter generation action, and ATS all
+    // close immediately while local resume storage remains usable.
+    await clickTestId(client, sessionId, "link-settings");
+    await waitForTestId(client, sessionId, "button-reset-settings");
+    await clickTestId(client, sessionId, "button-reset-settings");
+    await waitForPageText(client, sessionId, "Provider settings reset");
+    await clickTestId(client, sessionId, "link-back-workspace");
+    await waitForTestId(client, sessionId, "provider-setup-notice");
+    await waitForTestId(client, sessionId, "button-analyze-ats-resume");
+    await assertProviderSetupGate({
+      generateResumeDisabled: null,
+      atsResumeDisabled: true,
+    });
+
+    await setTextarea(
+      client,
+      sessionId,
+      "textarea-resume",
+      `${privateResume}\nUpdated after provider reset`,
+    );
+    await clickTestId(client, sessionId, "button-save-resume");
+    await waitForTestIdText(
+      client,
+      sessionId,
+      "resume-feedback",
+      "Resume saved locally",
+    );
+
+    // A real reload must not resurrect the transient key. The locally saved
+    // generated result and ATS control restore from IndexedDB, but remain
+    // disabled because provider credentials are tab-memory only.
+    await reloadPage(client, sessionId, {
+      resumeText: `${privateResume}\nUpdated after provider reset`,
+      jobDescriptionText: privateJobDescription,
+    });
+    await waitForTestId(client, sessionId, "provider-setup-notice");
+    await waitForTestId(client, sessionId, "textarea-generated-resume");
+    await waitForTestId(client, sessionId, "button-analyze-ats-resume");
+    await assertProviderSetupGate({
+      generateResumeDisabled: null,
+      atsResumeDisabled: true,
+    });
+    await clickTestId(client, sessionId, "button-save-resume");
+    await waitForTestIdText(
+      client,
+      sessionId,
+      "resume-feedback",
+      "Resume saved locally",
+    );
+
+    const pageMarkup = await readPageMarkup(client, sessionId);
+    assert.equal(pageMarkup.includes(TEST_API_KEY), false);
+    assert.equal(
+      consoleMessages.some(
+        (message) =>
+          message.includes(TEST_API_KEY) ||
+          message.includes(PRIVATE_BROWSER_INPUT),
+      ),
+      false,
+      "browser diagnostics must not expose provider keys or source text",
+    );
+  } finally {
+    await client?.close();
+    await stopProcess(browser);
+    await stopProcess(appProcess);
+    await rm(browserProfile, {
+      recursive: true,
+      force: true,
+      maxRetries: 10,
+      retryDelay: 100,
+    });
+  }
+});
+
 test("covers generation, ATS recovery, local association, and reload restoration", async () => {
   const appPort = await getFreePort();
   const appProcess = spawn(
