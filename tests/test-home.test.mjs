@@ -8203,7 +8203,7 @@ test("covers generation, ATS recovery, local association, and reload restoration
       `document.querySelector('[data-testid="select-active-profile"]')?.value`,
     );
     assert.equal(activeProfile, sourceRecords.profileId);
-    assert.deepEqual(await readTextareas(client, sessionId), {
+    await waitForTextareas(client, sessionId, {
       resume: "Alex Candidate\nFrontend Engineer\nTypeScript and React",
       jobDescription: "",
     });
@@ -9013,11 +9013,7 @@ test("covers generation, ATS recovery, local association, and reload restoration
     );
 
     await clickTestId(client, sessionId, "link-back-workspace");
-    await waitForTestId(client, sessionId, "textarea-resume");
-    assert.deepEqual(
-      await readTextareas(client, sessionId),
-      workspaceBeforeGenerationDelete,
-    );
+    await waitForTextareas(client, sessionId, workspaceBeforeGenerationDelete);
     await reloadPage(client, sessionId, {
       resumeText: workspaceBeforeGenerationDelete.resume,
       jobDescriptionText: workspaceBeforeGenerationDelete.jobDescription,

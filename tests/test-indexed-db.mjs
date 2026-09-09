@@ -1477,19 +1477,23 @@ test("covers the job-description workflow with a mocked provider", async () => {
     } = await launchBrowser(`http://127.0.0.1:${appPort}/`, browserProfile));
     const sessionId = clientSessionId;
     await installJobDescriptionMock(client, sessionId);
+    await waitForTestId(client, sessionId, "provider-setup-notice");
 
     const jobDescription =
       "Senior frontend engineer to build reliable TypeScript and React products.";
     await setTextarea(client, sessionId, "textarea-job-description", jobDescription);
 
-    // A submission without a configured provider is rejected before any request.
-    await clickTestId(client, sessionId, "button-parse-job-description");
-    await waitForTestIdText(
-      client,
-      sessionId,
-      "job-description-feedback",
-      "Add a provider API key",
+    // Parsing stays unavailable until a provider is configured, so no request
+    // can be submitted from this state.
+    assert.equal(
+      await evaluate(
+        client,
+        sessionId,
+        `document.querySelector('[data-testid="button-parse-job-description"]')?.disabled`,
+      ),
+      true,
     );
+    assert.deepEqual(await readJobDescriptionMockRequests(client, sessionId), []);
 
     // Configure a transient test key through the same settings UI users use.
     await clickTestId(client, sessionId, "link-settings");
