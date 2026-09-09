@@ -1510,3 +1510,72 @@ test("production JSON logs keep provider, parser, and non-Error failures private
     ],
   );
 });
+
+test("production logger keeps top-level diagnostics private", () => {
+  const logOutput = new PassThrough();
+  const logLines: string[] = [];
+  logOutput.on("data", (chunk: Buffer) => {
+    logLines.push(chunk.toString());
+  });
+
+  const productionLogger = createLogger({
+    production: true,
+    destination: logOutput as unknown as pino.DestinationStream,
+  });
+  const privateValues = [
+    "岗位描述 приватный النص الوظيفي",
+    "履歴書 résumé приватное резюме",
+    "生成された下書き مسودة خاصة",
+    "raw-provider-payload-private-marker",
+    "private-provider-credential",
+  ];
+
+  productionLogger.warn(
+    {
+      event: "provider_failure",
+      operation: "generate",
+      classification: "upstream_error",
+      statusCode: 502,
+      requestId: "top-level-diagnostic-correlation",
+      jobDescription: privateValues[0],
+      resume: privateValues[1],
+      generatedDraft: privateValues[2],
+      providerPayload: privateValues[3],
+      credential: privateValues[4],
+    },
+    "Provider request failed",
+  );
+  productionLogger.flush();
+
+  const serializedLogs = logLines.join("");
+  for (const privateValue of privateValues) {
+    assert.equal(
+      serializedLogs.includes(privateValue),
+      false,
+      `production diagnostics must not include ${privateValue}`,
+    );
+  }
+
+  const entry = JSON.parse(serializedLogs.trim()) as Record<string, unknown>;
+  assert.deepEqual(
+    {
+      event: entry.event,
+      operation: entry.operation,
+      classification: entry.classification,
+      statusCode: entry.statusCode,
+      requestId: entry.requestId,
+    },
+    {
+      event: "provider_failure",
+      operation: "generate",
+      classification: "upstream_error",
+      statusCode: 502,
+      requestId: "top-level-diagnostic-correlation",
+    },
+  );
+  assert.equal("jobDescription" in entry, false);
+  assert.equal("resume" in entry, false);
+  assert.equal("generatedDraft" in entry, false);
+  assert.equal("providerPayload" in entry, false);
+  assert.equal("credential" in entry, false);
+});

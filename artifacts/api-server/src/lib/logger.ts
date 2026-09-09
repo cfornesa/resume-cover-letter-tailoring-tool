@@ -1,4 +1,8 @@
-import pino, { type DestinationStream, type Logger } from "pino";
+import pino, {
+  type DestinationStream,
+  type LogFn,
+  type Logger,
+} from "pino";
 import type { IncomingMessage, ServerResponse } from "node:http";
 
 export type ProviderFailureOperation = "parse-jd" | "generate" | "ats-check";
@@ -68,6 +72,42 @@ type LoggerOptions = {
   destination?: DestinationStream;
 };
 
+const SAFE_PRODUCTION_LOG_FIELDS = new Set([
+  "req",
+  "res",
+  "err",
+  "responseTime",
+  "requestId",
+  "event",
+  "operation",
+  "classification",
+  "statusCode",
+  "port",
+]);
+
+function productionLogMethod(
+  this: Logger,
+  args: Parameters<LogFn>,
+  method: LogFn,
+): void {
+  const [fields, ...rest] = args;
+  if (
+    fields === null ||
+    typeof fields !== "object" ||
+    Array.isArray(fields)
+  ) {
+    method.apply(this, args);
+    return;
+  }
+
+  const safeFields = Object.fromEntries(
+    Object.entries(fields).filter(([key]) =>
+      SAFE_PRODUCTION_LOG_FIELDS.has(key),
+    ),
+  );
+  method.apply(this, [safeFields, ...rest] as Parameters<LogFn>);
+}
+
 export function createLogger(options: LoggerOptions = {}): Logger {
   const isProduction =
     options.production ?? process.env.NODE_ENV === "production";
@@ -90,7 +130,11 @@ export function createLogger(options: LoggerOptions = {}): Logger {
         err: errorLogSerializer,
       },
       ...(isProduction
-        ? {}
+        ? {
+            hooks: {
+              logMethod: productionLogMethod,
+            },
+          }
         : {
             transport: {
               target: "pino-pretty",
