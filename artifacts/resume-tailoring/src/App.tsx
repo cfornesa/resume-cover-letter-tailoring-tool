@@ -62,6 +62,7 @@ import {
   updateJobDescription as updateStoredJobDescription,
   updateGeneration,
   updateResume as updateStoredResume,
+  LibraryRecordConflictError,
   WorkspaceDraftConflictError,
   getLocalStorageErrorKind,
   type LocalStorageErrorKind,
@@ -260,6 +261,16 @@ function Home() {
   const generationAbortControllerRef = useRef<
     Partial<Record<GenerationType, AbortController>>
   >({});
+  const generationBaselineRef = useRef<
+    Partial<Record<GenerationType, Generation>>
+  >({});
+  const generationsRef = useRef<Generation[]>([]);
+  const generatedDraftsRef = useRef<
+    Partial<Record<GenerationType, string>>
+  >({});
+  const generationEditedRef = useRef<
+    Partial<Record<GenerationType, boolean>>
+  >({});
   const atsAttemptRef = useRef<Record<GenerationType, number>>({
     resume: 0,
     coverLetter: 0,
@@ -323,6 +334,8 @@ function Home() {
     resumeText: resume,
     jobDescriptionText: jobDescription,
   };
+  generationsRef.current = generations;
+  generatedDraftsRef.current = generatedDrafts;
 
   const resumeGenerationMutation = useGenerateContent();
   const coverLetterGenerationMutation = useGenerateContent();
@@ -526,6 +539,64 @@ function Home() {
       refreshLibraryRef.current = () => Promise.resolve();
       retryWorkspaceRestoreRef.current = () => Promise.resolve();
     };
+  }, []);
+
+  useEffect(() => {
+    for (const type of ['resume', 'coverLetter'] as GenerationType[]) {
+      const record = generationForDraft(
+        generations,
+        type,
+        activeProfileId,
+        jobDescriptionId,
+        generatedDrafts[type],
+      );
+      if (!record) {
+        delete generationBaselineRef.current[type];
+        delete generationEditedRef.current[type];
+        continue;
+      }
+      const baseline = generationBaselineRef.current[type];
+      if (!baseline || baseline.id !== record.id) {
+        generationBaselineRef.current[type] = record;
+        generationEditedRef.current[type] = false;
+      }
+    }
+  }, [activeProfileId, generatedDrafts, generations, jobDescriptionId]);
+
+  useEffect(() => {
+    const unsubscribe = subscribeToLibrary((change) => {
+      if (change.recordType !== 'generation') return;
+
+      const incoming = change.record as Generation | undefined;
+      if (!incoming) {
+        setGenerations((current) =>
+          current.filter((generation) => generation.id !== change.id),
+        );
+        return;
+      }
+
+      setGenerations((current) => [
+        incoming,
+        ...current.filter((generation) => generation.id !== incoming.id),
+      ]);
+
+      const type = incoming.type;
+      const currentRecord =
+        generationsRef.current.find(
+          (generation) => generation.id === incoming.id,
+        ) ?? generationBaselineRef.current[type];
+      if (!currentRecord || currentRecord.id !== incoming.id) return;
+
+      setGenerationFeedback((current) => ({
+        ...current,
+        [type]: {
+          kind: 'error',
+          message:
+            'This saved result changed in another browser tab. Your edits are still here; reload or reset this result to review the latest version before saving.',
+        },
+      }));
+    });
+    return unsubscribe;
   }, []);
 
   useEffect(() => {
@@ -823,10 +894,21 @@ function Home() {
         current.coverLetter,
       );
       return {
-        ...(selectedResume ? { resume: selectedResume.content } : {}),
-        ...(selectedCoverLetter
-          ? { coverLetter: selectedCoverLetter.content }
-          : {}),
+        ...(generationEditedRef.current.resume ||
+        (generationBaselineRef.current.resume &&
+          current.resume !== generationBaselineRef.current.resume.content)
+          ? { resume: current.resume }
+          : selectedResume
+            ? { resume: selectedResume.content }
+            : {}),
+        ...(generationEditedRef.current.coverLetter ||
+        (generationBaselineRef.current.coverLetter &&
+          current.coverLetter !==
+            generationBaselineRef.current.coverLetter.content)
+          ? { coverLetter: current.coverLetter }
+          : selectedCoverLetter
+            ? { coverLetter: selectedCoverLetter.content }
+            : {}),
       };
     });
   }, [activeProfileId, draftHydrated, generations, jobDescriptionId]);
@@ -1169,6 +1251,8 @@ function Home() {
             content: normalized.content,
           }));
         savedGeneration = record;
+        generationBaselineRef.current[type] = record;
+        generationEditedRef.current[type] = false;
         if (generationAttemptRef.current[type] !== attempt) return;
         setGenerations((current) => [
           record,
@@ -1333,8 +1417,13 @@ function Home() {
       if (atsAttemptRef.current[type] !== attempt) return;
       const report = AtsReportSchema.parse(response);
       const saveAtsReport = async () => {
-        const saved = await updateGeneration(record.id, { atsReport: report });
+        const saved = await updateGeneration(
+          record.id,
+          { atsReport: report },
+          { expectedRecord: record },
+        );
         if (atsAttemptRef.current[type] !== attempt) return;
+        generationBaselineRef.current[type] = saved;
         setGenerations((current) =>
           current.map((item) => (item.id === saved.id ? saved : item)),
         );
@@ -1355,6 +1444,17 @@ function Home() {
       await saveAtsReport();
     } catch (caught) {
       if (atsAttemptRef.current[type] !== attempt) return;
+      if (caught instanceof LibraryRecordConflictError) {
+        setAtsFeedback((current) => ({
+          ...current,
+          [type]: {
+            kind: 'error',
+            message:
+              'This saved result changed in another browser tab. Review the latest version before saving ATS analysis again.',
+          },
+        }));
+        return;
+      }
       if (localSaveRetry) {
         retainStorageRecovery(caught, localSaveRetry);
         setAtsFeedback((current) => ({
@@ -1388,17 +1488,24 @@ function Home() {
   };
 
   const saveGeneratedEdit = async (type: GenerationType) => {
-    const record = generationRecord(type);
+    const record =
+      generationBaselineRef.current[type] ?? generationRecord(type);
     const content = generatedDrafts[type]?.trim();
     if (!record || !content) return;
     const retry: StorageRecoveryAction = {
       category: 'generation',
       label: `Retry save ${type === 'resume' ? 'resume' : 'cover letter'} edits`,
       retry: async () => {
-        const saved = await updateGeneration(record.id, {
-          content,
-          atsReport: record.content === content ? record.atsReport : undefined,
-        });
+        const saved = await updateGeneration(
+          record.id,
+          {
+            content,
+            atsReport: record.content === content ? record.atsReport : undefined,
+          },
+          { expectedRecord: record },
+        );
+        generationBaselineRef.current[type] = saved;
+        generationEditedRef.current[type] = false;
         setGenerations((current) =>
           current.map((item) => (item.id === saved.id ? saved : item)),
         );
@@ -1416,6 +1523,28 @@ function Home() {
     try {
       await retry.retry();
     } catch (caught) {
+      if (caught instanceof LibraryRecordConflictError) {
+        const currentRecord = caught.currentRecord;
+        if (
+          currentRecord &&
+          'content' in currentRecord &&
+          'type' in currentRecord
+        ) {
+          setGenerations((current) => [
+            currentRecord as Generation,
+            ...current.filter((item) => item.id !== currentRecord.id),
+          ]);
+        }
+        setGenerationFeedback((current) => ({
+          ...current,
+          [type]: {
+            kind: 'error',
+            message:
+              'This saved result changed in another browser tab. Your edits are still here; reload or reset this result to review the latest version before saving.',
+          },
+        }));
+        return;
+      }
       retainStorageRecovery(caught, retry);
       setGenerationFeedback((current) => ({
         ...current,
@@ -1434,6 +1563,7 @@ function Home() {
     atsAttemptRef.current[type] += 1;
     atsAbortControllerRef.current[type]?.abort();
     delete atsAbortControllerRef.current[type];
+    generationEditedRef.current[type] = false;
     if (type === 'resume') resumeGenerationMutation.reset();
     else coverLetterGenerationMutation.reset();
     setGeneratedDrafts((current) => {
@@ -2450,12 +2580,17 @@ function Home() {
                 onAnalyzeAts={analyzeAts}
                 onCancelGenerate={cancelGeneration}
                 onCancelAts={cancelAts}
-                onEdit={(type, value) =>
+                onEdit={(type, value) => {
+                  generationEditedRef.current[type] = true;
+                  generatedDraftsRef.current = {
+                    ...generatedDraftsRef.current,
+                    [type]: value,
+                  };
                   setGeneratedDrafts((current) => ({
                     ...current,
                     [type]: value,
-                  }))
-                }
+                  }));
+                }}
                 onSave={saveGeneratedEdit}
                 onReset={resetGeneratedDraft}
                 onAddResume={focusResume}

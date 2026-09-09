@@ -5538,6 +5538,190 @@ test("warns before a stale saved-profile edit can replace another tab's version"
   }
 });
 
+test("rejects stale saved cover-letter edits across open tabs", async () => {
+  const appPort = await getFreePort();
+  const appProcess = spawn(
+    "pnpm",
+    ["--filter", "@workspace/resume-tailoring", "run", "dev"],
+    {
+      env: {
+        ...process.env,
+        BASE_PATH: "/",
+        PORT: String(appPort),
+        NODE_ENV: "test",
+      },
+      detached: true,
+      stdio: "ignore",
+    },
+  );
+  const browserProfile = await mkdtemp(
+    join(tmpdir(), "generation-conflict-browser-"),
+  );
+  let browser;
+  let client;
+  let firstSessionId;
+  let secondSessionId;
+
+  try {
+    const appUrl = `http://127.0.0.1:${appPort}/`;
+    await waitForHttp(appUrl);
+    ({ browser, client, sessionId: firstSessionId } = await launchBrowser(
+      appUrl,
+      browserProfile,
+    ));
+
+    const generatedRecord = await evaluate(
+      client,
+      firstSessionId,
+      `import("/src/lib/indexed-db.ts").then(async ({ createLocalStore }) => {
+        const store = createLocalStore();
+        const profile = await store.createProfile({
+          name: "Alex Candidate",
+          skills: ["TypeScript"],
+          workHistory: [],
+          achievements: [],
+          education: [],
+        });
+        const resume = await store.createResume({
+          profileId: profile.id,
+          rawText: "Alex Candidate\\nFrontend Engineer",
+          source: "paste",
+        });
+        const job = await store.createJobDescription({
+          jdText: "Senior platform engineer",
+          parsedResult: {
+            requiredKeywords: ["TypeScript"],
+            preferredKeywords: [],
+            industry: "Technology",
+            seniorityLevel: "Senior",
+          },
+        });
+        const generation = await store.createGeneration({
+          profileId: profile.id,
+          jdId: job.id,
+          type: "coverLetter",
+          content: "Original saved cover letter",
+        });
+        await store.saveWorkspaceDraft({
+          profileId: profile.id,
+          resumeId: resume.id,
+          jdId: job.id,
+          resumeText: resume.rawText,
+          jobDescriptionText: job.jdText,
+        });
+        return { generationId: generation.id };
+      })`,
+    );
+
+    await reloadPage(client, firstSessionId, {
+      resumeText: "Alex Candidate\nFrontend Engineer",
+      jobDescriptionText: "Senior platform engineer",
+    });
+    await waitForTestId(client, firstSessionId, "textarea-generated-coverLetter");
+
+    ({ sessionId: secondSessionId } = await openBrowserTab(client, appUrl));
+    await waitForTestId(client, secondSessionId, "textarea-generated-coverLetter");
+    assert.equal(
+      await readGeneratedValue(client, secondSessionId, "coverLetter"),
+      "Original saved cover letter",
+    );
+
+    const staleEdits = "Edits from the stale cover-letter tab";
+    await setControlValue(
+      client,
+      secondSessionId,
+      "textarea-generated-coverLetter",
+      staleEdits,
+    );
+    assert.equal(
+      await readGeneratedValue(client, secondSessionId, "coverLetter"),
+      staleEdits,
+      "the second tab should show its local edits before the newer save",
+    );
+    await new Promise((resolve) => setTimeout(resolve, 100));
+
+    const newerEdits = "Newer cover-letter edits from the first tab";
+    await setControlValue(
+      client,
+      firstSessionId,
+      "textarea-generated-coverLetter",
+      newerEdits,
+    );
+    await clickTestId(
+      client,
+      firstSessionId,
+      "button-save-generated-coverLetter",
+    );
+    await waitForTestIdText(
+      client,
+      firstSessionId,
+      "generation-feedback-coverLetter",
+      "Your edits were saved locally.",
+    );
+
+    await waitForTestIdText(
+      client,
+      secondSessionId,
+      "generation-feedback-coverLetter",
+      "This saved result changed in another browser tab.",
+    );
+    assert.equal(
+      await readGeneratedValue(client, secondSessionId, "coverLetter"),
+      staleEdits,
+      "the stale tab must keep its local edits visible after the newer save",
+    );
+
+    await clickTestId(
+      client,
+      secondSessionId,
+      "button-save-generated-coverLetter",
+    );
+    await waitForTestIdText(
+      client,
+      secondSessionId,
+      "generation-feedback-coverLetter",
+      "Your edits are still here; reload or reset this result",
+    );
+    assert.equal(
+      await evaluate(
+        client,
+        secondSessionId,
+        `import("/src/lib/indexed-db.ts").then(async ({ createLocalStore }) =>
+          (await createLocalStore().getGeneration(${JSON.stringify(
+            generatedRecord.generationId,
+          )}))?.content)`,
+      ),
+      newerEdits,
+      "the stale save must not replace the newer persisted generation",
+    );
+
+    await reloadBrowserPage(client, firstSessionId);
+    await waitForTestId(client, firstSessionId, "textarea-generated-coverLetter");
+    await reloadBrowserPage(client, secondSessionId);
+    await waitForTestId(client, secondSessionId, "textarea-generated-coverLetter");
+    assert.equal(
+      await readGeneratedValue(client, firstSessionId, "coverLetter"),
+      newerEdits,
+      "the first tab must restore the newest persisted generation",
+    );
+    assert.equal(
+      await readGeneratedValue(client, secondSessionId, "coverLetter"),
+      newerEdits,
+      "the stale tab must restore the newest persisted generation after reload",
+    );
+  } finally {
+    await client?.close();
+    await stopProcess(browser);
+    await stopProcess(appProcess);
+    await rm(browserProfile, {
+      recursive: true,
+      force: true,
+      maxRetries: 10,
+      retryDelay: 100,
+    });
+  }
+});
+
 test("removes profile and job-description cascades from every open library tab", async () => {
   const appPort = await getFreePort();
   const appProcess = spawn(
