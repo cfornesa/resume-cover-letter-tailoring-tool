@@ -4680,6 +4680,257 @@ test("recovers a generated library result after a quota-shaped save failure", as
   }
 });
 
+test("recovers a saved ATS report after a temporary generation-store failure", async () => {
+  const appPort = await getFreePort();
+  const appProcess = spawn(
+    "pnpm",
+    ["--filter", "@workspace/resume-tailoring", "run", "dev"],
+    {
+      env: {
+        ...process.env,
+        BASE_PATH: "/",
+        PORT: String(appPort),
+        NODE_ENV: "test",
+      },
+      detached: true,
+      stdio: "ignore",
+    },
+  );
+  const browserProfile = await mkdtemp(
+    join(tmpdir(), "ats-report-recovery-browser-"),
+  );
+  let browser;
+  let client;
+  let sessionId;
+  const submittedText = "PRIVATE ATS INPUT MUST NOT APPEAR IN RECOVERY UI";
+
+  try {
+    const appUrl = `http://127.0.0.1:${appPort}/`;
+    await waitForHttp(appUrl);
+    ({ browser, client, sessionId } = await launchBrowser(
+      appUrl,
+      browserProfile,
+      storageRetryControllerDocumentScript,
+    ));
+
+    const sourceRecords = await seedSourceRecords(client, sessionId);
+    await reloadPage(client, sessionId);
+    await waitForTestId(client, sessionId, "select-active-profile");
+    await evaluate(
+      client,
+      sessionId,
+      `new Promise((resolve, reject) => {
+        const expected = ${JSON.stringify(sourceRecords.profileId)};
+        const deadline = Date.now() + 5_000;
+        const check = () => {
+          const select = document.querySelector(
+            '[data-testid="select-active-profile"]',
+          );
+          if (select && Array.from(select.options).some(({ value }) => value === expected)) {
+            resolve(true);
+            return;
+          }
+          if (Date.now() >= deadline) {
+            reject(new Error("Timed out waiting for the saved profile option."));
+            return;
+          }
+          setTimeout(check, 20);
+        };
+        check();
+      })`,
+    );
+    await installProviderMock(client, sessionId);
+    await evaluate(
+      client,
+      sessionId,
+      `import("/src/lib/provider-settings.ts").then(({ providerSettingsStore }) => {
+        providerSettingsStore.save({
+          provider: "openai",
+          apiKey: ${JSON.stringify(TEST_API_KEY)},
+        });
+        return true;
+      })`,
+    );
+    await waitForMissingTestId(client, sessionId, "provider-setup-notice");
+    await setSelectValue(
+      client,
+      sessionId,
+      "select-active-profile",
+      sourceRecords.profileId,
+    );
+    await setTextarea(
+      client,
+      sessionId,
+      "textarea-resume",
+      "Alex Candidate\nFrontend Engineer\nTypeScript and React",
+    );
+
+    await setTextarea(
+      client,
+      sessionId,
+      "textarea-job-description",
+      `Senior frontend engineer building reliable products. ${submittedText}`,
+    );
+    await clickTestId(client, sessionId, "button-parse-job-description");
+    await waitForTestIdText(
+      client,
+      sessionId,
+      "job-description-feedback",
+      "parsed and saved",
+    );
+    await waitForEnabledTestId(
+      client,
+      sessionId,
+      "button-generate-resume",
+    );
+    await clickTestId(client, sessionId, "button-generate-resume");
+    await waitForTestId(client, sessionId, "textarea-generated-resume");
+    await waitForTestIdText(
+      client,
+      sessionId,
+      "generation-feedback-resume",
+      "saved in this browser",
+    );
+
+    // The generated result is already local. Only the later ATS metadata write
+    // fails, so recovery must update this record rather than create another one
+    // or request a second provider analysis.
+    await setStorageRetryMode(client, sessionId, "fail");
+    await clickTestId(client, sessionId, "button-analyze-ats-resume");
+    await waitForTestIdText(
+      client,
+      sessionId,
+      "storage-recovery-alert",
+      "Retry save resume analysis",
+    );
+    await waitForTestIdText(
+      client,
+      sessionId,
+      "ats-feedback-resume",
+      "could not be saved",
+    );
+    const failedSaveState = await evaluate(
+      client,
+      sessionId,
+      `import("/src/lib/indexed-db.ts").then(async ({ createLocalStore }) => {
+        const generation = (await createLocalStore().listGenerations())[0];
+        return {
+          atsReport: generation?.atsReport ?? null,
+          providerAtsRequests: window.__providerMock.requests.filter(
+            ({ operation }) => operation === "ats",
+          ).length,
+          recoveryText: document.querySelector('[data-testid="storage-recovery-alert"]')?.textContent ?? "",
+          atsFeedback: document.querySelector('[data-testid="ats-feedback-resume"]')?.textContent ?? "",
+          atsPanel: document.querySelector('[data-testid="ats-panel-resume"]')?.textContent ?? "",
+        };
+      })`,
+    );
+    assert.equal(failedSaveState.atsReport, null);
+    assert.equal(failedSaveState.providerAtsRequests, 1);
+    assert.doesNotMatch(failedSaveState.recoveryText, new RegExp(submittedText));
+    assert.doesNotMatch(failedSaveState.atsFeedback, new RegExp(submittedText));
+    assert.doesNotMatch(failedSaveState.atsPanel, new RegExp(submittedText));
+
+    await setStorageRetryMode(client, sessionId, "success");
+    await clickTestId(client, sessionId, "button-retry-draft-save");
+    await waitForMissingTestId(client, sessionId, "storage-recovery-alert");
+    await waitForTestIdText(
+      client,
+      sessionId,
+      "ats-feedback-resume",
+      "analysis saved",
+    );
+    await waitForTestId(client, sessionId, "ats-report");
+    assert.equal(
+      await evaluate(
+        client,
+        sessionId,
+        `window.__providerMock.requests.filter(({ operation }) => operation === "ats").length`,
+      ),
+      1,
+      "the local retry must not request another ATS analysis",
+    );
+
+    const recoveredRecord = await evaluate(
+      client,
+      sessionId,
+      `import("/src/lib/indexed-db.ts").then(async ({ createLocalStore }) => {
+        const generations = await createLocalStore().listGenerations();
+        return {
+          count: generations.length,
+          type: generations[0]?.type,
+          content: generations[0]?.content,
+          report: generations[0]?.atsReport ?? null,
+        };
+      })`,
+    );
+    assert.deepEqual(recoveredRecord, {
+      count: 1,
+      type: "resume",
+      content: "Generated resume for Alex",
+      report: {
+        matchScore: 87,
+        missingCritical: ["Kubernetes"],
+        missingPreferred: ["GraphQL"],
+        inferredIndustryGaps: ["Fintech"],
+      },
+    });
+
+    await clickTestId(client, sessionId, "link-library");
+    await waitForTestId(client, sessionId, "button-new-profile");
+    await clickTestId(client, sessionId, "library-tab-generations");
+    await waitForTestIdText(
+      client,
+      sessionId,
+      "library-tab-generations",
+      "Generated results (1)",
+    );
+    await clickTestId(client, sessionId, "link-back-workspace");
+    await waitForTestId(client, sessionId, "textarea-generated-resume");
+    await waitForTestId(client, sessionId, "ats-report");
+    assert.equal(
+      await evaluate(
+        client,
+        sessionId,
+        `document.querySelector('[data-testid="ats-panel-resume"]')?.textContent.includes("Saved locally")`,
+      ),
+      true,
+    );
+
+    await reloadPage(client, sessionId, {
+      resumeText: "Alex Candidate\nFrontend Engineer\nTypeScript and React",
+      jobDescriptionText: `Senior frontend engineer building reliable products. ${submittedText}`,
+    });
+    await waitForTestId(client, sessionId, "textarea-generated-resume");
+    await waitForTestId(client, sessionId, "ats-report");
+    assert.equal(
+      await evaluate(
+        client,
+        sessionId,
+        `document.querySelector('[data-testid="ats-panel-resume"]')?.textContent.includes("Saved locally")`,
+      ),
+      true,
+      "the recovered ATS report must remain visible after reload",
+    );
+    const restoredAtsPanel = await evaluate(
+      client,
+      sessionId,
+      `document.querySelector('[data-testid="ats-panel-resume"]')?.textContent ?? ""`,
+    );
+    assert.doesNotMatch(restoredAtsPanel, new RegExp(submittedText));
+  } finally {
+    await client?.close();
+    await stopProcess(browser);
+    await stopProcess(appProcess);
+    await rm(browserProfile, {
+      recursive: true,
+      force: true,
+      maxRetries: 10,
+      retryDelay: 100,
+    });
+  }
+});
+
 test("does not duplicate a resume when recovery is clicked repeatedly", async () => {
   const appPort = await getFreePort();
   const appProcess = spawn(
