@@ -3060,17 +3060,31 @@ async function seedJobSwitchScenario(
         type: "resume",
         content: "Tailored resume for the frontend platform role",
       });
+      const firstCoverLetter = await store.createGeneration({
+        profileId: ${encodedProfileId},
+        jdId: firstJob.id,
+        type: "coverLetter",
+        content: "Tailored cover letter for the frontend platform role",
+      });
       const secondGeneration = await store.createGeneration({
         profileId: ${encodedProfileId},
         jdId: secondJob.id,
         type: "resume",
         content: "Tailored resume for the financial systems role",
       });
+      const secondCoverLetter = await store.createGeneration({
+        profileId: ${encodedProfileId},
+        jdId: secondJob.id,
+        type: "coverLetter",
+        content: "Tailored cover letter for the financial systems role",
+      });
       return {
         firstJobId: firstJob.id,
         firstGenerationId: firstGeneration.id,
+        firstCoverLetterId: firstCoverLetter.id,
         secondJobId: secondJob.id,
         secondGenerationId: secondGeneration.id,
+        secondCoverLetterId: secondCoverLetter.id,
       };
     })`,
   );
@@ -6412,7 +6426,7 @@ test("preserves unrelated workspace content while deleting a restored saved job 
   }
 });
 
-test("keeps parsed job details paired when switching saved jobs from the library", async () => {
+test("keeps parsed job details and cover letters paired when switching saved jobs from the library", async () => {
   const appPort = await getFreePort();
   const appProcess = spawn(
     "pnpm",
@@ -6464,6 +6478,7 @@ test("keeps parsed job details paired when switching saved jobs from the library
       requiredKeywords,
       preferredKeywords,
       generatedResume,
+      generatedCoverLetter,
     }) => {
       await waitForTextareas(client, sessionId, {
         resume: "Alex Candidate\nFrontend Engineer\nTypeScript and React",
@@ -6471,6 +6486,7 @@ test("keeps parsed job details paired when switching saved jobs from the library
       });
       await waitForTestId(client, sessionId, "parsed-job-description");
       await waitForTestId(client, sessionId, "textarea-generated-resume");
+      await waitForTestId(client, sessionId, "textarea-generated-coverLetter");
       assert.deepEqual(
         await evaluate(
           client,
@@ -6481,6 +6497,7 @@ test("keeps parsed job details paired when switching saved jobs from the library
             requiredKeywords: document.querySelector('[data-testid="textarea-jd-required-keywords"]')?.value ?? "",
             preferredKeywords: document.querySelector('[data-testid="textarea-jd-preferred-keywords"]')?.value ?? "",
             generatedResume: document.querySelector('[data-testid="textarea-generated-resume"]')?.value ?? "",
+            generatedCoverLetter: document.querySelector('[data-testid="textarea-generated-coverLetter"]')?.value ?? "",
           }))()`,
         ),
         {
@@ -6489,6 +6506,7 @@ test("keeps parsed job details paired when switching saved jobs from the library
           requiredKeywords,
           preferredKeywords,
           generatedResume,
+          generatedCoverLetter,
         },
       );
     };
@@ -6521,6 +6539,8 @@ test("keeps parsed job details paired when switching saved jobs from the library
       requiredKeywords: "TypeScript, React",
       preferredKeywords: "GraphQL",
       generatedResume: "Tailored resume for the frontend platform role",
+      generatedCoverLetter:
+        "Tailored cover letter for the frontend platform role",
     });
 
     await setControlValue(
@@ -6556,6 +6576,8 @@ test("keeps parsed job details paired when switching saved jobs from the library
       requiredKeywords: "TypeScript, React, Kubernetes",
       preferredKeywords: "GraphQL, AWS",
       generatedResume: "Tailored resume for the frontend platform role",
+      generatedCoverLetter:
+        "Tailored cover letter for the frontend platform role",
     });
 
     await clickTestId(client, sessionId, "link-library");
@@ -6582,6 +6604,8 @@ test("keeps parsed job details paired when switching saved jobs from the library
       requiredKeywords: "Go, PostgreSQL",
       preferredKeywords: "Kafka",
       generatedResume: "Tailored resume for the financial systems role",
+      generatedCoverLetter:
+        "Tailored cover letter for the financial systems role",
     });
 
     await clickTestId(client, sessionId, "link-library");
@@ -6609,6 +6633,8 @@ test("keeps parsed job details paired when switching saved jobs from the library
       requiredKeywords: "TypeScript, React, Kubernetes",
       preferredKeywords: "GraphQL, AWS",
       generatedResume: "Tailored resume for the frontend platform role",
+      generatedCoverLetter:
+        "Tailored cover letter for the frontend platform role",
     });
 
     await reloadPage(client, sessionId);
@@ -6619,6 +6645,8 @@ test("keeps parsed job details paired when switching saved jobs from the library
       requiredKeywords: "TypeScript, React, Kubernetes",
       preferredKeywords: "GraphQL, AWS",
       generatedResume: "Tailored resume for the frontend platform role",
+      generatedCoverLetter:
+        "Tailored cover letter for the frontend platform role",
     });
 
     await clickTestId(client, sessionId, "link-library");
@@ -6642,6 +6670,8 @@ test("keeps parsed job details paired when switching saved jobs from the library
       requiredKeywords: "Go, PostgreSQL",
       preferredKeywords: "Kafka",
       generatedResume: "Tailored resume for the financial systems role",
+      generatedCoverLetter:
+        "Tailored cover letter for the financial systems role",
     });
   } finally {
     await client?.close();
