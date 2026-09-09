@@ -3,6 +3,14 @@ import type { IncomingMessage, ServerResponse } from "node:http";
 
 const isProduction = process.env.NODE_ENV === "production";
 
+export function errorLogSerializer(_error: unknown) {
+  // Provider and parser errors can contain prompts, generated content, or
+  // credentials. Keep the error shape useful only as a failure marker; the
+  // request serializer below retains the correlation fields needed to
+  // diagnose the request.
+  return { type: "request_error" as const };
+}
+
 export const logger = pino({
   level: process.env.LOG_LEVEL ?? "info",
   redact: [
@@ -17,9 +25,7 @@ export const logger = pino({
     "err",
   ],
   serializers: {
-    // Request failures can include parser/provider details. Keep operational
-    // logs useful without allowing an error object to become a data sink.
-    err: () => ({ type: "request_error" }),
+    err: errorLogSerializer,
   },
   ...(isProduction
     ? {}

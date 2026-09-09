@@ -20,7 +20,11 @@ import {
   ProviderAdapterRegistry,
   providerError,
 } from "./adapters";
-import { requestLogSerializer, responseLogSerializer } from "./lib/logger";
+import {
+  errorLogSerializer,
+  requestLogSerializer,
+  responseLogSerializer,
+} from "./lib/logger";
 
 type ResponseData = {
   status: number;
@@ -1218,6 +1222,73 @@ test("maps malformed JSON and oversized fixture bodies to safe errors", async ()
       );
     }
   });
+});
+
+test("provider-failure logging keeps multilingual private data out of every serializer", () => {
+  const privateValues = [
+    "岗位描述 приватный النص الوظيفي",
+    "履歴書 résumé приватное резюме",
+    "生成された下書き مسودة خاصة",
+    "private-provider-credential",
+    "raw-provider-payload-private-marker",
+  ];
+  const rawRequest = {
+    id: "provider-log-correlation-1",
+    method: "POST",
+    url: "/api/generate?apiKey=private-provider-credential",
+    body: {
+      jobDescription: privateValues[0],
+      resume: privateValues[1],
+      generatedDraft: privateValues[2],
+    },
+    headers: {
+      authorization: "Bearer private-provider-credential",
+    },
+  };
+  const rawResponse = {
+    statusCode: 502,
+    body: { providerPayload: privateValues[4] },
+    headers: { "set-cookie": "private-provider-credential" },
+  };
+  const rawError = {
+    message: privateValues[4],
+    payload: {
+      credential: privateValues[3],
+      requestText: privateValues[1],
+    },
+  };
+
+  const serializedRequest = requestLogSerializer(
+    rawRequest as unknown as IncomingMessage,
+  );
+  const serializedResponse = responseLogSerializer(
+    rawResponse as unknown as never,
+  );
+  const serializedError = errorLogSerializer(rawError);
+
+  assert.deepEqual(serializedRequest, {
+    id: rawRequest.id,
+    method: rawRequest.method,
+    url: "/api/generate",
+  });
+  assert.deepEqual(serializedResponse, { statusCode: rawResponse.statusCode });
+  assert.deepEqual(serializedError, { type: "request_error" });
+
+  const serialized = JSON.stringify({
+    req: serializedRequest,
+    res: serializedResponse,
+    err: serializedError,
+  });
+  for (const privateValue of privateValues) {
+    assert.equal(
+      serialized.includes(privateValue),
+      false,
+      "provider failure logs must not include request, response, or error details",
+    );
+  }
+  assert.match(serialized, /provider-log-correlation-1/);
+  assert.match(serialized, /POST/);
+  assert.match(serialized, /\/api\/generate/);
 });
 
 test("request logging excludes body, query, and credentials", () => {
