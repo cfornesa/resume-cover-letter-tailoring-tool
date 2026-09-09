@@ -1426,12 +1426,6 @@ export function createLocalStore(options: LocalStoreOptions = {}): LocalStore {
     return new Promise((resolve, reject) => {
       let draft: WorkspaceDraft | undefined;
       let settled = false;
-      const transaction = database.transaction(
-        LOCAL_STORE_NAMES.drafts,
-        "readwrite",
-      );
-      const store = transaction.objectStore(LOCAL_STORE_NAMES.drafts);
-      const request = store.get("active");
 
       const rejectOnce = (error: unknown) => {
         if (!settled) {
@@ -1439,6 +1433,20 @@ export function createLocalStore(options: LocalStoreOptions = {}): LocalStore {
           reject(error);
         }
       };
+
+      let transaction: IDBTransaction;
+      try {
+        transaction = database.transaction(
+          LOCAL_STORE_NAMES.drafts,
+          "readwrite",
+        );
+      } catch (error) {
+        rejectOnce(asLocalStorageError(error));
+        return;
+      }
+
+      const store = transaction.objectStore(LOCAL_STORE_NAMES.drafts);
+      const request = store.get("active");
 
       request.onsuccess = () => {
         const existing = request.result as WorkspaceDraft | undefined;

@@ -5565,6 +5565,197 @@ test("keeps parsed job details paired when switching saved jobs from the library
   }
 });
 
+test("recovers saved-job selection after a storage failure without losing selection", async () => {
+  const appPort = await getFreePort();
+  const appProcess = spawn(
+    "pnpm",
+    ["--filter", "@workspace/resume-tailoring", "run", "dev"],
+    {
+      env: {
+        ...process.env,
+        BASE_PATH: "/",
+        PORT: String(appPort),
+        NODE_ENV: "test",
+      },
+      detached: true,
+      stdio: "ignore",
+    },
+  );
+  const browserProfile = await mkdtemp(
+    join(tmpdir(), "saved-job-recovery-browser-"),
+  );
+  let browser;
+  let client;
+  let sessionId;
+
+  try {
+    const appUrl = `http://127.0.0.1:${appPort}/`;
+    await waitForHttp(appUrl);
+    ({ browser, client, sessionId } = await launchBrowser(
+      appUrl,
+      browserProfile,
+      storageRetryControllerDocumentScript,
+    ));
+
+    await waitForTestId(client, sessionId, "textarea-resume");
+    await clickTestId(client, sessionId, "link-library");
+    await waitForTestId(client, sessionId, "button-new-profile");
+    await seedSourceRecords(client, sessionId);
+    const savedJobs = await seedJobSwitchScenario(client, sessionId);
+    await waitForWorkspaceDraft(client, sessionId, {
+      resumeText: "Alex Candidate\nFrontend Engineer\nTypeScript and React",
+      jobDescriptionText: "",
+    });
+
+    await clickTestId(client, sessionId, "library-tab-jobs");
+    await waitForTestId(
+      client,
+      sessionId,
+      `button-use-job-${savedJobs.firstJobId}`,
+    );
+
+    // Keep the write pending long enough to prove that the selected job stays
+    // visible and the user cannot navigate away from an in-progress save.
+    await setStorageRetryMode(client, sessionId, "delay");
+    await clickTestId(
+      client,
+      sessionId,
+      `button-use-job-${savedJobs.firstJobId}`,
+    );
+    await waitForTestIdText(
+      client,
+      sessionId,
+      `job-selection-status-${savedJobs.firstJobId}`,
+      "Saving",
+    );
+    assert.equal(
+      await evaluate(
+        client,
+        sessionId,
+        `document.querySelector('[data-testid="button-use-job-${savedJobs.firstJobId}"]')?.disabled`,
+      ),
+      true,
+      "the selected job action should stay disabled while its draft write is pending",
+    );
+
+    await clickTestId(client, sessionId, "link-back-workspace");
+    assert.equal(
+      await evaluate(client, sessionId, "window.location.pathname"),
+      "/library",
+      "navigation should remain blocked while the selection write is pending",
+    );
+    assert.equal(
+      await evaluate(
+        client,
+        sessionId,
+        `document.querySelector('[data-testid="link-back-workspace"]')?.getAttribute("aria-disabled")`,
+      ),
+      "true",
+    );
+    assert.equal(
+      await evaluate(
+        client,
+        sessionId,
+        `document.querySelector('[data-testid="job-selection-status-${savedJobs.firstJobId}"]')?.textContent`,
+      ),
+      "Saving this selection…",
+      "the selected job should remain visible while navigation is blocked",
+    );
+
+    await releaseStorageRetry(client, sessionId);
+    await waitForTestIdText(
+      client,
+      sessionId,
+      `job-selection-status-${savedJobs.firstJobId}`,
+      "Ready to use in the workspace.",
+    );
+
+    // A later write failure must keep the same selection and expose an
+    // actionable retry instead of clearing the saved-job state.
+    await setStorageRetryMode(client, sessionId, "fail");
+    await clickTestId(
+      client,
+      sessionId,
+      `button-use-job-${savedJobs.firstJobId}`,
+    );
+    await waitForTestIdText(
+      client,
+      sessionId,
+      `job-selection-status-${savedJobs.firstJobId}`,
+      "Browser storage is full.",
+    );
+    assert.equal(
+      await evaluate(
+        client,
+        sessionId,
+        `document.querySelector('[data-testid="button-retry-job-${savedJobs.firstJobId}"]')?.textContent`,
+      ),
+      "Retry selection",
+      "a failed selection should offer an actionable retry",
+    );
+    assert.match(
+      await evaluate(
+        client,
+        sessionId,
+        `document.querySelector('[data-testid="button-use-job-${savedJobs.firstJobId}"]')?.textContent`,
+      ),
+      /Use/,
+      "the selected job should remain available after the failed write",
+    );
+
+    await setStorageRetryMode(client, sessionId, "success");
+    await clickTestId(
+      client,
+      sessionId,
+      `button-retry-job-${savedJobs.firstJobId}`,
+    );
+    await waitForTestIdText(
+      client,
+      sessionId,
+      `job-selection-status-${savedJobs.firstJobId}`,
+      "Ready to use in the workspace.",
+    );
+    assert.equal(
+      (
+        await waitForWorkspaceDraft(client, sessionId, {
+          resumeText: "Alex Candidate\nFrontend Engineer\nTypeScript and React",
+          jobDescriptionText:
+            "Senior frontend engineer for a reliable web platform",
+        })
+      ).jdId,
+      savedJobs.firstJobId,
+      "retry should restore the matching saved job in the active draft",
+    );
+
+    await clickTestId(client, sessionId, "link-back-workspace");
+    await waitForTestId(client, sessionId, "textarea-resume");
+    await waitForTextareas(client, sessionId, {
+      resume: "Alex Candidate\nFrontend Engineer\nTypeScript and React",
+      jobDescription:
+        "Senior frontend engineer for a reliable web platform",
+    });
+    assert.equal(
+      await evaluate(
+        client,
+        sessionId,
+        `document.querySelector('[data-testid="input-jd-industry"]')?.value`,
+      ),
+      "Technology",
+      "the workspace should restore the selected job after retry",
+    );
+  } finally {
+    await client?.close();
+    await stopProcess(browser);
+    await stopProcess(appProcess);
+    await rm(browserProfile, {
+      recursive: true,
+      force: true,
+      maxRetries: 10,
+      retryDelay: 100,
+    });
+  }
+});
+
 test("runs provider flows through the local fixture route without credentials", async () => {
   const apiPort = await getFreePort();
   const appPort = await getFreePort();
