@@ -110,6 +110,11 @@ type JobSelectionState = {
   error?: string;
 };
 
+type GenerationSelectionState = {
+  generationId: string;
+  status: 'saving' | 'ready';
+};
+
 const emptyProfile: ProfileFormState = {
   name: '',
   skills: '',
@@ -690,6 +695,8 @@ export function LibraryPage() {
   const [undoGenerations, setUndoGenerations] = useState<GenerationUndoEntry[]>([]);
   const [undoingGenerationId, setUndoingGenerationId] = useState<string>();
   const [jobSelection, setJobSelection] = useState<JobSelectionState>();
+  const [generationSelection, setGenerationSelection] =
+    useState<GenerationSelectionState>();
   const undoTimeoutsRef = useRef(new Map<string, ReturnType<typeof setTimeout>>());
 
   const profileById = useMemo(() => new Map(profiles.map((profile) => [profile.id, profile])), [profiles]);
@@ -889,19 +896,30 @@ export function LibraryPage() {
   };
 
   const useGeneration = async (generation: Generation) => {
-    const [profile, job] = await Promise.all([localStore.getProfile(generation.profileId), localStore.getJobDescription(generation.jdId)]);
-    if (!profile || !job) {
-      setError('This generated result is missing its profile or job description and cannot be restored.');
-      return;
+    setGenerationSelection({ generationId: generation.id, status: 'saving' });
+    try {
+      const [profile, job] = await Promise.all([
+        localStore.getProfile(generation.profileId),
+        localStore.getJobDescription(generation.jdId),
+      ]);
+      if (!profile || !job) {
+        throw new Error(
+          'This generated result is missing its profile or job description and cannot be restored.',
+        );
+      }
+      await saveWorkspaceDraft({
+        profileId: profile.id,
+        resumeId: null,
+        jdId: job.id,
+        resumeText: generation.content,
+        jobDescriptionText: job.jdText,
+      });
+      setGenerationSelection({ generationId: generation.id, status: 'ready' });
+      await refresh();
+    } catch (caught) {
+      setGenerationSelection(undefined);
+      setError(caught instanceof Error ? caught.message : 'The generated result could not be restored.');
     }
-    await saveWorkspaceDraft({
-      profileId: profile.id,
-      resumeId: null,
-      jdId: job.id,
-      resumeText: generation.content,
-      jobDescriptionText: job.jdText,
-    });
-    await refresh();
   };
 
   const confirmDelete = async () => {
@@ -1002,6 +1020,7 @@ export function LibraryPage() {
         </section>
 
         {error && <div role="alert" className="mt-5 rounded-xl border border-destructive/20 bg-destructive/5 px-4 py-3 text-sm text-destructive">{error}</div>}
+        {generationSelection?.status === 'ready' && <p data-testid="generation-selection-status" role="status" aria-live="polite" className="mt-5 rounded-xl border border-primary/20 bg-primary/5 px-4 py-3 text-sm text-foreground">Generated result restored in the workspace.</p>}
         {undoGenerations.length > 0 && (
           <div role="status" aria-live="polite" className="mt-5 grid gap-3 rounded-xl border border-primary/20 bg-primary/5 px-4 py-3 text-sm text-foreground">
             <p>Generated results deleted recently. You can undo each deletion for a few seconds.</p>

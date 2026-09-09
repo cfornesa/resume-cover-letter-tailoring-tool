@@ -156,6 +156,29 @@ type StorageRecoveryAction = {
   retry: () => Promise<void>;
 };
 
+function generationForDraft(
+  generations: Generation[],
+  type: GenerationType,
+  profileId: string | undefined,
+  jdId: string | undefined,
+  draftContent?: string,
+) {
+  const candidates = generations.filter(
+    (generation) =>
+      generation.type === type &&
+      generation.profileId === profileId &&
+      generation.jdId === jdId,
+  );
+  const normalizedDraftContent = draftContent?.trim();
+  return (
+    (normalizedDraftContent
+      ? candidates.find(
+          (generation) => generation.content.trim() === normalizedDraftContent,
+        )
+      : undefined) ?? candidates[0]
+  );
+}
+
 function Home() {
   const [resume, setResume] = useState('');
   const [resumeId, setResumeId] = useState<string>();
@@ -451,18 +474,24 @@ function Home() {
         setJobDescription(snapshot.draft?.jobDescriptionText ?? '');
         setParsedJobDescription(snapshot.jobDescription?.parsedResult);
       }
-      const latestByType = new Map<GenerationType, Generation>();
-      for (const generation of snapshot.generations) {
-        if (!latestByType.has(generation.type)) {
-          latestByType.set(generation.type, generation);
-        }
-      }
+      const restoredResume = generationForDraft(
+        snapshot.generations,
+        'resume',
+        snapshot.draft?.profileId,
+        snapshot.draft?.jdId,
+        snapshot.draft?.resumeText,
+      );
+      const restoredCoverLetter = generationForDraft(
+        snapshot.generations,
+        'coverLetter',
+        snapshot.draft?.profileId,
+        snapshot.draft?.jdId,
+        snapshot.draft?.resumeText,
+      );
       setGeneratedDrafts({
-        ...(latestByType.get('resume')
-          ? { resume: latestByType.get('resume')?.content }
-          : {}),
-        ...(latestByType.get('coverLetter')
-          ? { coverLetter: latestByType.get('coverLetter')?.content }
+        ...(restoredResume ? { resume: restoredResume.content } : {}),
+        ...(restoredCoverLetter
+          ? { coverLetter: restoredCoverLetter.content }
           : {}),
       });
       draftHydratedRef.current = true;
@@ -635,9 +664,31 @@ function Home() {
     setJobDescriptionId(savedJobDescription?.id);
     setJobDescription(draft.jobDescriptionText);
     setParsedJobDescription(savedJobDescription?.parsedResult);
+    const restoredResume = generationForDraft(
+      generations,
+      'resume',
+      draft.profileId,
+      savedJobDescription?.id,
+      draft.resumeText,
+    );
+    const restoredCoverLetter = generationForDraft(
+      generations,
+      'coverLetter',
+      draft.profileId,
+      savedJobDescription?.id,
+      draft.resumeText,
+    );
+    setGeneratedDrafts({
+      ...(restoredResume ? { resume: restoredResume.content } : {}),
+      ...(restoredCoverLetter
+        ? { coverLetter: restoredCoverLetter.content }
+        : {}),
+    });
+    setGenerationFeedback({});
+    setAtsFeedback({});
     setDraftConflict(undefined);
     clearStorageRecovery('draft');
-  }, []);
+  }, [generations]);
 
   useEffect(() => {
     if (!draftHydrated) return;
@@ -756,23 +807,27 @@ function Home() {
 
   useEffect(() => {
     if (!draftHydrated) return;
-    const latestByType = new Map<GenerationType, Generation>();
-    for (const generation of generations) {
-      if (
-        generation.profileId === activeProfileId &&
-        generation.jdId === jobDescriptionId &&
-        !latestByType.has(generation.type)
-      ) {
-        latestByType.set(generation.type, generation);
-      }
-    }
-    setGeneratedDrafts({
-      ...(latestByType.get('resume')
-        ? { resume: latestByType.get('resume')?.content }
-        : {}),
-      ...(latestByType.get('coverLetter')
-        ? { coverLetter: latestByType.get('coverLetter')?.content }
-        : {}),
+    setGeneratedDrafts((current) => {
+      const selectedResume = generationForDraft(
+        generations,
+        'resume',
+        activeProfileId,
+        jobDescriptionId,
+        current.resume,
+      );
+      const selectedCoverLetter = generationForDraft(
+        generations,
+        'coverLetter',
+        activeProfileId,
+        jobDescriptionId,
+        current.coverLetter,
+      );
+      return {
+        ...(selectedResume ? { resume: selectedResume.content } : {}),
+        ...(selectedCoverLetter
+          ? { coverLetter: selectedCoverLetter.content }
+          : {}),
+      };
     });
   }, [activeProfileId, draftHydrated, generations, jobDescriptionId]);
 
@@ -989,11 +1044,12 @@ function Home() {
   };
 
   const generationRecord = (type: GenerationType) =>
-    generations.find(
-      (generation) =>
-        generation.type === type &&
-        generation.profileId === activeProfileId &&
-        generation.jdId === jobDescriptionId,
+    generationForDraft(
+      generations,
+      type,
+      activeProfileId,
+      jobDescriptionId,
+      generatedDrafts[type],
     );
 
   const generate = async (type: GenerationType) => {
@@ -1565,17 +1621,24 @@ function Home() {
         generation.profileId === activeProfileId &&
         generation.jdId === savedJobDescription.id,
     );
+    const restoredResume = generationForDraft(
+      restored,
+      'resume',
+      activeProfileId,
+      savedJobDescription.id,
+      resume,
+    );
+    const restoredCoverLetter = generationForDraft(
+      restored,
+      'coverLetter',
+      activeProfileId,
+      savedJobDescription.id,
+      resume,
+    );
     setGeneratedDrafts({
-      ...(restored.find((item) => item.type === 'resume')
-        ? {
-            resume: restored.find((item) => item.type === 'resume')?.content,
-          }
-        : {}),
-      ...(restored.find((item) => item.type === 'coverLetter')
-        ? {
-            coverLetter: restored.find((item) => item.type === 'coverLetter')
-              ?.content,
-          }
+      ...(restoredResume ? { resume: restoredResume.content } : {}),
+      ...(restoredCoverLetter
+        ? { coverLetter: restoredCoverLetter.content }
         : {}),
     });
     setGenerationFeedback({});

@@ -2917,6 +2917,65 @@ async function seedGeneratedResume(client, sessionId, profileId) {
   );
 }
 
+async function seedSavedAtsGenerationSwitchScenario(
+  client,
+  sessionId,
+  sourceRecords,
+  basePath = "/",
+) {
+  const modulePath = JSON.stringify(`${basePath}src/lib/indexed-db.ts`);
+  const encodedProfileId = JSON.stringify(sourceRecords.profileId);
+  const encodedResumeId = JSON.stringify(sourceRecords.resumeId);
+  return evaluate(
+    client,
+    sessionId,
+    `import(${modulePath}).then(async ({ createLocalStore }) => {
+      const store = createLocalStore();
+      const job = await store.createJobDescription({
+        jdText: "Senior frontend engineer for a reliable web platform",
+        parsedResult: {
+          requiredKeywords: ["TypeScript", "React"],
+          preferredKeywords: ["GraphQL"],
+          industry: "Technology",
+          seniorityLevel: "Senior",
+        },
+      });
+      const first = await store.createGeneration({
+        profileId: ${encodedProfileId},
+        jdId: job.id,
+        type: "resume",
+        content: "Saved tailored resume draft A",
+        atsReport: {
+          matchScore: 61,
+          missingCritical: ["Safe critical A"],
+          missingPreferred: ["Safe preferred A"],
+          inferredIndustryGaps: ["Safe industry A"],
+        },
+      });
+      const second = await store.createGeneration({
+        profileId: ${encodedProfileId},
+        jdId: job.id,
+        type: "resume",
+        content: "Saved tailored resume draft B",
+        atsReport: {
+          matchScore: 94,
+          missingCritical: ["Safe critical B"],
+          missingPreferred: ["Safe preferred B"],
+          inferredIndustryGaps: ["Safe industry B"],
+        },
+      });
+      await store.saveWorkspaceDraft({
+        profileId: ${encodedProfileId},
+        resumeId: ${encodedResumeId},
+        jdId: job.id,
+        resumeText: "Alex Candidate\\nFrontend Engineer\\nTypeScript and React",
+        jobDescriptionText: job.jdText,
+      });
+      return { jobId: job.id, firstGenerationId: first.id, secondGenerationId: second.id };
+    })`,
+  );
+}
+
 async function seedJobDescriptionScenario(client, sessionId, profileId) {
   const encodedProfileId = JSON.stringify(profileId);
   return evaluate(
@@ -10166,6 +10225,144 @@ test("keeps provider settings isolated between open tabs while sharing drafts", 
       ),
       false,
       "browser diagnostics must not expose provider keys or private source text",
+    );
+  } finally {
+    await client?.close();
+    await stopProcess(browser);
+    await stopProcess(appProcess);
+    await rm(browserProfile, {
+      recursive: true,
+      force: true,
+      maxRetries: 10,
+      retryDelay: 100,
+    });
+  }
+});
+
+test("restores the ATS report belonging to each saved generated draft", async () => {
+  const appPort = await getFreePort();
+  const appProcess = spawn(
+    "pnpm",
+    ["--filter", "@workspace/resume-tailoring", "run", "dev"],
+    {
+      env: {
+        ...process.env,
+        BASE_PATH: "/",
+        PORT: String(appPort),
+        NODE_ENV: "test",
+      },
+      detached: true,
+      stdio: "ignore",
+    },
+  );
+  const browserProfile = await mkdtemp(
+    join(tmpdir(), "saved-ats-pairing-browser-"),
+  );
+  let browser;
+  let client;
+  let sessionId;
+
+  try {
+    await waitForHttp(`http://127.0.0.1:${appPort}/`);
+    ({ browser, client, sessionId } = await launchBrowser(
+      `http://127.0.0.1:${appPort}/`,
+      browserProfile,
+    ));
+    const sourceRecords = await seedSourceRecords(client, sessionId);
+    const generationRecords = await seedSavedAtsGenerationSwitchScenario(
+      client,
+      sessionId,
+      sourceRecords,
+    );
+    await reloadPage(client, sessionId);
+    await waitForTestId(client, sessionId, "textarea-generated-resume");
+    await waitForTestIdText(client, sessionId, "ats-panel-resume", "Saved locally");
+    assert.equal(
+      await evaluate(
+        client,
+        sessionId,
+        `document.querySelector('[data-testid="ats-report"] [role="progressbar"]')?.getAttribute("aria-valuenow")`,
+      ),
+      "94",
+    );
+    assert.match(
+      await evaluate(
+        client,
+        sessionId,
+        `document.querySelector('[data-testid="ats-panel-resume"]')?.textContent`,
+      ),
+      /Safe critical B/,
+    );
+
+    await clickTestId(client, sessionId, "link-library");
+    await clickTestId(client, sessionId, "library-tab-generations");
+    await waitForTestId(
+      client,
+      sessionId,
+      `button-use-generation-${generationRecords.firstGenerationId}`,
+    );
+    await clickTestId(
+      client,
+      sessionId,
+      `button-use-generation-${generationRecords.firstGenerationId}`,
+    );
+    await waitForTestIdText(
+      client,
+      sessionId,
+      "generation-selection-status",
+      "restored in the workspace",
+    );
+    await clickTestId(client, sessionId, "link-back-workspace");
+    await waitForTestId(client, sessionId, "textarea-generated-resume");
+    await waitForTestIdText(client, sessionId, "ats-panel-resume", "Saved locally");
+    assert.equal(
+      await evaluate(
+        client,
+        sessionId,
+        `document.querySelector('[data-testid="ats-report"] [role="progressbar"]')?.getAttribute("aria-valuenow")`,
+      ),
+      "61",
+    );
+    assert.match(
+      await evaluate(
+        client,
+        sessionId,
+        `document.querySelector('[data-testid="ats-panel-resume"]')?.textContent`,
+      ),
+      /Safe critical A/,
+    );
+
+    await clickTestId(client, sessionId, "link-library");
+    await clickTestId(client, sessionId, "library-tab-generations");
+    await clickTestId(
+      client,
+      sessionId,
+      `button-use-generation-${generationRecords.secondGenerationId}`,
+    );
+    await waitForTestIdText(
+      client,
+      sessionId,
+      "generation-selection-status",
+      "restored in the workspace",
+    );
+    await clickTestId(client, sessionId, "link-back-workspace");
+    await waitForTestId(client, sessionId, "textarea-generated-resume");
+    await waitForTestIdText(client, sessionId, "ats-panel-resume", "Saved locally");
+    assert.equal(
+      await evaluate(
+        client,
+        sessionId,
+        `document.querySelector('[data-testid="ats-report"] [role="progressbar"]')?.getAttribute("aria-valuenow")`,
+      ),
+      "94",
+    );
+    assert.match(
+      await evaluate(
+        client,
+        sessionId,
+        `document.querySelector('[data-testid="ats-panel-resume"]')?.textContent`,
+      ),
+      /Safe critical B/,
     );
   } finally {
     await client?.close();
