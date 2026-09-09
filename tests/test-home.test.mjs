@@ -3821,6 +3821,119 @@ test("shows a restoring state before saved workspace interactions are available"
   }
 });
 
+test("protects saved drafts during a slow full-page reload", async () => {
+  const appPort = await getFreePort();
+  const appProcess = spawn(
+    "pnpm",
+    ["--filter", "@workspace/resume-tailoring", "run", "dev"],
+    {
+      env: {
+        ...process.env,
+        BASE_PATH: "/",
+        PORT: String(appPort),
+        NODE_ENV: "test",
+      },
+      detached: true,
+      stdio: "ignore",
+    },
+  );
+  const browserProfile = await mkdtemp(
+    join(tmpdir(), "slow-reload-drafts-browser-"),
+  );
+  let browser;
+  let client;
+  let sessionId;
+
+  try {
+    const appUrl = `http://127.0.0.1:${appPort}/`;
+    await waitForHttp(appUrl);
+    ({ browser, client, sessionId } = await launchBrowser(
+      appUrl,
+      browserProfile,
+      workspaceHydrationDelayDocumentScript,
+    ));
+
+    const expectedDraft = {
+      resume: `Alex Candidate\nFrontend Engineer\n${PRIVATE_BROWSER_INPUT}`,
+      jobDescription: `Senior platform engineer ${PRIVATE_BROWSER_INPUT}`,
+    };
+    const expectedGenerated = `Tailored resume ${PRIVATE_GENERATED_CONTENT}`;
+    await seedGenerationFailureWorkspace(client, sessionId);
+    await reloadPage(client, sessionId, {
+      resumeText: expectedDraft.resume,
+      jobDescriptionText: expectedDraft.jobDescription,
+    });
+    await evaluate(
+      client,
+      sessionId,
+      `sessionStorage.setItem("workspace-hydration-mode", "delay"); true`,
+    );
+
+    await reloadBrowserPage(client, sessionId);
+    const restoringState = await evaluate(
+      client,
+      sessionId,
+      `new Promise((resolve, reject) => {
+        const deadline = Date.now() + 5_000;
+        const check = () => {
+          const restoring = document.querySelector('[data-testid="workspace-restoring"]');
+          if (restoring) {
+            resolve({
+              busy: restoring.getAttribute("aria-busy"),
+              resumeInput: Boolean(document.querySelector('[data-testid="textarea-resume"]')),
+              jobDescriptionInput: Boolean(document.querySelector('[data-testid="textarea-job-description"]')),
+              generatedResult: Boolean(document.querySelector('[data-testid="textarea-generated-resume"]')),
+            });
+            return;
+          }
+          if (Date.now() >= deadline) {
+            reject(new Error("Timed out waiting for workspace restoring state after reload."));
+            return;
+          }
+          setTimeout(check, 20);
+        };
+        check();
+      })`,
+    );
+    assert.deepEqual(restoringState, {
+      busy: "true",
+      resumeInput: false,
+      jobDescriptionInput: false,
+      generatedResult: false,
+    });
+
+    await evaluate(
+      client,
+      sessionId,
+      `window.__workspaceHydrationTest.release(); true`,
+    );
+    await waitForMissingTestId(client, sessionId, "workspace-restoring");
+    await waitForTextareas(client, sessionId, expectedDraft);
+    await waitForTestId(client, sessionId, "textarea-generated-resume");
+    assert.equal(
+      await readGeneratedValue(client, sessionId, "resume"),
+      expectedGenerated,
+    );
+
+    const persistedDraft = await readWorkspaceDraft(client, sessionId);
+    assert.equal(persistedDraft?.resumeText, expectedDraft.resume);
+    assert.equal(
+      persistedDraft?.jobDescriptionText,
+      expectedDraft.jobDescription,
+    );
+  } finally {
+    await client?.close();
+    await stopProcess(browser);
+    await stopProcess(appProcess);
+    await rm(browserProfile, {
+      recursive: true,
+      force: true,
+      maxRetries: 10,
+      retryDelay: 100,
+    });
+  }
+});
+
 test("recovers a generated library result after a quota-shaped save failure", async () => {
   const appPort = await getFreePort();
   const appProcess = spawn(
