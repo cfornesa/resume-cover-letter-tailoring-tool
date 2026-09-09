@@ -19,3 +19,4 @@
 - [Task sync CLI paths](task-sync-cli-paths.md) — resolve repository-relative inventory and mapping files when pnpm changes the filtered script cwd.
 - [Provider reset browser coverage](provider-reset-browser-coverage.md) — provider access is transient while local drafts and generated records survive navigation and reload.
 - [Mounted provider envelope coverage](mounted-provider-envelope-coverage.md) — real-provider smoke fixtures must classify each operation and preserve each adapter’s wire envelope.
+- [Library switch browser coverage](library-switch-browser-coverage.md) — seed saved-job fixtures from the mounted library and assert ID, source text, and parsed fields after switching and reload.

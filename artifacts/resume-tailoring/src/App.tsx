@@ -422,9 +422,9 @@ function Home() {
         const savedJobDescription = draft?.jdId
           ? nextJobDescriptions.find((item) => item.id === draft.jdId)
           : undefined;
-        if (savedJobDescription && !jobDescriptionInteractionRef.current) {
-          setJobDescriptionId(savedJobDescription.id);
-          setParsedJobDescription(savedJobDescription.parsedResult);
+        if (!jobDescriptionInteractionRef.current) {
+          setJobDescriptionId(savedJobDescription?.id);
+          setParsedJobDescription(savedJobDescription?.parsedResult);
         }
         const restoredGenerations = nextGenerations.filter(
           (generation) =>

@@ -2962,6 +2962,36 @@ async function seedJobDescriptionScenario(client, sessionId, profileId) {
   );
 }
 
+async function seedJobSwitchScenario(client, sessionId, basePath = "/") {
+  const modulePath = JSON.stringify(`${basePath}src/lib/indexed-db.ts`);
+  return evaluate(
+    client,
+    sessionId,
+    `import(${modulePath}).then(async ({ createLocalStore }) => {
+      const store = createLocalStore();
+      const firstJob = await store.createJobDescription({
+        jdText: "Senior frontend engineer for a reliable web platform",
+        parsedResult: {
+          requiredKeywords: ["TypeScript", "React"],
+          preferredKeywords: ["GraphQL"],
+          industry: "Technology",
+          seniorityLevel: "Senior",
+        },
+      });
+      const secondJob = await store.createJobDescription({
+        jdText: "Staff financial systems architect for a global bank",
+        parsedResult: {
+          requiredKeywords: ["Go", "PostgreSQL"],
+          preferredKeywords: ["Kafka"],
+          industry: "Finance",
+          seniorityLevel: "Staff",
+        },
+      });
+      return { firstJobId: firstJob.id, secondJobId: secondJob.id };
+    })`,
+  );
+}
+
 async function installProviderMock(client, sessionId) {
   await evaluate(
     client,
@@ -4987,6 +5017,154 @@ test("preserves unrelated workspace content while deleting a restored saved job 
       recordsAfterReload.generations.map(({ id }) => id),
       [savedRecords.unrelatedGenerationId],
     );
+  } finally {
+    await client?.close();
+    await stopProcess(browser);
+    await stopProcess(appProcess);
+    await rm(browserProfile, {
+      recursive: true,
+      force: true,
+      maxRetries: 10,
+      retryDelay: 100,
+    });
+  }
+});
+
+test("keeps parsed job details paired when switching saved jobs from the library", async () => {
+  const appPort = await getFreePort();
+  const appProcess = spawn(
+    "pnpm",
+    ["--filter", "@workspace/resume-tailoring", "run", "dev"],
+    {
+      env: {
+        ...process.env,
+        BASE_PATH: "/",
+        PORT: String(appPort),
+        NODE_ENV: "test",
+      },
+      detached: true,
+      stdio: "ignore",
+    },
+  );
+  const browserProfile = await mkdtemp(
+    join(tmpdir(), "saved-job-switch-browser-"),
+  );
+  let browser;
+  let client;
+  let sessionId;
+
+  try {
+    const appUrl = `http://127.0.0.1:${appPort}/`;
+    await waitForHttp(appUrl);
+    ({ browser, client, sessionId } = await launchBrowser(
+      appUrl,
+      browserProfile,
+    ));
+
+    await waitForTestId(client, sessionId, "textarea-resume");
+    await clickTestId(client, sessionId, "link-library");
+    await waitForTestId(client, sessionId, "button-new-profile");
+    await seedSourceRecords(client, sessionId);
+    const savedJobs = await seedJobSwitchScenario(client, sessionId);
+    await waitForWorkspaceDraft(client, sessionId, {
+      resumeText: "Alex Candidate\nFrontend Engineer\nTypeScript and React",
+      jobDescriptionText: "",
+    });
+
+    const assertWorkspaceJob = async ({
+      jobDescription,
+      industry,
+      seniority,
+      requiredKeywords,
+      preferredKeywords,
+    }) => {
+      await waitForTextareas(client, sessionId, {
+        resume: "Alex Candidate\nFrontend Engineer\nTypeScript and React",
+        jobDescription,
+      });
+      await waitForTestId(client, sessionId, "parsed-job-description");
+      assert.deepEqual(
+        await evaluate(
+          client,
+          sessionId,
+          `(() => ({
+            industry: document.querySelector('[data-testid="input-jd-industry"]')?.value ?? "",
+            seniority: document.querySelector('[data-testid="input-jd-seniority"]')?.value ?? "",
+            requiredKeywords: document.querySelector('[data-testid="textarea-jd-required-keywords"]')?.value ?? "",
+            preferredKeywords: document.querySelector('[data-testid="textarea-jd-preferred-keywords"]')?.value ?? "",
+          }))()`,
+        ),
+        {
+          industry,
+          seniority,
+          requiredKeywords,
+          preferredKeywords,
+        },
+      );
+    };
+
+    await clickTestId(client, sessionId, "library-tab-jobs");
+    await waitForTestId(
+      client,
+      sessionId,
+      `button-use-job-${savedJobs.firstJobId}`,
+    );
+    await clickTestId(
+      client,
+      sessionId,
+      `button-use-job-${savedJobs.firstJobId}`,
+    );
+    assert.equal(
+      (await waitForWorkspaceDraft(client, sessionId, {
+        resumeText: "Alex Candidate\nFrontend Engineer\nTypeScript and React",
+        jobDescriptionText:
+          "Senior frontend engineer for a reliable web platform",
+      })).jdId,
+      savedJobs.firstJobId,
+    );
+    await clickTestId(client, sessionId, "link-back-workspace");
+    await waitForTestId(client, sessionId, "textarea-resume");
+    await assertWorkspaceJob({
+      jobDescription: "Senior frontend engineer for a reliable web platform",
+      industry: "Technology",
+      seniority: "Senior",
+      requiredKeywords: "TypeScript, React",
+      preferredKeywords: "GraphQL",
+    });
+
+    await clickTestId(client, sessionId, "link-library");
+    await waitForTestId(client, sessionId, "button-new-profile");
+    await clickTestId(client, sessionId, "library-tab-jobs");
+    await clickTestId(
+      client,
+      sessionId,
+      `button-use-job-${savedJobs.secondJobId}`,
+    );
+    assert.equal(
+      (await waitForWorkspaceDraft(client, sessionId, {
+        resumeText: "Alex Candidate\nFrontend Engineer\nTypeScript and React",
+        jobDescriptionText: "Staff financial systems architect for a global bank",
+      })).jdId,
+      savedJobs.secondJobId,
+    );
+    await clickTestId(client, sessionId, "link-back-workspace");
+    await waitForTestId(client, sessionId, "textarea-resume");
+    await assertWorkspaceJob({
+      jobDescription: "Staff financial systems architect for a global bank",
+      industry: "Finance",
+      seniority: "Staff",
+      requiredKeywords: "Go, PostgreSQL",
+      preferredKeywords: "Kafka",
+    });
+
+    await reloadPage(client, sessionId);
+    await assertWorkspaceJob({
+      jobDescription: "Staff financial systems architect for a global bank",
+      industry: "Finance",
+      seniority: "Staff",
+      requiredKeywords: "Go, PostgreSQL",
+      preferredKeywords: "Kafka",
+    });
   } finally {
     await client?.close();
     await stopProcess(browser);
