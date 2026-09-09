@@ -3670,9 +3670,12 @@ const workspaceHydrationDelayDocumentScript = `(() => {
 
 const storageRetryControllerDocumentScript = `(() => {
   const realTransaction = IDBDatabase.prototype.transaction;
+  const realPut = IDBObjectStore.prototype.put;
   window.__storageRetryTest = {
     mode: "success",
     writeAttempts: 0,
+    openedWriteTransactions: 0,
+    abortTriggered: false,
     pendingTransactions: [],
     released: false,
     release() {
@@ -3691,6 +3694,7 @@ const storageRetryControllerDocumentScript = `(() => {
       throw new DOMException("Retry test storage failure", "QuotaExceededError");
     }
     const transaction = realTransaction.apply(this, args);
+    window.__storageRetryTest.openedWriteTransactions += 1;
     if (window.__storageRetryTest.mode !== "delay") {
       return transaction;
     }
@@ -3738,6 +3742,18 @@ const storageRetryControllerDocumentScript = `(() => {
     });
     return proxy;
   };
+  IDBObjectStore.prototype.put = function (...args) {
+    const request = realPut.apply(this, args);
+    if (
+      this.name === "drafts" &&
+      window.__storageRetryTest.mode === "abort" &&
+      !window.__storageRetryTest.abortTriggered
+    ) {
+      window.__storageRetryTest.abortTriggered = true;
+      queueMicrotask(() => this.transaction.abort());
+    }
+    return request;
+  };
 })()`;
 
 async function setStorageFailureMode(client, sessionId, mode) {
@@ -3764,6 +3780,9 @@ async function setStorageRetryMode(client, sessionId, mode) {
         throw new Error("Storage retry controller is not installed.");
       }
       window.__storageRetryTest.mode = ${JSON.stringify(mode)};
+      if (${JSON.stringify(mode)} === "abort") {
+        window.__storageRetryTest.abortTriggered = false;
+      }
       return true;
     })()`,
   );
@@ -6266,6 +6285,58 @@ test("recovers saved-job selection after a storage failure without losing select
       ),
       /Use/,
       "the selected job should remain available after the failed write",
+    );
+
+    // A transaction can also abort after IndexedDB has opened and the draft
+    // put has been issued. The selection must remain available for the same
+    // retry path as a failure before the transaction starts.
+    await setStorageRetryMode(client, sessionId, "abort");
+    await clickTestId(
+      client,
+      sessionId,
+      `button-use-job-${savedJobs.firstJobId}`,
+    );
+    await waitForTestIdText(
+      client,
+      sessionId,
+      `job-selection-status-${savedJobs.firstJobId}`,
+      "Browser storage could not be updated.",
+    );
+    assert.equal(
+      await evaluate(
+        client,
+        sessionId,
+        `window.__storageRetryTest.abortTriggered`,
+      ),
+      true,
+      "the browser fixture should abort the active-draft transaction after the put is issued",
+    );
+    assert.equal(
+      await evaluate(
+        client,
+        sessionId,
+        `window.__storageRetryTest.openedWriteTransactions > 0`,
+      ),
+      true,
+      "the aborted write should open a real IndexedDB transaction first",
+    );
+    assert.equal(
+      await evaluate(
+        client,
+        sessionId,
+        `document.querySelector('[data-testid="button-retry-job-${savedJobs.firstJobId}"]')?.textContent`,
+      ),
+      "Retry selection",
+      "an aborted selection should offer an actionable retry",
+    );
+    assert.match(
+      await evaluate(
+        client,
+        sessionId,
+        `document.querySelector('[data-testid="button-use-job-${savedJobs.firstJobId}"]')?.textContent`,
+      ),
+      /Use/,
+      "the selected job should remain available after the aborted write",
     );
 
     await setStorageRetryMode(client, sessionId, "success");
