@@ -1,6 +1,7 @@
 import express, { type Express, type IRouter } from "express";
 import cors from "cors";
 import pinoHttp from "pino-http";
+import type { Logger } from "pino";
 import { randomUUID } from "node:crypto";
 import router from "./routes";
 import {
@@ -10,12 +11,15 @@ import {
 } from "./lib/logger";
 import { requestIdFor, sendSafeError, SAFE_MESSAGES } from "./routes/errors";
 
-export function createApp(apiRouter: IRouter = router): Express {
+export function createApp(
+  apiRouter: IRouter = router,
+  options: { logger?: Logger } = {},
+): Express {
   const app: Express = express();
 
   app.use(
     pinoHttp({
-      logger,
+      logger: options.logger ?? logger,
       genReqId(request) {
         const candidate = request.headers["x-request-id"];
         if (

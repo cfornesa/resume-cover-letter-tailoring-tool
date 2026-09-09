@@ -1,7 +1,5 @@
-import pino from "pino";
+import pino, { type DestinationStream, type Logger } from "pino";
 import type { IncomingMessage, ServerResponse } from "node:http";
-
-const isProduction = process.env.NODE_ENV === "production";
 
 export function errorLogSerializer(_error: unknown) {
   // Provider and parser errors can contain prompts, generated content, or
@@ -11,31 +9,46 @@ export function errorLogSerializer(_error: unknown) {
   return { type: "request_error" as const };
 }
 
-export const logger = pino({
-  level: process.env.LOG_LEVEL ?? "info",
-  redact: [
-    "req.body",
-    "req.query",
-    "req.params",
-    "req.headers.authorization",
-    "req.headers.cookie",
-    "req.headers['x-api-key']",
-    "req.headers['x-goog-api-key']",
-    "res.headers['set-cookie']",
-    "err",
-  ],
-  serializers: {
-    err: errorLogSerializer,
-  },
-  ...(isProduction
-    ? {}
-    : {
-        transport: {
-          target: "pino-pretty",
-          options: { colorize: true },
-        },
-      }),
-});
+type LoggerOptions = {
+  production?: boolean;
+  destination?: DestinationStream;
+};
+
+export function createLogger(options: LoggerOptions = {}): Logger {
+  const isProduction =
+    options.production ?? process.env.NODE_ENV === "production";
+
+  return pino(
+    {
+      level: process.env.LOG_LEVEL ?? "info",
+      redact: [
+        "req.body",
+        "req.query",
+        "req.params",
+        "req.headers.authorization",
+        "req.headers.cookie",
+        "req.headers['x-api-key']",
+        "req.headers['x-goog-api-key']",
+        "res.headers['set-cookie']",
+        "err",
+      ],
+      serializers: {
+        err: errorLogSerializer,
+      },
+      ...(isProduction
+        ? {}
+        : {
+            transport: {
+              target: "pino-pretty",
+              options: { colorize: true },
+            },
+          }),
+    },
+    options.destination,
+  );
+}
+
+export const logger = createLogger();
 
 export function requestLogSerializer(req: IncomingMessage) {
   const request = req as IncomingMessage & {

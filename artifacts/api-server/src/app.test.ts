@@ -1,6 +1,9 @@
 import assert from "node:assert/strict";
 import { createServer, type IncomingMessage, type Server } from "node:http";
 import test from "node:test";
+import { PassThrough } from "node:stream";
+import { Router } from "express";
+import pino from "pino";
 import { createApp } from "./app";
 import { createApiRouter } from "./routes";
 import { createProductRouter } from "./routes/product";
@@ -21,6 +24,7 @@ import {
   providerError,
 } from "./adapters";
 import {
+  createLogger,
   errorLogSerializer,
   requestLogSerializer,
   responseLogSerializer,
@@ -1322,4 +1326,129 @@ test("request logging excludes body, query, and credentials", () => {
   assert.deepEqual(responseLogSerializer({ statusCode: 502 } as never), {
     statusCode: 502,
   });
+});
+
+test("production JSON logs keep provider, parser, and non-Error failures private", async () => {
+  const logOutput = new PassThrough();
+  const logLines: string[] = [];
+  logOutput.on("data", (chunk: Buffer) => {
+    logLines.push(chunk.toString());
+  });
+
+  const productionLogger = createLogger({
+    production: true,
+    destination: logOutput as unknown as pino.DestinationStream,
+  });
+  const failureRouter = Router();
+  const privateValues = {
+    jobDescription: "岗位描述 приватный النص الوظيفي",
+    resume: "履歴書 résumé приватное резюме",
+    generatedDraft: "生成された下書き مسودة خاصة",
+    providerPayload: "raw-provider-payload-private-marker",
+    credential: "private-provider-credential",
+  };
+
+  failureRouter.post("/:failure", (request, response) => {
+    const failure = request.params.failure;
+    const status =
+      failure === "parser" ? 400 : failure === "provider" ? 502 : 500;
+    const error =
+      failure === "provider"
+        ? {
+            name: "ProviderError",
+            message: privateValues.providerPayload,
+            credential: privateValues.credential,
+            requestText: privateValues.resume,
+          }
+        : failure === "parser"
+          ? new SyntaxError(
+              `${privateValues.jobDescription} ${privateValues.generatedDraft}`,
+            )
+          : {
+              message: privateValues.generatedDraft,
+              rawPayload: privateValues.providerPayload,
+              credential: privateValues.credential,
+            };
+
+    request.log.error({ err: error }, `${failure} failure`);
+    response.status(status).json({
+      error: {
+        code: "request_failed",
+        requestId: request.id,
+      },
+    });
+  });
+
+  await withServer(
+    createServer(
+      createApp(failureRouter, {
+        logger: productionLogger,
+      }),
+    ),
+    async (baseUrl) => {
+      for (const failure of ["provider", "parser", "non-error"] as const) {
+        const requestId = `production-log-${failure}`;
+        const response = await post(
+          baseUrl,
+          `/api/${failure}?apiKey=${privateValues.credential}`,
+          JSON.stringify({
+            jobDescription: privateValues.jobDescription,
+            resume: privateValues.resume,
+            generatedDraft: privateValues.generatedDraft,
+          }),
+          {
+            "x-request-id": requestId,
+            authorization: `Bearer ${privateValues.credential}`,
+          },
+        );
+
+        assert.equal(
+          response.status,
+          failure === "parser" ? 400 : failure === "provider" ? 502 : 500,
+        );
+      }
+    },
+  );
+
+  productionLogger.flush();
+  const serializedLogs = logLines.join("");
+  for (const privateValue of Object.values(privateValues)) {
+    assert.equal(
+      serializedLogs.includes(privateValue),
+      false,
+      `production logs must not include ${privateValue}`,
+    );
+  }
+
+  const entries = serializedLogs
+    .trim()
+    .split("\n")
+    .filter(Boolean)
+    .map((line) => JSON.parse(line) as Record<string, unknown>);
+  assert.equal(entries.length, 6);
+  const completedRequests = entries.filter(
+    (entry) =>
+      entry.res && typeof entry.res === "object" && "statusCode" in entry.res,
+  );
+  assert.deepEqual(
+    completedRequests.map((entry) => ({
+      requestId: entry.req && (entry.req as Record<string, unknown>).id,
+      statusCode:
+        entry.res && (entry.res as Record<string, unknown>).statusCode,
+    })),
+    [
+      {
+        requestId: "production-log-provider",
+        statusCode: 502,
+      },
+      {
+        requestId: "production-log-parser",
+        statusCode: 400,
+      },
+      {
+        requestId: "production-log-non-error",
+        statusCode: 500,
+      },
+    ],
+  );
 });
