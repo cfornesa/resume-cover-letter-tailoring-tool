@@ -9261,7 +9261,19 @@ test("closes provider-gated actions after reset and reload", async () => {
           profiles: profiles.map(({ id }) => id).sort(),
           resumes: resumes.map(({ id }) => id).sort(),
           jobs: jobs.map(({ id }) => id).sort(),
-          generations: generations.map(({ id }) => id).sort(),
+          generations: generations.map(({ id, type, atsReport }) => ({
+            id,
+            type,
+            atsReport: atsReport
+              ? {
+                  matchScore: atsReport.matchScore,
+                  missingCriticalCount: atsReport.missingCritical.length,
+                  missingPreferredCount: atsReport.missingPreferred.length,
+                  inferredIndustryGapsCount:
+                    atsReport.inferredIndustryGaps.length,
+                }
+              : null,
+          })).sort((left, right) => left.id.localeCompare(right.id)),
         };
       })`,
     );
@@ -9269,6 +9281,24 @@ test("closes provider-gated actions after reset and reload", async () => {
     assert.ok(libraryRecordIdsBeforeReset.resumes.length > 0);
     assert.ok(libraryRecordIdsBeforeReset.jobs.length > 0);
     assert.ok(libraryRecordIdsBeforeReset.generations.length > 0);
+    assert.deepEqual(
+      libraryRecordIdsBeforeReset.generations.map(({ type, atsReport }) => ({
+        type,
+        atsReport,
+      })),
+      [
+        {
+          type: "resume",
+          atsReport: {
+            matchScore: 87,
+            missingCriticalCount: 1,
+            missingPreferredCount: 1,
+            inferredIndustryGapsCount: 1,
+          },
+        },
+      ],
+      "the generated result must save its ATS report before provider reset",
+    );
 
     // A reset can also happen while this workspace is still mounted (for
     // example, from another settings surface). Provider-operation feedback
@@ -9368,7 +9398,19 @@ test("closes provider-gated actions after reset and reload", async () => {
           profiles: profiles.map(({ id }) => id).sort(),
           resumes: resumes.map(({ id }) => id).sort(),
           jobs: jobs.map(({ id }) => id).sort(),
-          generations: generations.map(({ id }) => id).sort(),
+          generations: generations.map(({ id, type, atsReport }) => ({
+            id,
+            type,
+            atsReport: atsReport
+              ? {
+                  matchScore: atsReport.matchScore,
+                  missingCriticalCount: atsReport.missingCritical.length,
+                  missingPreferredCount: atsReport.missingPreferred.length,
+                  inferredIndustryGapsCount:
+                    atsReport.inferredIndustryGaps.length,
+                }
+              : null,
+          })).sort((left, right) => left.id.localeCompare(right.id)),
         };
       })`,
     );
@@ -9376,6 +9418,11 @@ test("closes provider-gated actions after reset and reload", async () => {
       libraryRecordIdsAfterReload,
       libraryRecordIdsBeforeReset,
       "provider reset and reload must preserve every saved library record",
+    );
+    assert.deepEqual(
+      libraryRecordIdsAfterReload.generations,
+      libraryRecordIdsBeforeReset.generations,
+      "provider reset and reload must preserve each saved ATS report",
     );
 
     // Provider credentials are transient, but the saved library is local
@@ -9404,7 +9451,31 @@ test("closes provider-gated actions after reset and reload", async () => {
     await waitForTestId(
       client,
       sessionId,
-      `button-use-generation-${libraryRecordIdsAfterReload.generations[0]}`,
+      `button-use-generation-${libraryRecordIdsAfterReload.generations[0].id}`,
+    );
+    await clickTestId(
+      client,
+      sessionId,
+      `button-use-generation-${libraryRecordIdsAfterReload.generations[0].id}`,
+    );
+    await clickTestId(client, sessionId, "link-back-workspace");
+    await waitForTestId(client, sessionId, "textarea-generated-resume");
+    await waitForTestId(client, sessionId, "ats-report");
+    assert.deepEqual(
+      await evaluate(
+        client,
+        sessionId,
+        `(() => ({
+          score: document.querySelector(
+            '[data-testid="ats-report"] [role="progressbar"]',
+          )?.getAttribute("aria-valuenow") ?? null,
+          savedLocally: Array.from(
+            document.querySelectorAll('[data-testid="ats-panel-resume"] span'),
+          ).some((element) => element.textContent?.trim() === "Saved locally"),
+        }))()`,
+      ),
+      { score: "87", savedLocally: true },
+      "the restored generated result must show its saved ATS report",
     );
 
     const pageMarkup = await readPageMarkup(client, sessionId);
