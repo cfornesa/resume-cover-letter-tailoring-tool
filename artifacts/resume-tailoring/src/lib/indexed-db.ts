@@ -1294,14 +1294,23 @@ export function createLocalStore(options: LocalStoreOptions = {}): LocalStore {
       LOCAL_STORE_NAMES.generations,
       id,
       options,
-      (existing) => ({
-        ...existing,
-        ...input,
-        id: existing.id,
-        profileId: existing.profileId,
-        jdId: existing.jdId,
-        createdAt: existing.createdAt,
-      }),
+      (existing) => {
+        const updated = {
+          ...existing,
+          ...input,
+          id: existing.id,
+          profileId: existing.profileId,
+          jdId: existing.jdId,
+          createdAt: existing.createdAt,
+        };
+        if (
+          (input.content !== undefined && input.content !== existing.content) ||
+          ("atsReport" in input && input.atsReport === undefined)
+        ) {
+          delete updated.atsReport;
+        }
+        return updated;
+      },
     );
     publishLibraryChange({
       type: "library-record-changed",

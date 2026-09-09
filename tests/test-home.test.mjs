@@ -4963,6 +4963,235 @@ test("recovers a saved ATS report after a temporary generation-store failure", a
   }
 });
 
+test("clears a saved cover-letter ATS report when the letter is revised", async () => {
+  const appPort = await getFreePort();
+  const appProcess = spawn(
+    "pnpm",
+    ["--filter", "@workspace/resume-tailoring", "run", "dev"],
+    {
+      env: {
+        ...process.env,
+        BASE_PATH: "/",
+        PORT: String(appPort),
+        NODE_ENV: "test",
+      },
+      detached: true,
+      stdio: "ignore",
+    },
+  );
+  const browserProfile = await mkdtemp(
+    join(tmpdir(), "cover-letter-ats-revision-browser-"),
+  );
+  let browser;
+  let client;
+  let sessionId;
+
+  try {
+    const appUrl = `http://127.0.0.1:${appPort}/`;
+    await waitForHttp(appUrl);
+    ({ browser, client, sessionId } = await launchBrowser(
+      appUrl,
+      browserProfile,
+      storageRetryControllerDocumentScript,
+    ));
+
+    const sourceRecords = await seedSourceRecords(client, sessionId);
+    await reloadPage(client, sessionId);
+    await waitForTestId(client, sessionId, "select-active-profile");
+    await installProviderMock(client, sessionId);
+    await clickTestId(client, sessionId, "link-settings");
+    await waitForTestId(client, sessionId, "input-api-key");
+    await setControlValue(client, sessionId, "input-api-key", TEST_API_KEY);
+    await clickTestId(client, sessionId, "button-save-settings");
+    await waitForPageText(client, sessionId, "Provider settings saved");
+    await clickTestId(client, sessionId, "link-back-workspace");
+    await waitForTestId(client, sessionId, "button-parse-job-description");
+
+    assert.equal(
+      await evaluate(
+        client,
+        sessionId,
+        `document.querySelector('[data-testid="select-active-profile"]')?.value`,
+      ),
+      sourceRecords.profileId,
+    );
+    await setTextarea(
+      client,
+      sessionId,
+      "textarea-resume",
+      "Alex Candidate\nFrontend Engineer\nTypeScript and React",
+    );
+    await setTextarea(
+      client,
+      sessionId,
+      "textarea-job-description",
+      "Senior frontend engineer building reliable TypeScript and React products.",
+    );
+    await clickTestId(client, sessionId, "button-parse-job-description");
+    await waitForTestId(client, sessionId, "parsed-job-description");
+    await waitForTestIdText(
+      client,
+      sessionId,
+      "job-description-feedback",
+      "parsed and saved",
+    );
+
+    await waitForEnabledTestId(
+      client,
+      sessionId,
+      "button-generate-coverLetter",
+    );
+    await clickTestId(client, sessionId, "button-generate-coverLetter");
+    await waitForTestId(client, sessionId, "textarea-generated-coverLetter");
+    await waitForTestIdText(
+      client,
+      sessionId,
+      "generation-feedback-coverLetter",
+      "saved in this browser",
+    );
+    await clickTestId(client, sessionId, "button-analyze-ats-coverLetter");
+    await waitForTestId(client, sessionId, "ats-report");
+    await waitForTestIdText(
+      client,
+      sessionId,
+      "ats-feedback-coverLetter",
+      "analysis saved",
+    );
+
+    const originalContent = await readGeneratedValue(
+      client,
+      sessionId,
+      "coverLetter",
+    );
+    const originalRecord = await evaluate(
+      client,
+      sessionId,
+      `import("/src/lib/indexed-db.ts").then(async ({ createLocalStore }) => {
+        const generations = await createLocalStore().listGenerations();
+        const generation = generations.find(({ type }) => type === "coverLetter");
+        return {
+          content: generation?.content,
+          hasReport: Boolean(generation?.atsReport),
+        };
+      })`,
+    );
+    assert.deepEqual(originalRecord, {
+      content: originalContent,
+      hasReport: true,
+    });
+
+    const revisedContent =
+      "Revised cover letter with a stronger platform engineering focus.";
+    await setControlValue(
+      client,
+      sessionId,
+      "textarea-generated-coverLetter",
+      revisedContent,
+    );
+    await waitForTestId(client, sessionId, "ats-unsaved-coverLetter");
+    assert.equal(
+      await evaluate(
+        client,
+        sessionId,
+        `document.querySelector('[data-testid="ats-report"]') === null`,
+      ),
+      true,
+      "the saved report must be hidden while the revised letter is unsaved",
+    );
+    await clickTestId(
+      client,
+      sessionId,
+      "button-save-generated-coverLetter",
+    );
+    await waitForTestIdText(
+      client,
+      sessionId,
+      "generation-feedback-coverLetter",
+      "Your edits were saved locally",
+    );
+
+    const revisedRecordWithoutAnalysis = await evaluate(
+      client,
+      sessionId,
+      `import("/src/lib/indexed-db.ts").then(async ({ createLocalStore }) => {
+        const generations = await createLocalStore().listGenerations();
+        const generation = generations.find(({ type }) => type === "coverLetter");
+        return {
+          content: generation?.content,
+          atsReport: generation?.atsReport ?? null,
+          hasReportProperty: generation ? "atsReport" in generation : false,
+        };
+      })`,
+    );
+    assert.deepEqual(revisedRecordWithoutAnalysis, {
+      content: revisedContent,
+      atsReport: null,
+      hasReportProperty: false,
+    });
+    assert.equal(
+      await evaluate(
+        client,
+        sessionId,
+        `document.querySelector('[data-testid="ats-report"]') === null`,
+      ),
+      true,
+      "the old report must stay hidden until the revised letter is analyzed",
+    );
+
+    await clickTestId(client, sessionId, "button-analyze-ats-coverLetter");
+    await waitForTestId(client, sessionId, "ats-report");
+    await waitForTestIdText(
+      client,
+      sessionId,
+      "ats-feedback-coverLetter",
+      "analysis saved",
+    );
+    const atsRequests = await evaluate(
+      client,
+      sessionId,
+      `window.__providerMock.requests.filter(({ operation }) => operation === "ats")`,
+    );
+    assert.equal(atsRequests.length, 2);
+    assert.equal(
+      atsRequests.at(-1).body.generatedContent,
+      revisedContent,
+      "fresh ATS analysis must use the revised cover letter",
+    );
+
+    const revisedRecordWithAnalysis = await evaluate(
+      client,
+      sessionId,
+      `import("/src/lib/indexed-db.ts").then(async ({ createLocalStore }) => {
+        const generations = await createLocalStore().listGenerations();
+        const generation = generations.find(({ type }) => type === "coverLetter");
+        return {
+          content: generation?.content,
+          report: generation?.atsReport ?? null,
+        };
+      })`,
+    );
+    assert.deepEqual(revisedRecordWithAnalysis, {
+      content: revisedContent,
+      report: {
+        matchScore: 87,
+        missingCritical: ["Kubernetes"],
+        missingPreferred: ["GraphQL"],
+        inferredIndustryGaps: ["Fintech"],
+      },
+    });
+  } finally {
+    await client?.close();
+    await stopProcess(browser);
+    await stopProcess(appProcess);
+    await rm(browserProfile, {
+      recursive: true,
+      force: true,
+      maxRetries: 10,
+      retryDelay: 100,
+    });
+  }
+});
+
 test("does not duplicate a resume when recovery is clicked repeatedly", async () => {
   const appPort = await getFreePort();
   const appProcess = spawn(
