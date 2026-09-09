@@ -2754,6 +2754,19 @@ async function readGeneratedValue(client, sessionId, type) {
   );
 }
 
+async function waitForGeneratedValue(client, sessionId, type, expected, timeout = 5_000) {
+  const deadline = Date.now() + timeout;
+  let lastValue;
+  while (Date.now() < deadline) {
+    lastValue = await readGeneratedValue(client, sessionId, type);
+    if (lastValue === expected) return;
+    await new Promise((resolve) => setTimeout(resolve, 50));
+  }
+  throw new Error(
+    `Timed out waiting for generated ${type} value ${JSON.stringify(expected)}; last observed ${JSON.stringify(lastValue)}.`,
+  );
+}
+
 async function seedSourceRecords(client, sessionId, basePath = "/") {
   const modulePath = JSON.stringify(`${basePath}src/lib/indexed-db.ts`);
   return evaluate(
@@ -11758,6 +11771,119 @@ test("keeps an older restored draft paired while editing and rechecking ATS", as
         },
       },
       "the newer sibling and its ATS report must remain unchanged",
+    );
+  } finally {
+    await client?.close();
+    await stopProcess(browser);
+    await stopProcess(appProcess);
+    await rm(browserProfile, {
+      recursive: true,
+      force: true,
+      maxRetries: 10,
+      retryDelay: 100,
+    });
+  }
+});
+
+test("keeps ATS reports paired when two tabs switch saved generations", async () => {
+  const appPort = await getFreePort();
+  const appProcess = spawn(
+    "pnpm",
+    ["--filter", "@workspace/resume-tailoring", "run", "dev"],
+    {
+      env: {
+        ...process.env,
+        BASE_PATH: "/",
+        PORT: String(appPort),
+        NODE_ENV: "test",
+      },
+      detached: true,
+      stdio: "ignore",
+    },
+  );
+  const browserProfile = await mkdtemp(
+    join(tmpdir(), "saved-ats-cross-tab-browser-"),
+  );
+  let browser;
+  let client;
+  let firstSessionId;
+  let secondSessionId;
+
+  try {
+    const appUrl = `http://127.0.0.1:${appPort}/`;
+    await waitForHttp(appUrl);
+    ({ browser, client, sessionId: firstSessionId } = await launchBrowser(
+      appUrl,
+      browserProfile,
+    ));
+    const sourceRecords = await seedSourceRecords(client, firstSessionId);
+    const generationRecords = await seedSavedAtsGenerationSwitchScenario(
+      client,
+      firstSessionId,
+      sourceRecords,
+    );
+    await reloadPage(client, firstSessionId);
+    await waitForTestId(client, firstSessionId, "textarea-generated-resume");
+
+    ({ sessionId: secondSessionId } = await openBrowserTab(client, appUrl));
+    await waitForTestId(client, secondSessionId, "textarea-generated-resume");
+
+    const switchGeneration = async (generationId, expectedDraft, expectedScore, expectedGap) => {
+      await clickTestId(client, firstSessionId, "link-library");
+      await clickTestId(client, firstSessionId, "library-tab-generations");
+      await waitForTestId(
+        client,
+        firstSessionId,
+        `button-use-generation-${generationId}`,
+      );
+      await clickTestId(
+        client,
+        firstSessionId,
+        `button-use-generation-${generationId}`,
+      );
+      await waitForTestIdText(
+        client,
+        firstSessionId,
+        "generation-selection-status",
+        "restored in the workspace",
+      );
+      await clickTestId(client, firstSessionId, "link-back-workspace");
+      await waitForTestId(client, firstSessionId, "textarea-generated-resume");
+      await waitForGeneratedValue(
+        client,
+        secondSessionId,
+        "resume",
+        expectedDraft,
+      );
+      assert.equal(
+        await evaluate(
+          client,
+          secondSessionId,
+          `document.querySelector('[data-testid="ats-report"] [role="progressbar"]')?.getAttribute("aria-valuenow")`,
+        ),
+        String(expectedScore),
+      );
+      assert.match(
+        await evaluate(
+          client,
+          secondSessionId,
+          `document.querySelector('[data-testid="ats-panel-resume"]')?.textContent`,
+        ),
+        new RegExp(expectedGap),
+      );
+    };
+
+    await switchGeneration(
+      generationRecords.secondGenerationId,
+      "Saved tailored resume draft B",
+      94,
+      "Safe critical B",
+    );
+    await switchGeneration(
+      generationRecords.firstGenerationId,
+      "Saved tailored resume draft A",
+      61,
+      "Safe critical A",
     );
   } finally {
     await client?.close();

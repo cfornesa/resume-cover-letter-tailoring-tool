@@ -303,6 +303,7 @@ function Home() {
   );
   const requestedDraftVersionRef = useRef(0);
   const persistedDraftVersionRef = useRef(0);
+  const draftApplyVersionRef = useRef(0);
   const persistedDraftRef = useRef<WorkspaceDraft | undefined>(undefined);
   const health = useHealthCheck();
   const providerReady =
@@ -728,12 +729,15 @@ function Home() {
   );
 
   const applyDraftSnapshot = useCallback(async (draft: WorkspaceDraft) => {
-    const savedResume = draft.resumeId
-      ? await getResume(draft.resumeId)
-      : undefined;
-    const savedJobDescription = draft.jdId
-      ? await getJobDescription(draft.jdId)
-      : undefined;
+    const applyVersion = draftApplyVersionRef.current + 1;
+    draftApplyVersionRef.current = applyVersion;
+    const [savedResume, savedJobDescription, nextGenerations] =
+      await Promise.all([
+        draft.resumeId ? getResume(draft.resumeId) : undefined,
+        draft.jdId ? getJobDescription(draft.jdId) : undefined,
+        listGenerations(),
+      ]);
+    if (draftApplyVersionRef.current !== applyVersion) return;
 
     persistedDraftRef.current = draft;
     persistedDraftVersionRef.current = 1;
@@ -754,15 +758,16 @@ function Home() {
     setJobDescriptionId(savedJobDescription?.id);
     setJobDescription(draft.jobDescriptionText);
     setParsedJobDescription(savedJobDescription?.parsedResult);
+    setGenerations(nextGenerations);
     const restoredResume = generationForDraft(
-      generations,
+      nextGenerations,
       'resume',
       draft.profileId,
       savedJobDescription?.id,
       draft.resumeText,
     );
     const restoredCoverLetter = generationForDraft(
-      generationsRef.current,
+      nextGenerations,
       'coverLetter',
       draft.profileId,
       savedJobDescription?.id,
@@ -790,7 +795,7 @@ function Home() {
     setAtsFeedback({});
     setDraftConflict(undefined);
     clearStorageRecovery('draft');
-  }, [generations]);
+  }, []);
 
   useEffect(() => {
     if (!draftHydrated) return;
