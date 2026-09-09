@@ -501,6 +501,18 @@ function Home() {
         snapshot.draft?.jdId,
         snapshot.draft?.resumeText,
       );
+      for (const [type, restored] of [
+        ['resume', restoredResume],
+        ['coverLetter', restoredCoverLetter],
+      ] as const) {
+        if (restored) {
+          generationBaselineRef.current[type] = restored;
+          generationEditedRef.current[type] = false;
+        } else {
+          delete generationBaselineRef.current[type];
+          delete generationEditedRef.current[type];
+        }
+      }
       setGeneratedDrafts({
         ...(restoredResume ? { resume: restoredResume.content } : {}),
         ...(restoredCoverLetter
@@ -543,6 +555,14 @@ function Home() {
 
   useEffect(() => {
     for (const type of ['resume', 'coverLetter'] as GenerationType[]) {
+      const baseline = generationBaselineRef.current[type];
+      if (
+        baseline &&
+        baseline.profileId === activeProfileId &&
+        baseline.jdId === jobDescriptionId
+      ) {
+        continue;
+      }
       const record = generationForDraft(
         generations,
         type,
@@ -555,7 +575,6 @@ function Home() {
         delete generationEditedRef.current[type];
         continue;
       }
-      const baseline = generationBaselineRef.current[type];
       if (!baseline || baseline.id !== record.id) {
         generationBaselineRef.current[type] = record;
         generationEditedRef.current[type] = false;
@@ -743,12 +762,24 @@ function Home() {
       draft.resumeText,
     );
     const restoredCoverLetter = generationForDraft(
-      generations,
+      generationsRef.current,
       'coverLetter',
       draft.profileId,
       savedJobDescription?.id,
       draft.resumeText,
     );
+    for (const [type, restored] of [
+      ['resume', restoredResume],
+      ['coverLetter', restoredCoverLetter],
+    ] as const) {
+      if (restored) {
+        generationBaselineRef.current[type] = restored;
+        generationEditedRef.current[type] = false;
+      } else {
+        delete generationBaselineRef.current[type];
+        delete generationEditedRef.current[type];
+      }
+    }
     setGeneratedDrafts({
       ...(restoredResume ? { resume: restoredResume.content } : {}),
       ...(restoredCoverLetter
@@ -1126,13 +1157,23 @@ function Home() {
   };
 
   const generationRecord = (type: GenerationType) =>
-    generationForDraft(
-      generations,
-      type,
-      activeProfileId,
-      jobDescriptionId,
-      generatedDrafts[type],
-    );
+    (() => {
+      const baseline = generationBaselineRef.current[type];
+      if (
+        baseline &&
+        baseline.profileId === activeProfileId &&
+        baseline.jdId === jobDescriptionId
+      ) {
+        return baseline;
+      }
+      return generationForDraft(
+        generations,
+        type,
+        activeProfileId,
+        jobDescriptionId,
+        generatedDrafts[type],
+      );
+    })();
 
   const generate = async (type: GenerationType) => {
     const fixtureSettings = getProviderFixtureSettings();

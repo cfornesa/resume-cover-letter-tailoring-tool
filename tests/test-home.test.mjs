@@ -11585,6 +11585,193 @@ test("restores the ATS report belonging to each saved generated draft", async ()
   }
 });
 
+test("keeps an older restored draft paired while editing and rechecking ATS", async () => {
+  const appPort = await getFreePort();
+  const appProcess = spawn(
+    "pnpm",
+    ["--filter", "@workspace/resume-tailoring", "run", "dev"],
+    {
+      env: {
+        ...process.env,
+        BASE_PATH: "/",
+        PORT: String(appPort),
+        NODE_ENV: "test",
+      },
+      detached: true,
+      stdio: "ignore",
+    },
+  );
+  const browserProfile = await mkdtemp(
+    join(tmpdir(), "saved-ats-edit-pairing-browser-"),
+  );
+  let browser;
+  let client;
+  let sessionId;
+
+  try {
+    await waitForHttp(`http://127.0.0.1:${appPort}/`);
+    ({ browser, client, sessionId } = await launchBrowser(
+      `http://127.0.0.1:${appPort}/`,
+      browserProfile,
+    ));
+    const sourceRecords = await seedSourceRecords(client, sessionId);
+    const generationRecords = await seedSavedAtsGenerationSwitchScenario(
+      client,
+      sessionId,
+      sourceRecords,
+    );
+    await reloadPage(client, sessionId);
+    await waitForTestId(client, sessionId, "textarea-generated-resume");
+
+    await clickTestId(client, sessionId, "link-library");
+    await clickTestId(client, sessionId, "library-tab-generations");
+    await waitForTestId(
+      client,
+      sessionId,
+      `button-use-generation-${generationRecords.firstGenerationId}`,
+    );
+    await clickTestId(
+      client,
+      sessionId,
+      `button-use-generation-${generationRecords.firstGenerationId}`,
+    );
+    await waitForTestIdText(
+      client,
+      sessionId,
+      "generation-selection-status",
+      "restored in the workspace",
+    );
+    await clickTestId(client, sessionId, "link-back-workspace");
+    await waitForTestId(client, sessionId, "textarea-generated-resume");
+    assert.equal(
+      await readGeneratedValue(client, sessionId, "resume"),
+      "Saved tailored resume draft A",
+    );
+    assert.equal(
+      await evaluate(
+        client,
+        sessionId,
+        `document.querySelector('[data-testid="ats-report"] [role="progressbar"]')?.getAttribute("aria-valuenow")`,
+      ),
+      "61",
+    );
+
+    const revisedContent =
+      "Saved tailored resume draft A with focused platform experience";
+    await setControlValue(
+      client,
+      sessionId,
+      "textarea-generated-resume",
+      revisedContent,
+    );
+    await waitForTestId(client, sessionId, "ats-unsaved-resume");
+    await clickTestId(
+      client,
+      sessionId,
+      "button-save-generated-resume",
+    );
+    await waitForTestIdText(
+      client,
+      sessionId,
+      "generation-feedback-resume",
+      "Your edits were saved locally.",
+    );
+
+    await installProviderMock(client, sessionId);
+    await evaluate(
+      client,
+      sessionId,
+      `import("/src/lib/provider-settings.ts").then(({ providerSettingsStore }) => {
+        providerSettingsStore.save({
+          provider: "openai",
+          apiKey: ${JSON.stringify(TEST_API_KEY)},
+        });
+        return true;
+      })`,
+    );
+    await waitForEnabledTestId(
+      client,
+      sessionId,
+      "button-analyze-ats-resume",
+    );
+    await clickTestId(client, sessionId, "button-analyze-ats-resume");
+    await waitForTestIdText(
+      client,
+      sessionId,
+      "ats-feedback-resume",
+      "analysis saved",
+    );
+    await waitForTestIdText(
+      client,
+      sessionId,
+      "ats-panel-resume",
+      "Saved locally",
+    );
+
+    const savedGenerations = await evaluate(
+      client,
+      sessionId,
+      `import("/src/lib/indexed-db.ts").then(async ({ createLocalStore }) => {
+        const generations = await createLocalStore().listGenerations();
+        return generations.map(({ id, content, atsReport }) => ({
+          id,
+          content,
+          report: atsReport
+            ? {
+                matchScore: atsReport.matchScore,
+                missingCriticalCount: atsReport.missingCritical.length,
+                missingPreferredCount: atsReport.missingPreferred.length,
+                inferredIndustryGapsCount: atsReport.inferredIndustryGaps.length,
+              }
+            : null,
+        }));
+      })`,
+    );
+    assert.deepEqual(
+      savedGenerations.find(
+        ({ id }) => id === generationRecords.firstGenerationId,
+      ),
+      {
+        id: generationRecords.firstGenerationId,
+        content: revisedContent,
+        report: {
+          matchScore: 87,
+          missingCriticalCount: 1,
+          missingPreferredCount: 1,
+          inferredIndustryGapsCount: 1,
+        },
+      },
+      "the restored draft must receive the edit and its new ATS report",
+    );
+    assert.deepEqual(
+      savedGenerations.find(
+        ({ id }) => id === generationRecords.secondGenerationId,
+      ),
+      {
+        id: generationRecords.secondGenerationId,
+        content: "Saved tailored resume draft B",
+        report: {
+          matchScore: 94,
+          missingCriticalCount: 1,
+          missingPreferredCount: 1,
+          inferredIndustryGapsCount: 1,
+        },
+      },
+      "the newer sibling and its ATS report must remain unchanged",
+    );
+  } finally {
+    await client?.close();
+    await stopProcess(browser);
+    await stopProcess(appProcess);
+    await rm(browserProfile, {
+      recursive: true,
+      force: true,
+      maxRetries: 10,
+      retryDelay: 100,
+    });
+  }
+});
+
 test("covers generation, ATS recovery, local association, and reload restoration", async () => {
   const appPort = await getFreePort();
   const appProcess = spawn(
