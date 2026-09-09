@@ -100,6 +100,12 @@ type GenerationUndoEntry = {
   expiresAt: number;
 };
 
+type JobSelectionState = {
+  job: JobDescription;
+  status: 'saving' | 'ready' | 'error';
+  error?: string;
+};
+
 const emptyProfile: ProfileFormState = {
   name: '',
   skills: '',
@@ -443,6 +449,8 @@ function RecordActions({
   editTestId,
   onDelete,
   deleteTestId,
+  useDisabled,
+  useLabel,
 }: {
   itemLabel: string;
   onUse: () => void;
@@ -451,10 +459,12 @@ function RecordActions({
   editTestId?: string;
   onDelete?: () => void;
   deleteTestId?: string;
+  useDisabled?: boolean;
+  useLabel?: string;
 }) {
   return (
     <div className="flex shrink-0 flex-wrap items-center justify-end gap-2">
-      <button type="button" data-testid={useTestId} onClick={onUse} aria-label={`Use ${itemLabel}`} className="library-button library-button-small library-button-secondary"><RotateCcw className="h-3.5 w-3.5" aria-hidden="true" /> Use</button>
+      <button type="button" data-testid={useTestId} onClick={onUse} disabled={useDisabled} aria-label={`${useLabel ?? 'Use'} ${itemLabel}`} className="library-button library-button-small library-button-secondary disabled:cursor-wait disabled:opacity-60"><RotateCcw className="h-3.5 w-3.5" aria-hidden="true" /> {useLabel ?? 'Use'}</button>
       {onEdit && <button type="button" data-testid={editTestId} onClick={onEdit} aria-label={`Edit ${itemLabel}`} className="library-icon-button"><Pencil className="h-3.5 w-3.5" aria-hidden="true" /></button>}
       {onDelete && <button type="button" data-testid={deleteTestId} onClick={onDelete} aria-label={`Delete ${itemLabel}`} className="library-icon-button library-icon-button-danger"><Trash2 className="h-3.5 w-3.5" aria-hidden="true" /></button>}
     </div>
@@ -466,12 +476,14 @@ function LibraryRow({
   title,
   meta,
   description,
+  status,
   actions,
 }: {
   icon: ReactNode;
   title: string;
   meta: string;
   description?: string;
+  status?: ReactNode;
   actions: React.ReactNode;
 }) {
   return (
@@ -482,6 +494,7 @@ function LibraryRow({
           <h3 className="truncate text-sm font-bold">{title}</h3>
           <p className="mt-1 break-words text-[11px] text-muted-foreground">{meta}</p>
           {description && <p className="mt-2 max-w-2xl break-words text-sm leading-5 text-muted-foreground">{description}</p>}
+          {status}
         </div>
       </div>
       {actions}
@@ -561,6 +574,7 @@ export function LibraryPage() {
   const [deleteTarget, setDeleteTarget] = useState<DeleteTarget>();
   const [undoGenerations, setUndoGenerations] = useState<GenerationUndoEntry[]>([]);
   const [undoingGenerationId, setUndoingGenerationId] = useState<string>();
+  const [jobSelection, setJobSelection] = useState<JobSelectionState>();
   const undoTimeoutsRef = useRef(new Map<string, ReturnType<typeof setTimeout>>());
 
   const profileById = useMemo(() => new Map(profiles.map((profile) => [profile.id, profile])), [profiles]);
@@ -675,6 +689,16 @@ export function LibraryPage() {
     });
   }, [deleteTarget, profileForm?.id, refresh, resumeForm?.id]);
 
+  useEffect(() => {
+    setJobSelection((current) => {
+      if (current?.status === 'saving' || current?.status === 'error') {
+        return current;
+      }
+      const selectedJob = activeDraft.jdId ? jobById.get(activeDraft.jdId) : undefined;
+      return selectedJob ? { job: selectedJob, status: 'ready' } : undefined;
+    });
+  }, [activeDraft.jdId, jobById]);
+
   const openProfileForm = (profile: Profile | null) => {
     setLibraryConflict('');
     setProfileForm(profile);
@@ -700,8 +724,32 @@ export function LibraryPage() {
   };
 
   const useJob = async (job: JobDescription) => {
-    await saveWorkspaceDraft({ jdId: job.id, jobDescriptionText: job.jdText });
-    await refresh();
+    setError('');
+    setJobSelection({ job, status: 'saving' });
+    try {
+      const savedDraft = await saveWorkspaceDraft({
+        jdId: job.id,
+        jobDescriptionText: job.jdText,
+      });
+      if (
+        savedDraft.jdId !== job.id ||
+        savedDraft.jobDescriptionText !== job.jdText
+      ) {
+        throw new Error('The job selection could not be confirmed. Try again.');
+      }
+      setActiveDraft(savedDraft);
+      setJobSelection({ job, status: 'ready' });
+      await refresh();
+    } catch (caught) {
+      setJobSelection({
+        job,
+        status: 'error',
+        error:
+          caught instanceof Error
+            ? caught.message
+            : 'The job selection could not be saved. Try again.',
+      });
+    }
   };
 
   const useGeneration = async (generation: Generation) => {
@@ -785,6 +833,7 @@ export function LibraryPage() {
     { id: 'jobs', label: 'Job descriptions', count: jobs.length },
     { id: 'generations', label: 'Generated results', count: generations.length },
   ];
+  const jobSelectionSaving = jobSelection?.status === 'saving';
 
   return (
     <>
@@ -805,7 +854,7 @@ export function LibraryPage() {
               <p className="label-caps">Saved locally</p>
               <p className="mt-1 text-sm text-muted-foreground">{loading ? 'Restoring your library…' : `${profiles.length + resumes.length + jobs.length + generations.length} saved items`}</p>
             </div>
-            <Link href="/" data-testid="link-back-workspace" className="inline-flex items-center gap-2 text-sm font-bold text-primary hover:gap-3"><ArrowLeft className="h-4 w-4" /> Back to workspace</Link>
+             <Link href="/" data-testid="link-back-workspace" aria-disabled={jobSelectionSaving} tabIndex={jobSelectionSaving ? -1 : undefined} onClick={(event) => { if (jobSelectionSaving) event.preventDefault(); }} className={`inline-flex items-center gap-2 text-sm font-bold text-primary hover:gap-3 ${jobSelectionSaving ? 'cursor-wait opacity-60' : ''}`}><ArrowLeft className="h-4 w-4" /> Back to workspace</Link>
           </div>
           <div role="tablist" aria-label="Saved library sections" className="mt-4 grid grid-cols-2 gap-2 sm:flex sm:flex-wrap">
             {tabItems.map((item) => (
@@ -854,9 +903,17 @@ export function LibraryPage() {
                   return <LibraryRow key={profile.id} icon={<UserRound className="h-4 w-4" />} title={profile.name} meta={`Updated ${dateLabel(profile.updatedAt)} · ${profile.skills.length} skills · ${resumeCount} resume${resumeCount === 1 ? '' : 's'} · ${generationCount} result${generationCount === 1 ? '' : 's'}`} description={profile.achievements[0] ? excerpt(profile.achievements[0]) : 'Structured profile ready to reuse across applications.'} actions={<RecordActions itemLabel={`profile ${profile.name}`} onUse={() => void useProfile(profile)} onEdit={() => openProfileForm(profile)} editTestId={`button-edit-profile-${profile.id}`} onDelete={() => setDeleteTarget({ kind: 'profile', record: profile })} deleteTestId={`button-delete-profile-${profile.id}`} />} />;
               })}
               {tab === 'resumes' && resumes.map((resume) => <LibraryRow key={resume.id} icon={<FileText className="h-4 w-4" />} title={`${profileById.get(resume.profileId)?.name ?? 'Unlinked profile'} resume`} meta={`Saved ${dateLabel(resume.createdAt)} · ${resume.source === 'paste' ? 'Pasted text' : 'Imported file'} · ${resume.rawText.length.toLocaleString()} characters`} description={excerpt(resume.rawText)} actions={<RecordActions itemLabel={`${profileById.get(resume.profileId)?.name ?? 'unlinked profile'} resume`} onUse={() => void useResume(resume)} onEdit={() => openResumeForm(resume)} editTestId={`button-edit-resume-${resume.id}`} onDelete={() => setDeleteTarget({ kind: 'resume', record: resume })} />} />)}
-              {tab === 'jobs' && jobs.map((job) => {
-                const resultCount = generations.filter((generation) => generation.jdId === job.id).length;
-                 return <LibraryRow key={job.id} icon={<History className="h-4 w-4" />} title={`${job.parsedResult.industry} · ${job.parsedResult.seniorityLevel}`} meta={`Saved ${dateLabel(job.createdAt)} · ${job.parsedResult.requiredKeywords.length} required keywords · ${resultCount} result${resultCount === 1 ? '' : 's'}`} description={excerpt(job.jdText)} actions={<RecordActions itemLabel={`job description for ${job.parsedResult.industry}`} useTestId={`button-use-job-${job.id}`} onUse={() => void useJob(job)} onDelete={() => setDeleteTarget({ kind: 'job', record: job })} deleteTestId={`button-delete-job-${job.id}`} />} />;
+               {tab === 'jobs' && jobs.map((job) => {
+                 const resultCount = generations.filter((generation) => generation.jdId === job.id).length;
+                 const selected = jobSelection?.job.id === job.id ? jobSelection : undefined;
+                 const selectionStatus = selected?.status === 'saving'
+                   ? <p data-testid={`job-selection-status-${job.id}`} role="status" aria-live="polite" className="mt-2 text-xs font-semibold text-primary">Saving this selection…</p>
+                   : selected?.status === 'ready'
+                     ? <p data-testid={`job-selection-status-${job.id}`} role="status" aria-live="polite" className="mt-2 text-xs font-semibold text-primary">Ready to use in the workspace.</p>
+                     : selected?.status === 'error'
+                       ? <div data-testid={`job-selection-status-${job.id}`} role="alert" aria-live="assertive" className="mt-2 flex flex-wrap items-center gap-2 text-xs font-semibold text-destructive"><span>{selected.error ?? 'The job selection could not be saved.'}</span><button type="button" data-testid={`button-retry-job-${job.id}`} onClick={() => void useJob(job)} className="font-bold underline underline-offset-2 hover:no-underline">Retry selection</button></div>
+                       : undefined;
+                  return <LibraryRow key={job.id} icon={<History className="h-4 w-4" />} title={`${job.parsedResult.industry} · ${job.parsedResult.seniorityLevel}`} meta={`Saved ${dateLabel(job.createdAt)} · ${job.parsedResult.requiredKeywords.length} required keywords · ${resultCount} result${resultCount === 1 ? '' : 's'}`} description={excerpt(job.jdText)} status={selectionStatus} actions={<RecordActions itemLabel={`job description for ${job.parsedResult.industry}`} useTestId={`button-use-job-${job.id}`} useDisabled={selected?.status === 'saving'} useLabel={selected?.status === 'saving' ? 'Saving…' : undefined} onUse={() => void useJob(job)} onDelete={() => setDeleteTarget({ kind: 'job', record: job })} deleteTestId={`button-delete-job-${job.id}`} />} />;
               })}
                 {tab === 'generations' && generations.map((generation) => <LibraryRow key={generation.id} icon={<Check className="h-4 w-4" />} title={`${generation.type === 'coverLetter' ? 'Cover letter' : 'Tailored resume'} · ${profileById.get(generation.profileId)?.name ?? 'Unlinked profile'}`} meta={`Generated ${dateLabel(generation.createdAt)} · ${jobById.get(generation.jdId)?.parsedResult.industry ?? 'Saved role'}`} description={excerpt(generation.content)} actions={<RecordActions itemLabel={`${generation.type === 'coverLetter' ? 'cover letter' : 'tailored resume'} for ${profileById.get(generation.profileId)?.name ?? 'unlinked profile'}`} useTestId={`button-use-generation-${generation.id}`} onUse={() => void useGeneration(generation)} onDelete={() => setDeleteTarget({ kind: 'generation', record: generation })} deleteTestId={`button-delete-generation-${generation.id}`} />} />)}
               {((tab === 'profiles' && profiles.length === 0) || (tab === 'resumes' && resumes.length === 0) || (tab === 'jobs' && jobs.length === 0) || (tab === 'generations' && generations.length === 0)) && (
