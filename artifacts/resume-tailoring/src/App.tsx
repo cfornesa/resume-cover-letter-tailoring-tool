@@ -51,7 +51,7 @@ import {
   deleteResume,
   getJobDescription,
   getResume,
-  getWorkspaceDraft,
+  getWorkspaceSnapshot,
   listJobDescriptions,
   listGenerations,
   listProfiles,
@@ -145,6 +145,7 @@ function safeProviderErrorMessage(
 
 type StorageRecoveryCategory =
   | 'draft'
+  | 'library'
   | 'resume'
   | 'jobDescription'
   | 'generation';
@@ -258,6 +259,9 @@ function Home() {
   );
   const storageRetryInFlightRef = useRef<Promise<void> | null>(null);
   const retryDraftSaveRef = useRef<() => Promise<void>>(() =>
+    Promise.resolve(),
+  );
+  const refreshLibraryRef = useRef<() => Promise<void>>(() =>
     Promise.resolve(),
   );
   const requestedDraftVersionRef = useRef(0);
@@ -378,61 +382,75 @@ function Home() {
 
   useEffect(() => {
     let mounted = true;
-    void Promise.all([
-      getWorkspaceDraft(),
-        listProfiles(),
-        listResumes(),
-      listJobDescriptions(),
-      listGenerations(),
-    ])
-      .then(async ([draft, nextProfiles, nextResumes, nextJobDescriptions, nextGenerations]) => {
+    let activeDraft: WorkspaceDraft | undefined;
+    let activeSnapshotLoaded = false;
+
+    const refreshLibrary = async () => {
+      const [nextProfiles, nextResumes, nextJobDescriptions, nextGenerations] =
+        await Promise.all([
+          listProfiles(),
+          listResumes(),
+          listJobDescriptions(),
+          listGenerations(),
+        ]);
+      if (!mounted) return;
+
+      setProfiles(nextProfiles);
+      setJobDescriptionHistory((current) => [
+        ...current,
+        ...nextJobDescriptions.filter(
+          (jobDescription) =>
+            !current.some((item) => item.id === jobDescription.id),
+        ),
+      ]);
+      setGenerations((current) => [
+        ...current,
+        ...nextGenerations.filter(
+          (generation) => !current.some((item) => item.id === generation.id),
+        ),
+      ]);
+
+      const profileId =
+        activeDraft?.profileId &&
+        nextProfiles.some((profile) => profile.id === activeDraft?.profileId)
+          ? activeDraft.profileId
+          : nextProfiles[0]?.id;
+      setActiveProfileId((current) => current ?? profileId);
+      setSavedResumes(
+        nextResumes.filter((resume) => resume.profileId === profileId),
+      );
+      clearStorageRecovery('library');
+    };
+    refreshLibraryRef.current = refreshLibrary;
+
+    void getWorkspaceSnapshot()
+      .then((snapshot) => {
         if (!mounted) return;
-        persistedDraftRef.current = draft;
-        if (draft && requestedDraftVersionRef.current === 0) {
+        activeSnapshotLoaded = true;
+        activeDraft = snapshot.draft;
+        persistedDraftRef.current = snapshot.draft;
+        if (snapshot.draft && requestedDraftVersionRef.current === 0) {
           // The hydrated snapshot is already the committed baseline. Mark it
           // before enabling the save effect so opening a tab cannot turn the
           // initial render into a stale, unsaved write.
           persistedDraftVersionRef.current = 1;
           requestedDraftVersionRef.current = 1;
         }
-        setProfiles(nextProfiles);
-        setJobDescriptionHistory(nextJobDescriptions);
-        setGenerations(nextGenerations);
-        const profileId =
-          draft?.profileId &&
-          nextProfiles.some((profile) => profile.id === draft.profileId)
-            ? draft.profileId
-            : nextProfiles[0]?.id;
-        setActiveProfileId(profileId);
-        setSavedResumes(
-          nextResumes.filter((resume) => resume.profileId === profileId),
-        );
-        const savedResume = draft?.resumeId
-          ? await getResume(draft.resumeId)
-          : undefined;
-        if (!mounted) return;
-        setResumeId(savedResume?.id);
-        setSavedResumeText(savedResume?.rawText ?? '');
+
+        setActiveProfileId(snapshot.profile?.id);
+        setGenerations(snapshot.generations);
+        setResumeId(snapshot.resume?.id);
+        setSavedResumeText(snapshot.resume?.rawText ?? '');
         if (!resumeInteractionRef.current) {
-          setResume(draft?.resumeText ?? '');
+          setResume(snapshot.draft?.resumeText ?? '');
         }
         if (!jobDescriptionInteractionRef.current) {
-          setJobDescription(draft?.jobDescriptionText ?? '');
+          setJobDescriptionId(snapshot.jobDescription?.id);
+          setJobDescription(snapshot.draft?.jobDescriptionText ?? '');
+          setParsedJobDescription(snapshot.jobDescription?.parsedResult);
         }
-        const savedJobDescription = draft?.jdId
-          ? nextJobDescriptions.find((item) => item.id === draft.jdId)
-          : undefined;
-        if (!jobDescriptionInteractionRef.current) {
-          setJobDescriptionId(savedJobDescription?.id);
-          setParsedJobDescription(savedJobDescription?.parsedResult);
-        }
-        const restoredGenerations = nextGenerations.filter(
-          (generation) =>
-            generation.profileId === profileId &&
-            generation.jdId === savedJobDescription?.id,
-        );
         const latestByType = new Map<GenerationType, Generation>();
-        for (const generation of restoredGenerations) {
+        for (const generation of snapshot.generations) {
           if (!latestByType.has(generation.type)) {
             latestByType.set(generation.type, generation);
           }
@@ -456,14 +474,24 @@ function Home() {
         }
       })
       .finally(() => {
-        if (mounted) {
-          draftHydratedRef.current = true;
-          setDraftHydrated(true);
-        }
+        if (!mounted) return;
+        draftHydratedRef.current = true;
+        setDraftHydrated(true);
+        if (!activeSnapshotLoaded) return;
+        void refreshLibrary().catch((error: unknown) => {
+          if (mounted) {
+            retainStorageRecovery(error, {
+              category: 'library',
+              label: 'Retry saved library',
+              retry: () => refreshLibraryRef.current(),
+            });
+          }
+        });
       });
 
     return () => {
       mounted = false;
+      refreshLibraryRef.current = () => Promise.resolve();
     };
   }, []);
 
@@ -1807,13 +1835,15 @@ function Home() {
   const focusResume = () => resumeRef.current?.focus();
   const resumeDirty = resume !== savedResumeText;
   const storageRecoveryMessage =
-    storageError === 'quota'
-      ? 'Your latest changes could not be saved because this browser’s storage is full. Free space without clearing this site’s data, then retry.'
-      : storageError === 'blocked'
-        ? 'Your latest changes could not be saved because this browser is blocking site storage. Close other workspace tabs or allow storage for this site, then retry.'
-        : storageError === 'unavailable'
-          ? 'Your latest changes could not be saved because this browser does not allow site storage. Enable site storage or use another browser, then retry.'
-          : 'Your latest changes could not be saved because of a temporary browser storage issue. Close other workspace tabs, then retry.';
+    storageRecoveryRef.current?.category === 'library'
+      ? 'Your saved library could not be loaded from this browser. Check site storage, then retry.'
+      : storageError === 'quota'
+        ? 'Your latest changes could not be saved because this browser’s storage is full. Free space without clearing this site’s data, then retry.'
+        : storageError === 'blocked'
+          ? 'Your latest changes could not be saved because this browser is blocking site storage. Close other workspace tabs or allow storage for this site, then retry.'
+          : storageError === 'unavailable'
+            ? 'Your latest changes could not be saved because this browser does not allow site storage. Enable site storage or use another browser, then retry.'
+            : 'Your latest changes could not be saved because of a temporary browser storage issue. Close other workspace tabs, then retry.';
   const draftStatus = storageError
     ? 'Local draft unavailable'
     : draftConflict

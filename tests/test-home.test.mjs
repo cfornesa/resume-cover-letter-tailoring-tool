@@ -3446,19 +3446,69 @@ const workspaceHydrationDelayDocumentScript = `(() => {
   window.__workspaceHydrationTest = {
     mode: sessionStorage.getItem("workspace-hydration-mode") ?? "success",
     pending: [],
+    pendingRequests: [],
     release() {
       this.mode = "success";
       sessionStorage.removeItem("workspace-hydration-mode");
       const pending = this.pending.splice(0);
       for (const callback of pending) callback();
+      const pendingRequests = this.pendingRequests.splice(0);
+      for (const callback of pendingRequests) callback();
     },
   };
+  const delayLibraryGetAll = (prototype) => {
+    const realGetAll = prototype.getAll;
+    prototype.getAll = function (...args) {
+      const request = realGetAll.apply(this, args);
+      const storeNames = this.transaction?.objectStoreNames;
+      if (
+        window.__workspaceHydrationTest.mode !== "library-delay" ||
+        !storeNames ||
+        storeNames.length !== 1
+      ) {
+        return request;
+      }
+
+      let onSuccess;
+      return new Proxy(request, {
+        get(target, property) {
+          if (property === "onsuccess") return onSuccess;
+          const value = Reflect.get(target, property, target);
+          return typeof value === "function" ? value.bind(target) : value;
+        },
+        set(target, property, value) {
+          if (property === "onsuccess") {
+            onSuccess = value;
+            target.onsuccess = (event) => {
+              const finish = () => value?.(event);
+              if (
+                window.__workspaceHydrationTest.mode === "library-delay"
+              ) {
+                window.__workspaceHydrationTest.pendingRequests.push(finish);
+              } else {
+                finish();
+              }
+            };
+            return true;
+          }
+          return Reflect.set(target, property, value);
+        },
+      });
+    };
+  };
+  delayLibraryGetAll(IDBObjectStore.prototype);
+  delayLibraryGetAll(IDBIndex.prototype);
   IDBDatabase.prototype.transaction = function (...args) {
     const mode = args[1] ?? "readonly";
     const transaction = realTransaction.apply(this, args);
+    const storeNames = Array.isArray(args[0]) ? args[0] : [args[0]];
+    const delayLibraryReads =
+      window.__workspaceHydrationTest.mode === "library-delay" &&
+      storeNames.length === 1;
     if (
       mode !== "readonly" ||
-      window.__workspaceHydrationTest.mode !== "delay"
+      (window.__workspaceHydrationTest.mode !== "delay" &&
+        !delayLibraryReads)
     ) {
       return transaction;
     }
@@ -3808,6 +3858,117 @@ test("shows a restoring state before saved workspace interactions are available"
       resumeText: editedResume,
       jobDescriptionText: `Senior platform engineer ${PRIVATE_BROWSER_INPUT}`,
     });
+  } finally {
+    await client?.close();
+    await stopProcess(browser);
+    await stopProcess(appProcess);
+    await rm(browserProfile, {
+      recursive: true,
+      force: true,
+      maxRetries: 10,
+      retryDelay: 100,
+    });
+  }
+});
+
+test("restores the active workspace before loading unrelated saved history", async () => {
+  const appPort = await getFreePort();
+  const appProcess = spawn(
+    "pnpm",
+    ["--filter", "@workspace/resume-tailoring", "run", "dev"],
+    {
+      env: {
+        ...process.env,
+        BASE_PATH: "/",
+        PORT: String(appPort),
+        NODE_ENV: "test",
+      },
+      detached: true,
+      stdio: "ignore",
+    },
+  );
+  const browserProfile = await mkdtemp(
+    join(tmpdir(), "fast-workspace-hydration-browser-"),
+  );
+  let browser;
+  let client;
+  let sessionId;
+
+  try {
+    const appUrl = `http://127.0.0.1:${appPort}/`;
+    await waitForHttp(appUrl);
+    ({ browser, client, sessionId } = await launchBrowser(
+      appUrl,
+      browserProfile,
+      workspaceHydrationDelayDocumentScript,
+    ));
+
+    await seedGenerationFailureWorkspace(client, sessionId);
+    await evaluate(
+      client,
+      sessionId,
+      `sessionStorage.setItem("workspace-hydration-mode", "library-delay"); true`,
+    );
+    await reloadBrowserPage(client, sessionId);
+
+    await waitForTextareas(client, sessionId, {
+      resume: `Alex Candidate\nFrontend Engineer\n${PRIVATE_BROWSER_INPUT}`,
+      jobDescription: `Senior platform engineer ${PRIVATE_BROWSER_INPUT}`,
+    });
+    await waitForTestId(client, sessionId, "textarea-generated-resume");
+    assert.equal(
+      await readGeneratedValue(client, sessionId, "resume"),
+      `Tailored resume ${PRIVATE_GENERATED_CONTENT}`,
+    );
+    assert.equal(
+      await evaluate(
+        client,
+        sessionId,
+        `Boolean(document.querySelector('[data-testid="workspace-restoring"]'))`,
+      ),
+      false,
+      "the active workspace should be interactive while library reads are delayed",
+    );
+    assert.equal(
+      await evaluate(
+        client,
+        sessionId,
+        `Boolean(document.querySelector('[data-testid="select-active-profile"]'))`,
+      ),
+      false,
+      "the secondary profile library should still be waiting",
+    );
+    assert.equal(
+      await evaluate(
+        client,
+        sessionId,
+        `Boolean(document.querySelector('[data-testid="job-description-history"]'))`,
+      ),
+      false,
+      "the secondary job history should still be waiting",
+    );
+
+    await evaluate(
+      client,
+      sessionId,
+      `window.__workspaceHydrationTest.release(); true`,
+    );
+    await waitForTestId(client, sessionId, "select-active-profile");
+    await waitForTestId(client, sessionId, "select-saved-resume");
+    await waitForTestId(client, sessionId, "job-description-history");
+    await waitForTextareas(client, sessionId, {
+      resume: `Alex Candidate\nFrontend Engineer\n${PRIVATE_BROWSER_INPUT}`,
+      jobDescription: `Senior platform engineer ${PRIVATE_BROWSER_INPUT}`,
+    });
+    assert.equal(
+      await evaluate(
+        client,
+        sessionId,
+        `document.querySelector('[data-testid="job-description-history"]')?.textContent.includes("Senior platform engineer ${PRIVATE_BROWSER_INPUT}")`,
+      ),
+      true,
+      "the complete saved job history should appear after the delayed library refresh",
+    );
   } finally {
     await client?.close();
     await stopProcess(browser);

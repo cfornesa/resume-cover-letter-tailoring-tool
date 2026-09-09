@@ -1360,6 +1360,7 @@ test("persists workspace drafts through a real browser reload without API submis
       sessionId: clientSessionId,
     } = await launchBrowser(`http://127.0.0.1:${appPort}/`, browserProfile));
     const sessionId = clientSessionId;
+    await waitForTestId(client, sessionId, "textarea-resume");
     const requests = [];
     client.listeners.set(
       "Network.requestWillBeSent",

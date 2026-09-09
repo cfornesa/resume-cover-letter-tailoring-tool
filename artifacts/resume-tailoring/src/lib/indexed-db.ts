@@ -39,6 +39,14 @@ export interface WorkspaceDraft {
   revision: number;
 }
 
+export interface WorkspaceSnapshot {
+  draft?: WorkspaceDraft;
+  profile?: Profile;
+  resume?: Resume;
+  jobDescription?: JobDescription;
+  generations: Generation[];
+}
+
 type StoreRecordMap = {
   profiles: Profile;
   resumes: Resume;
@@ -303,6 +311,7 @@ export interface LocalStore {
   ): Promise<Generation>;
 
   getWorkspaceDraft(): Promise<WorkspaceDraft | undefined>;
+  getWorkspaceSnapshot(): Promise<WorkspaceSnapshot>;
   saveWorkspaceDraft(
     input: WorkspaceDraftInput,
     options?: WorkspaceDraftSaveOptions,
@@ -771,6 +780,94 @@ export function createLocalStore(options: LocalStoreOptions = {}): LocalStore {
         transaction.objectStore(storeName).index(indexName).getAll(value),
     );
     return (await requestResult(request)) as StoreRecordMap[Name][];
+  };
+
+  const getWorkspaceSnapshot = (): Promise<WorkspaceSnapshot> => {
+    return new Promise((resolve, reject) => {
+      let draft: WorkspaceDraft | undefined;
+      let profile: Profile | undefined;
+      let resume: Resume | undefined;
+      let jobDescription: JobDescription | undefined;
+      let generations: Generation[] = [];
+      let transaction: IDBTransaction;
+
+      try {
+        const databasePromise = getDatabase();
+        void databasePromise.then((database) => {
+          transaction = database.transaction(
+            [
+              LOCAL_STORE_NAMES.drafts,
+              LOCAL_STORE_NAMES.profiles,
+              LOCAL_STORE_NAMES.resumes,
+              LOCAL_STORE_NAMES.jdHistory,
+              LOCAL_STORE_NAMES.generations,
+            ],
+            "readonly",
+          );
+
+          const draftRequest = transaction
+            .objectStore(LOCAL_STORE_NAMES.drafts)
+            .get("active");
+          draftRequest.onsuccess = () => {
+            const storedDraft = draftRequest.result as WorkspaceDraft | undefined;
+            draft = storedDraft ? normalizeWorkspaceDraft(storedDraft) : undefined;
+            if (!draft) return;
+
+            if (draft.profileId) {
+              const request = transaction
+                .objectStore(LOCAL_STORE_NAMES.profiles)
+                .get(draft.profileId);
+              request.onsuccess = () => {
+                profile = request.result as Profile | undefined;
+              };
+            }
+            if (draft.resumeId) {
+              const request = transaction
+                .objectStore(LOCAL_STORE_NAMES.resumes)
+                .get(draft.resumeId);
+              request.onsuccess = () => {
+                resume = request.result as Resume | undefined;
+              };
+            }
+            if (draft.jdId) {
+              const request = transaction
+                .objectStore(LOCAL_STORE_NAMES.jdHistory)
+                .get(draft.jdId);
+              request.onsuccess = () => {
+                jobDescription = request.result as JobDescription | undefined;
+              };
+            }
+            if (draft.profileId && draft.jdId) {
+              const request = transaction
+                .objectStore(LOCAL_STORE_NAMES.generations)
+                .index("profileId")
+                .getAll(draft.profileId);
+              request.onsuccess = () => {
+                generations = (request.result as Generation[]).filter(
+                  (generation) => generation.jdId === draft?.jdId,
+                );
+                sortByCreatedAt(generations);
+              };
+            }
+          };
+          transaction.oncomplete = () => {
+            resolve({
+              draft,
+              profile,
+              resume,
+              jobDescription,
+              generations,
+            });
+          };
+          transaction.onerror = () =>
+            reject(asLocalStorageError(transaction.error));
+          transaction.onabort = () =>
+            reject(asLocalStorageError(transaction.error));
+        }).catch((error: unknown) => reject(asLocalStorageError(error)));
+      } catch (error) {
+        reject(asLocalStorageError(error));
+      }
+    });
   };
 
   const createProfile = async (input: CreateProfileInput): Promise<Profile> => {
@@ -1460,6 +1557,7 @@ export function createLocalStore(options: LocalStoreOptions = {}): LocalStore {
     deleteGeneration,
     restoreGeneration,
     getWorkspaceDraft,
+    getWorkspaceSnapshot,
     saveWorkspaceDraft,
     subscribeToWorkspaceDraft,
     subscribeToLibrary,
@@ -1506,6 +1604,7 @@ export const {
   deleteGeneration,
   restoreGeneration,
   getWorkspaceDraft,
+  getWorkspaceSnapshot,
   saveWorkspaceDraft,
   subscribeToWorkspaceDraft,
   subscribeToLibrary,
