@@ -4054,6 +4054,187 @@ test("restores parsed job insights and generated results after storage retry", a
   }
 });
 
+test("restores a cover letter and its ATS report after storage retry", async () => {
+  const appPort = await getFreePort();
+  const appProcess = spawn(
+    "pnpm",
+    ["--filter", "@workspace/resume-tailoring", "run", "dev"],
+    {
+      env: {
+        ...process.env,
+        BASE_PATH: "/",
+        PORT: String(appPort),
+        NODE_ENV: "test",
+      },
+      detached: true,
+      stdio: "ignore",
+    },
+  );
+  const browserProfile = await mkdtemp(
+    join(tmpdir(), "cover-letter-recovery-browser-"),
+  );
+  let browser;
+  let client;
+  let sessionId;
+  const expectedCoverLetter = `Tailored cover letter ${PRIVATE_GENERATED_COVER_LETTER}`;
+  const expectedAtsReport = {
+    matchScore: 88,
+    missingCritical: ["Kubernetes"],
+    missingPreferred: ["GraphQL"],
+    inferredIndustryGaps: ["Fintech"],
+  };
+
+  try {
+    const appUrl = `http://127.0.0.1:${appPort}/`;
+    await waitForHttp(appUrl);
+    ({ browser, client, sessionId } = await launchBrowser(
+      appUrl,
+      browserProfile,
+      storageRecoveryDocumentScript(),
+    ));
+
+    await waitForTestId(client, sessionId, "textarea-resume");
+    const sourceRecords = await seedGenerationFailureWorkspace(
+      client,
+      sessionId,
+    );
+    await evaluate(
+      client,
+      sessionId,
+      `import("/src/lib/indexed-db.ts").then(async ({ createLocalStore }) => {
+        await createLocalStore().createGeneration({
+          profileId: ${JSON.stringify(sourceRecords.profileId)},
+          jdId: ${JSON.stringify(sourceRecords.jobId)},
+          type: "coverLetter",
+          content: ${JSON.stringify(expectedCoverLetter)},
+          atsReport: ${JSON.stringify(expectedAtsReport)},
+        });
+        return true;
+      })`,
+    );
+    await reloadPage(client, sessionId, {
+      resumeText: `Alex Candidate\nFrontend Engineer\n${PRIVATE_BROWSER_INPUT}`,
+      jobDescriptionText: `Senior platform engineer ${PRIVATE_BROWSER_INPUT}`,
+    });
+    await waitForTestId(client, sessionId, "parsed-job-description");
+    await waitForTestId(client, sessionId, "textarea-generated-coverLetter");
+    await waitForTestId(client, sessionId, "ats-panel-coverLetter");
+
+    await evaluate(
+      client,
+      sessionId,
+      `sessionStorage.setItem("storage-recovery-mode", "fail"); true`,
+    );
+    await reloadBrowserPage(client, sessionId);
+    await waitForTestId(client, sessionId, "storage-recovery-alert");
+    assert.deepEqual(
+      await evaluate(
+        client,
+        sessionId,
+        `(() => ({
+          restoring: Boolean(document.querySelector('[data-testid="workspace-restoring"]')),
+          restoringBusy: document.querySelector('[data-testid="workspace-restoring"]')?.getAttribute("aria-busy"),
+          resumeEditor: Boolean(document.querySelector('[data-testid="textarea-resume"]')),
+          parsedJob: Boolean(document.querySelector('[data-testid="parsed-job-description"]')),
+          generatedResume: Boolean(document.querySelector('[data-testid="textarea-generated-resume"]')),
+          generatedCoverLetter: Boolean(document.querySelector('[data-testid="textarea-generated-coverLetter"]')),
+          coverLetterAtsPanel: Boolean(document.querySelector('[data-testid="ats-panel-coverLetter"]')),
+        }))()`,
+      ),
+      {
+        restoring: true,
+        restoringBusy: "true",
+        resumeEditor: false,
+        parsedJob: false,
+        generatedResume: false,
+        generatedCoverLetter: false,
+        coverLetterAtsPanel: false,
+      },
+      "editing, generated results, and ATS reports must stay unavailable while workspace storage recovery is pending",
+    );
+
+    await setStorageFailureMode(client, sessionId, "success");
+    await clickTestId(client, sessionId, "button-retry-draft-save");
+    await waitForMissingTestId(client, sessionId, "workspace-restoring");
+    await waitForMissingTestId(client, sessionId, "storage-recovery-alert");
+    await waitForTextareas(client, sessionId, {
+      resume: `Alex Candidate\nFrontend Engineer\n${PRIVATE_BROWSER_INPUT}`,
+      jobDescription: `Senior platform engineer ${PRIVATE_BROWSER_INPUT}`,
+    });
+    await waitForTestId(client, sessionId, "parsed-job-description");
+    await waitForTestId(client, sessionId, "textarea-generated-coverLetter");
+    await waitForTestId(client, sessionId, "ats-panel-coverLetter");
+    await waitForTestId(client, sessionId, "ats-report");
+
+    assert.deepEqual(
+      await evaluate(
+        client,
+        sessionId,
+        `import("/src/lib/indexed-db.ts").then(async ({ createLocalStore }) => {
+          const coverLetter = (await createLocalStore().listGenerations()).find(
+            ({ type }) => type === "coverLetter",
+          );
+          const panel = document.querySelector('[data-testid="ats-panel-coverLetter"]');
+          return {
+            generatedCoverLetter: document.querySelector(
+              '[data-testid="textarea-generated-coverLetter"]',
+            )?.value ?? "",
+            atsReport: {
+              score: panel?.querySelector('[role="progressbar"]')?.getAttribute(
+                "aria-valuenow",
+              ) ?? null,
+              criticalHasKubernetes: panel?.querySelector(
+                '[data-testid="ats-gap-group-critical"]',
+              )?.textContent.includes("Kubernetes") ?? false,
+              advisoryHasGraphQLAndFintech: (() => {
+                const text = panel?.querySelector(
+                  '[data-testid="ats-gap-group-advisory"]',
+                )?.textContent ?? "";
+                return text.includes("GraphQL") && text.includes("Fintech");
+              })(),
+            },
+            coverLetterRecord: coverLetter
+              ? {
+                  profileId: coverLetter.profileId,
+                  jdId: coverLetter.jdId,
+                  type: coverLetter.type,
+                  content: coverLetter.content,
+                  atsReport: coverLetter.atsReport ?? null,
+                }
+              : null,
+          };
+        })`,
+      ),
+      {
+        generatedCoverLetter: expectedCoverLetter,
+        atsReport: {
+          score: "88",
+          criticalHasKubernetes: true,
+          advisoryHasGraphQLAndFintech: true,
+        },
+        coverLetterRecord: {
+          profileId: sourceRecords.profileId,
+          jdId: sourceRecords.jobId,
+          type: "coverLetter",
+          content: expectedCoverLetter,
+          atsReport: expectedAtsReport,
+        },
+      },
+      "storage retry must restore the cover letter and ATS report with the parsed job association",
+    );
+  } finally {
+    await client?.close();
+    await stopProcess(browser);
+    await stopProcess(appProcess);
+    await rm(browserProfile, {
+      recursive: true,
+      force: true,
+      maxRetries: 10,
+      retryDelay: 100,
+    });
+  }
+});
+
 test("shows a restoring state before saved workspace interactions are available", async () => {
   const appPort = await getFreePort();
   const appProcess = spawn(
