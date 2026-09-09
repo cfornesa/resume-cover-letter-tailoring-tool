@@ -9299,6 +9299,85 @@ test("keeps provider fixture routes unavailable in a production API", async () =
   });
 });
 
+test("reports safe diagnostics when a production API port is already occupied", async () => {
+  const apiPort = await getFreePort();
+  const providerConfigurationValues = [
+    "startup-openai-provider-credential",
+    "startup-anthropic-provider-credential",
+    "startup-gemini-provider-credential",
+    "startup-mistral-provider-credential",
+  ];
+  const environment = {
+    ...process.env,
+    PORT: String(apiPort),
+    NODE_ENV: "production",
+    OPENAI_API_KEY: providerConfigurationValues[0],
+    ANTHROPIC_API_KEY: providerConfigurationValues[1],
+    GEMINI_API_KEY: providerConfigurationValues[2],
+    MISTRAL_API_KEY: providerConfigurationValues[3],
+  };
+
+  await runProductionGuardStep("API build", () =>
+    runCommand("pnpm", ["--filter", "@workspace/api-server", "run", "build"], {
+      env: environment,
+    }, "API build"),
+  );
+
+  const occupiedServer = createServer();
+  await new Promise((resolve, reject) => {
+    occupiedServer.once("error", reject);
+    occupiedServer.listen(apiPort, resolve);
+  });
+
+  try {
+    await withProductionGuardResources(async ({ startProcess }) => {
+      const apiProcess = startProcess(
+        "pnpm",
+        ["--filter", "@workspace/api-server", "run", "start"],
+        {
+          env: environment,
+          detached: true,
+          stdio: ["ignore", "pipe", "pipe"],
+        },
+      );
+      const output = [];
+      apiProcess.stdout.on("data", (chunk) => output.push(chunk.toString()));
+      apiProcess.stderr.on("data", (chunk) => output.push(chunk.toString()));
+
+      await waitForProcessExit(apiProcess);
+
+      const serializedOutput = output.join("");
+      assert.equal(
+        apiProcess.exitCode,
+        1,
+        `the colliding API process should exit with code 1:\n${serializedOutput}`,
+      );
+      const jsonLines = serializedOutput
+        .trim()
+        .split(/\r?\n/)
+        .filter((line) => line.trim().startsWith("{"));
+      assert.equal(
+        jsonLines.length,
+        1,
+        `the colliding API should emit one production JSON entry:\n${serializedOutput}`,
+      );
+
+      const entry = JSON.parse(jsonLines[0]);
+      assert.equal(entry.msg, "Error listening on port");
+      assert.equal(entry.port, apiPort);
+      assert.deepEqual(entry.err, { type: "request_error" });
+      assert.doesNotMatch(serializedOutput, /EADDRINUSE|address already in use/);
+      for (const providerConfigurationValue of providerConfigurationValues) {
+        assert.doesNotMatch(serializedOutput, new RegExp(providerConfigurationValue));
+      }
+    });
+  } finally {
+    await new Promise((resolve, reject) => {
+      occupiedServer.close((error) => (error ? reject(error) : resolve()));
+    });
+  }
+});
+
 test("does not render the provider fixture panel in a production frontend", async () => {
   const appPort = await getFreePort();
   const environment = {
