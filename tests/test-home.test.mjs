@@ -4049,6 +4049,12 @@ test("protects saved drafts during a slow full-page reload", async () => {
       })`,
     );
     const expectedCoverLetter = `Cover letter ${PRIVATE_GENERATED_COVER_LETTER}`;
+    const expectedParsedJobDescription = {
+      industry: "Technology",
+      seniorityLevel: "Senior",
+      requiredKeywords: "TypeScript, React",
+      preferredKeywords: "GraphQL",
+    };
     await reloadPage(client, sessionId, {
       resumeText: expectedDraft.resume,
       jobDescriptionText: expectedDraft.jobDescription,
@@ -4072,6 +4078,7 @@ test("protects saved drafts during a slow full-page reload", async () => {
               busy: restoring.getAttribute("aria-busy"),
               resumeInput: Boolean(document.querySelector('[data-testid="textarea-resume"]')),
               jobDescriptionInput: Boolean(document.querySelector('[data-testid="textarea-job-description"]')),
+              parsedJobDescription: Boolean(document.querySelector('[data-testid="parsed-job-description"]')),
               generatedResumeResult: Boolean(document.querySelector('[data-testid="textarea-generated-resume"]')),
               generatedCoverLetterResult: Boolean(document.querySelector('[data-testid="textarea-generated-coverLetter"]')),
               resumeGenerationAction: Boolean(document.querySelector('[data-testid="button-generate-resume"]')),
@@ -4092,6 +4099,7 @@ test("protects saved drafts during a slow full-page reload", async () => {
       busy: "true",
       resumeInput: false,
       jobDescriptionInput: false,
+      parsedJobDescription: false,
       generatedResumeResult: false,
       generatedCoverLetterResult: false,
       resumeGenerationAction: false,
@@ -4107,13 +4115,41 @@ test("protects saved drafts during a slow full-page reload", async () => {
     await waitForTextareas(client, sessionId, expectedDraft);
     await waitForTestId(client, sessionId, "textarea-generated-resume");
     await waitForTestId(client, sessionId, "textarea-generated-coverLetter");
-    assert.equal(
-      await readGeneratedValue(client, sessionId, "resume"),
-      expectedGenerated,
-    );
-    assert.equal(
-      await readGeneratedValue(client, sessionId, "coverLetter"),
-      expectedCoverLetter,
+    assert.deepEqual(
+      await evaluate(
+        client,
+        sessionId,
+        `(() => ({
+          jobDescription: document.querySelector(
+            '[data-testid="textarea-job-description"]',
+          )?.value ?? "",
+          industry: document.querySelector(
+            '[data-testid="input-jd-industry"]',
+          )?.value ?? "",
+          seniorityLevel: document.querySelector(
+            '[data-testid="input-jd-seniority"]',
+          )?.value ?? "",
+          requiredKeywords: document.querySelector(
+            '[data-testid="textarea-jd-required-keywords"]',
+          )?.value ?? "",
+          preferredKeywords: document.querySelector(
+            '[data-testid="textarea-jd-preferred-keywords"]',
+          )?.value ?? "",
+          generatedResume: document.querySelector(
+            '[data-testid="textarea-generated-resume"]',
+          )?.value ?? "",
+          generatedCoverLetter: document.querySelector(
+            '[data-testid="textarea-generated-coverLetter"]',
+          )?.value ?? "",
+        }))()`,
+      ),
+      {
+        jobDescription: expectedDraft.jobDescription,
+        ...expectedParsedJobDescription,
+        generatedResume: expectedGenerated,
+        generatedCoverLetter: expectedCoverLetter,
+      },
+      "delayed hydration must restore parsed job details with their generated results",
     );
 
     const persistedDraft = await readWorkspaceDraft(client, sessionId);
@@ -4127,13 +4163,37 @@ test("protects saved drafts during a slow full-page reload", async () => {
     await waitForTextareas(client, sessionId, expectedDraft, 10_000);
     await waitForTestId(client, sessionId, "textarea-generated-resume");
     await waitForTestId(client, sessionId, "textarea-generated-coverLetter");
-    assert.equal(
-      await readGeneratedValue(client, sessionId, "resume"),
-      expectedGenerated,
-    );
-    assert.equal(
-      await readGeneratedValue(client, sessionId, "coverLetter"),
-      expectedCoverLetter,
+    assert.deepEqual(
+      await evaluate(
+        client,
+        sessionId,
+        `(() => ({
+          industry: document.querySelector(
+            '[data-testid="input-jd-industry"]',
+          )?.value ?? "",
+          seniorityLevel: document.querySelector(
+            '[data-testid="input-jd-seniority"]',
+          )?.value ?? "",
+          requiredKeywords: document.querySelector(
+            '[data-testid="textarea-jd-required-keywords"]',
+          )?.value ?? "",
+          preferredKeywords: document.querySelector(
+            '[data-testid="textarea-jd-preferred-keywords"]',
+          )?.value ?? "",
+          generatedResume: document.querySelector(
+            '[data-testid="textarea-generated-resume"]',
+          )?.value ?? "",
+          generatedCoverLetter: document.querySelector(
+            '[data-testid="textarea-generated-coverLetter"]',
+          )?.value ?? "",
+        }))()`,
+      ),
+      {
+        ...expectedParsedJobDescription,
+        generatedResume: expectedGenerated,
+        generatedCoverLetter: expectedCoverLetter,
+      },
+      "parsed job details must remain paired with generated results after reload",
     );
   } finally {
     await client?.close();
