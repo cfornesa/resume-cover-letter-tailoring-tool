@@ -26,6 +26,13 @@ const SUPPORTED_BASE_PATHS = [
   "/candidate-review",
   "/apps/resume-tailoring/",
 ];
+const REAL_PROVIDER_ADAPTERS = [
+  "openai",
+  "anthropic",
+  "gemini",
+  "mistral",
+  "opencode-go",
+];
 const VERIFIED_PRODUCTION_URL =
   process.env.VERIFIED_PRODUCTION_URL?.trim() ||
   process.env.DRAFTLINE_PRODUCTION_URL?.trim() ||
@@ -6313,13 +6320,7 @@ test("keeps real provider failures private in browser feedback", async () => {
 
     await clickTestId(client, sessionId, "link-settings");
     const privateJobDescription = `Senior platform engineer ${PRIVATE_BROWSER_INPUT}`;
-    const providers = [
-      "openai",
-      "anthropic",
-      "gemini",
-      "mistral",
-      "opencode-go",
-    ];
+    const providers = REAL_PROVIDER_ADAPTERS;
     const failureModes = [
       {
         mode: "upstream-error",
@@ -6449,7 +6450,10 @@ test("keeps real provider failures private in browser feedback", async () => {
   }
 });
 
-async function runRealProviderGenerationAndAtsScenario(basePath = "/") {
+async function runRealProviderGenerationAndAtsScenario(
+  basePath = "/",
+  provider = "openai",
+) {
   const normalizedBasePath = basePath.endsWith("/")
     ? basePath
     : `${basePath}/`;
@@ -6468,15 +6472,36 @@ async function runRealProviderGenerationAndAtsScenario(basePath = "/") {
       } catch {
         parsedBody = undefined;
       }
-      const systemMessage = parsedBody?.messages?.[0]?.content ?? "";
-      const operation = systemMessage.includes("ATS analysis")
+      const requestProvider =
+        parsedBody?.model?.startsWith("fixture-")
+          ? parsedBody.model.slice("fixture-".length)
+          : request.url?.match(/\/models\/fixture-([^:/?]+)/)?.[1];
+      const prompt = [
+        parsedBody?.system,
+        ...(Array.isArray(parsedBody?.messages)
+          ? parsedBody.messages.map((message) => message?.content)
+          : []),
+        ...(Array.isArray(parsedBody?.contents)
+          ? parsedBody.contents.flatMap((content) =>
+              Array.isArray(content?.parts)
+                ? content.parts.map((part) => part?.text)
+                : [],
+            )
+          : []),
+      ]
+        .filter((value) => typeof value === "string")
+        .join("\n");
+      const operation = prompt.includes("ATS analysis")
         ? "ats-check"
-        : systemMessage.includes("tailored content generator")
+        : prompt.includes("tailored content generator")
           ? "generate"
           : "unknown";
       upstreamRequests.push({
         operation,
+        provider: requestProvider,
         authorization: request.headers.authorization,
+        apiKey: request.headers["x-api-key"],
+        url: request.url ?? "",
         body,
       });
       if (upstreamMode === "success") {
@@ -6495,9 +6520,25 @@ async function runRealProviderGenerationAndAtsScenario(basePath = "/") {
         response.statusCode = 200;
         response.setHeader("content-type", "application/json");
         response.end(
-          JSON.stringify({
-            choices: [{ message: { role: "assistant", content } }],
-          }),
+          JSON.stringify(
+            requestProvider === "anthropic"
+              ? {
+                  content: [{ type: "text", text: content }],
+                  stop_reason: "end_turn",
+                }
+              : requestProvider === "gemini"
+                ? {
+                    candidates: [
+                      {
+                        content: { parts: [{ text: content }] },
+                        finishReason: "STOP",
+                      },
+                    ],
+                  }
+                : {
+                    choices: [{ message: { role: "assistant", content } }],
+                  },
+          ),
         );
         return;
       }
@@ -6534,6 +6575,16 @@ async function runRealProviderGenerationAndAtsScenario(basePath = "/") {
         ...process.env,
         PORT: String(apiPort),
         NODE_ENV: "test",
+        OPENAI_TIMEOUT_MS: "500",
+        OPENAI_MAX_RETRIES: "0",
+        ANTHROPIC_TIMEOUT_MS: "500",
+        ANTHROPIC_MAX_RETRIES: "0",
+        GEMINI_TIMEOUT_MS: "500",
+        GEMINI_MAX_RETRIES: "0",
+        MISTRAL_TIMEOUT_MS: "500",
+        MISTRAL_MAX_RETRIES: "0",
+        OPENCODE_TIMEOUT_MS: "500",
+        OPENCODE_MAX_RETRIES: "0",
       },
       detached: true,
       stdio: "ignore",
@@ -6589,11 +6640,6 @@ async function runRealProviderGenerationAndAtsScenario(basePath = "/") {
     await waitForTestId(client, sessionId, "textarea-job-description");
     await waitForTestId(client, sessionId, "textarea-generated-resume");
     await waitForTestId(client, sessionId, "button-generate-coverLetter");
-    await waitForEnabledTestId(
-      client,
-      sessionId,
-      "button-generate-coverLetter",
-    );
     const productRequests = await captureProductRequests(client, sessionId);
     const indexedDbModulePath = JSON.stringify(
       `${normalizedBasePath}src/lib/indexed-db.ts`,
@@ -6601,7 +6647,14 @@ async function runRealProviderGenerationAndAtsScenario(basePath = "/") {
 
     await clickTestId(client, sessionId, "link-settings");
     await waitForTestId(client, sessionId, "input-api-key");
+    await setSelectValue(client, sessionId, "select-provider", provider);
     await setControlValue(client, sessionId, "input-api-key", TEST_API_KEY);
+    await setControlValue(
+      client,
+      sessionId,
+      "input-model",
+      `fixture-${provider}`,
+    );
     await setControlValue(
       client,
       sessionId,
@@ -6867,32 +6920,40 @@ async function runRealProviderGenerationAndAtsScenario(basePath = "/") {
       "the successful ATS retry should persist the recovered report",
     );
 
+    const providerRequests = upstreamRequests.filter(
+      ({ provider: requestProvider }) => requestProvider === provider,
+    );
     assert.deepEqual(
-      new Set(upstreamRequests.map(({ operation }) => operation)),
+      new Set(providerRequests.map(({ operation }) => operation)),
       new Set(["generate", "ats-check"]),
-      "the browser must reach both real product provider operations",
+      `${provider} must receive both real product provider operations`,
     );
     assert.ok(
-      upstreamRequests.every(
-        ({ authorization }) => authorization === `Bearer ${TEST_API_KEY}`,
+      providerRequests.every(
+        ({ authorization, apiKey, url }) =>
+          provider === "anthropic"
+            ? apiKey === TEST_API_KEY
+            : provider === "gemini"
+              ? url.includes(`key=${TEST_API_KEY}`)
+              : authorization === `Bearer ${TEST_API_KEY}`,
       ),
-      "the provider must receive the configured credential only upstream",
+      `${provider} must receive the configured credential only upstream`,
     );
     assert.ok(
-      upstreamRequests.some(
+      providerRequests.some(
         ({ operation, body }) =>
           operation === "generate" &&
           body.includes(PRIVATE_BROWSER_INPUT),
       ),
-      "the generation request must include the submitted resume upstream",
+      `${provider} generation must include the submitted resume upstream`,
     );
     assert.ok(
-      upstreamRequests.some(
+      providerRequests.some(
         ({ operation, body }) =>
           operation === "ats-check" &&
           body.includes(PRIVATE_GENERATED_CONTENT),
       ),
-      "the ATS request must include the submitted generated draft upstream",
+      `${provider} ATS must include the submitted generated draft upstream`,
     );
     assert.ok(
       productRequests.length >= 4,
@@ -6942,7 +7003,9 @@ test(
   "keeps real generation and ATS privacy safe through every mounted app proxy",
   async () => {
     for (const basePath of SUPPORTED_BASE_PATHS) {
-      await runRealProviderGenerationAndAtsScenario(basePath);
+      for (const provider of REAL_PROVIDER_ADAPTERS) {
+        await runRealProviderGenerationAndAtsScenario(basePath, provider);
+      }
     }
   },
 );
