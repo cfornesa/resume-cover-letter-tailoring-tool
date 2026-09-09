@@ -650,6 +650,124 @@ test("maps generation provider failures to safe retryable statuses", async () =>
   );
 });
 
+test("keeps Unicode request text and raw provider payloads out of direct API failures", async () => {
+  const privateValues = {
+    jobDescription: "岗位描述 приватный النص الوظيفي",
+    resume: "履歴書 résumé приватное резюме",
+    generatedDraft: "生成された下書き مسودة خاصة",
+    credential: "private-direct-provider-credential",
+    providerPayload: "raw-provider-payload-private-details",
+  };
+  const profile = {
+    id: "profile-unicode",
+    name: "Private Candidate",
+    skills: ["TypeScript"],
+    workHistory: [],
+    achievements: [],
+    education: [],
+    createdAt: "2026-09-05T12:00:00.000Z",
+    updatedAt: "2026-09-05T12:00:00.000Z",
+  };
+  const parsedJD = {
+    requiredKeywords: ["TypeScript"],
+    preferredKeywords: [],
+    industry: "Technology",
+    seniorityLevel: "Senior",
+  };
+  const rawProviderError = {
+    provider: "openai",
+    code: "upstream_error",
+    message: privateValues.providerPayload,
+    payload: {
+      credential: privateValues.credential,
+      requestText: privateValues.resume,
+    },
+  };
+  const adapter = {
+    provider: "openai" as const,
+    parseJobDescription: async () => {
+      throw rawProviderError;
+    },
+    generate: async () => {
+      throw rawProviderError;
+    },
+    checkAts: async () => {
+      throw rawProviderError;
+    },
+  };
+
+  await withServer(
+    createServer(
+      createApp(createProductRouter(new ProviderAdapterRegistry([adapter]))),
+    ),
+    async (baseUrl) => {
+      const requests = [
+        {
+          operation: "parse-jd",
+          body: {
+            jdText: privateValues.jobDescription,
+            provider: "openai",
+            apiKey: privateValues.credential,
+          },
+        },
+        {
+          operation: "generate",
+          body: {
+            type: "resume",
+            profile,
+            resumeText: privateValues.resume,
+            parsedJD,
+            provider: "openai",
+            apiKey: privateValues.credential,
+          },
+        },
+        {
+          operation: "ats-check",
+          body: {
+            generatedContent: privateValues.generatedDraft,
+            parsedJD,
+            provider: "openai",
+            apiKey: privateValues.credential,
+          },
+        },
+      ] as const;
+
+      for (const request of requests) {
+        const requestId = `unicode-direct-${request.operation}`;
+        const response = await post(
+          baseUrl,
+          `/api/${request.operation}`,
+          JSON.stringify(request.body),
+          { "x-request-id": requestId },
+        );
+
+        assert.equal(response.status, 502);
+        assert.deepEqual(JSON.parse(response.body), {
+          error: {
+            code: "provider_error",
+            message: "The provider request failed.",
+            requestId,
+          },
+        });
+        assert.doesNotMatch(
+          response.body,
+          new RegExp(
+            [
+              privateValues.jobDescription,
+              privateValues.resume,
+              privateValues.generatedDraft,
+              privateValues.credential,
+              privateValues.providerPayload,
+              "payload",
+              "requestText",
+            ].join("|"),
+          ),
+        );
+      }
+    },
+  );
+});
+
 test("maps timeout and rate-limit responses safely for every provider adapter", async () => {
   const upstreamRequests: Array<{ mode: string; body: string }> = [];
   let upstreamMode: "timeout" | "rate-limited" = "rate-limited";
