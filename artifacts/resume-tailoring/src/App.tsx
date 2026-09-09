@@ -219,10 +219,16 @@ function Home() {
     resume: 0,
     coverLetter: 0,
   });
+  const generationAbortControllerRef = useRef<
+    Partial<Record<GenerationType, AbortController>>
+  >({});
   const atsAttemptRef = useRef<Record<GenerationType, number>>({
     resume: 0,
     coverLetter: 0,
   });
+  const atsAbortControllerRef = useRef<
+    Partial<Record<GenerationType, AbortController>>
+  >({});
   const latestDraftRef = useRef({
     profileId: undefined as string | undefined,
     resumeId: undefined as string | undefined,
@@ -904,6 +910,12 @@ function Home() {
       ...current,
       [type]: Boolean(fixtureSettings),
     }));
+    const generationAbortController = fixtureSettings
+      ? new AbortController()
+      : undefined;
+    if (generationAbortController) {
+      generationAbortControllerRef.current[type] = generationAbortController;
+    }
     const mutation =
       type === 'resume'
         ? resumeGenerationMutation
@@ -915,6 +927,7 @@ function Home() {
         ? await requestProviderFixture(
             providerFixtureOperation.generate,
             parsedRequest.data,
+            generationAbortController?.signal,
           )
         : await mutation.mutateAsync({
             data: parsedRequest.data as GenerateRequest,
@@ -990,6 +1003,12 @@ function Home() {
         },
       }));
     } finally {
+      if (
+        generationAbortControllerRef.current[type] ===
+        generationAbortController
+      ) {
+        delete generationAbortControllerRef.current[type];
+      }
       setFixtureGenerationPending((current) => ({
         ...current,
         [type]: false,
@@ -1072,6 +1091,12 @@ function Home() {
       ...current,
       [type]: Boolean(fixtureSettings),
     }));
+    const atsAbortController = fixtureSettings
+      ? new AbortController()
+      : undefined;
+    if (atsAbortController) {
+      atsAbortControllerRef.current[type] = atsAbortController;
+    }
     const mutation =
       type === 'resume' ? resumeAtsMutation : coverLetterAtsMutation;
 
@@ -1081,6 +1106,7 @@ function Home() {
         ? await requestProviderFixture(
             providerFixtureOperation['ats-check'],
             parsedRequest.data,
+            atsAbortController?.signal,
           )
         : await mutation.mutateAsync({
             data: parsedRequest.data as AtsCheckRequest,
@@ -1132,6 +1158,9 @@ function Home() {
         },
       }));
     } finally {
+      if (atsAbortControllerRef.current[type] === atsAbortController) {
+        delete atsAbortControllerRef.current[type];
+      }
       setFixtureAtsPending((current) => ({
         ...current,
         [type]: false,
@@ -1181,6 +1210,11 @@ function Home() {
 
   const resetGeneratedDraft = (type: GenerationType) => {
     generationAttemptRef.current[type] += 1;
+    generationAbortControllerRef.current[type]?.abort();
+    delete generationAbortControllerRef.current[type];
+    atsAttemptRef.current[type] += 1;
+    atsAbortControllerRef.current[type]?.abort();
+    delete atsAbortControllerRef.current[type];
     if (type === 'resume') resumeGenerationMutation.reset();
     else coverLetterGenerationMutation.reset();
     setGeneratedDrafts((current) => {
@@ -1219,6 +1253,40 @@ function Home() {
       kind: 'success',
       message: 'Parsing canceled. Your job description is still here to retry.',
     });
+  };
+
+  const cancelGeneration = (type: GenerationType) => {
+    generationAttemptRef.current[type] += 1;
+    generationAbortControllerRef.current[type]?.abort();
+    delete generationAbortControllerRef.current[type];
+    setFixtureGenerationPending((current) => ({
+      ...current,
+      [type]: false,
+    }));
+    setGenerationFeedback((current) => ({
+      ...current,
+      [type]: {
+        kind: 'success',
+        message: 'Generation canceled. Your source inputs are still here to retry.',
+      },
+    }));
+  };
+
+  const cancelAts = (type: GenerationType) => {
+    atsAttemptRef.current[type] += 1;
+    atsAbortControllerRef.current[type]?.abort();
+    delete atsAbortControllerRef.current[type];
+    setFixtureAtsPending((current) => ({
+      ...current,
+      [type]: false,
+    }));
+    setAtsFeedback((current) => ({
+      ...current,
+      [type]: {
+        kind: 'success',
+        message: 'ATS analysis canceled. Your draft is still here to retry.',
+      },
+    }));
   };
 
   const resetJobDescription = async () => {
@@ -1948,8 +2016,20 @@ function Home() {
                   coverLetterAtsMutation.isPending ||
                   Boolean(fixtureAtsPending.coverLetter)
                 }
+                resumeGenerationCancelable={Boolean(
+                  fixtureGenerationPending.resume,
+                )}
+                coverLetterGenerationCancelable={Boolean(
+                  fixtureGenerationPending.coverLetter,
+                )}
+                resumeAtsCancelable={Boolean(fixtureAtsPending.resume)}
+                coverLetterAtsCancelable={Boolean(
+                  fixtureAtsPending.coverLetter,
+                )}
                 onGenerate={generate}
                 onAnalyzeAts={analyzeAts}
+                onCancelGenerate={cancelGeneration}
+                onCancelAts={cancelAts}
                 onEdit={(type, value) =>
                   setGeneratedDrafts((current) => ({
                     ...current,
@@ -2187,8 +2267,14 @@ function OutputCard({
   coverLetterLoading,
   resumeAtsLoading,
   coverLetterAtsLoading,
+  resumeGenerationCancelable,
+  coverLetterGenerationCancelable,
+  resumeAtsCancelable,
+  coverLetterAtsCancelable,
   onGenerate,
   onAnalyzeAts,
+  onCancelGenerate,
+  onCancelAts,
   onEdit,
   onSave,
   onReset,
@@ -2209,8 +2295,14 @@ function OutputCard({
   coverLetterLoading: boolean;
   resumeAtsLoading: boolean;
   coverLetterAtsLoading: boolean;
+  resumeGenerationCancelable: boolean;
+  coverLetterGenerationCancelable: boolean;
+  resumeAtsCancelable: boolean;
+  coverLetterAtsCancelable: boolean;
   onGenerate: (type: GenerationType) => Promise<void>;
   onAnalyzeAts: (type: GenerationType) => Promise<void>;
+  onCancelGenerate: (type: GenerationType) => void;
+  onCancelAts: (type: GenerationType) => void;
   onEdit: (type: GenerationType, value: string) => void;
   onSave: (type: GenerationType) => Promise<void>;
   onReset: (type: GenerationType) => void;
@@ -2313,8 +2405,10 @@ function OutputCard({
     generation: Generation | undefined,
     feedback: { kind: 'success' | 'error'; message: string } | undefined,
     loading: boolean,
+    generationCancelable: boolean,
     atsFeedback: { kind: 'success' | 'error'; message: string } | undefined,
     atsLoading: boolean,
+    atsCancelable: boolean,
   ) => (
     <article
       className="rounded-xl border border-primary-foreground/20 bg-primary-foreground/[0.08] p-4"
@@ -2388,7 +2482,9 @@ function OutputCard({
             generation={generation}
             feedback={atsFeedback}
             loading={atsLoading}
+            cancelable={atsCancelable}
             onAnalyze={() => void onAnalyzeAts(type)}
+            onCancel={() => onCancelAts(type)}
           />
           {exportFeedback[type] && (
             <p
@@ -2427,6 +2523,16 @@ function OutputCard({
                 }`}
             {!loading && <Sparkles className="h-3.5 w-3.5" />}
           </button>
+          {loading && generationCancelable && (
+            <button
+              type="button"
+              onClick={() => onCancelGenerate(type)}
+              data-testid={`button-cancel-generation-${type}`}
+              className="mt-4 inline-flex items-center gap-2 rounded-lg border border-primary-foreground/25 px-3 py-2.5 text-xs font-semibold text-primary-foreground/85 transition hover:bg-primary-foreground/10"
+            >
+              Cancel
+            </button>
+          )}
         </div>
       )}
       {feedback && (
@@ -2470,8 +2576,10 @@ function OutputCard({
             resumeGeneration,
             resumeFeedback,
             resumeLoading,
+            resumeGenerationCancelable,
             resumeAtsFeedback,
             resumeAtsLoading,
+            resumeAtsCancelable,
           )}
           {renderDraft(
             'coverLetter',
@@ -2480,8 +2588,10 @@ function OutputCard({
             coverLetterGeneration,
             coverLetterFeedback,
             coverLetterLoading,
+            coverLetterGenerationCancelable,
             coverLetterAtsFeedback,
             coverLetterAtsLoading,
+            coverLetterAtsCancelable,
           )}
         </div>
         <div className="mt-5 border-t border-primary-foreground/15 pt-4">
@@ -2529,14 +2639,18 @@ function AtsReportPanel({
   generation,
   feedback,
   loading,
+  cancelable,
   onAnalyze,
+  onCancel,
 }: {
   type: GenerationType;
   result: string;
   generation?: Generation;
   feedback?: { kind: 'success' | 'error'; message: string };
   loading: boolean;
+  cancelable: boolean;
   onAnalyze: () => void;
+  onCancel: () => void;
 }) {
   const hasUnsavedEdits = Boolean(generation && generation.content !== result);
   const report = generation?.atsReport;
@@ -2598,6 +2712,16 @@ function AtsReportPanel({
                   ? 'Retry ATS analysis'
                   : 'Analyze ATS fit'}
           </button>
+          {loading && cancelable && (
+            <button
+              type="button"
+              onClick={onCancel}
+              data-testid={`button-cancel-ats-${type}`}
+              className="ml-2 mt-3 inline-flex items-center gap-2 rounded-lg border border-primary-foreground/25 px-3 py-2 text-xs font-semibold text-primary-foreground/85 transition hover:bg-primary-foreground/10"
+            >
+              Cancel
+            </button>
+          )}
         </>
       )}
       {feedback && (

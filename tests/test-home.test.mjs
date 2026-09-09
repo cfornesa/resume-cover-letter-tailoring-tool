@@ -5912,6 +5912,266 @@ test("keeps mounted provider failures private through the browser proxy", async 
   }
 });
 
+test(
+  "preserves mounted drafts when generation and ATS requests are canceled",
+  async () => {
+    for (const [runIndex, basePath] of SUPPORTED_BASE_PATHS.entries()) {
+      const normalizedBasePath = basePath.endsWith("/")
+        ? basePath
+        : `${basePath}/`;
+      const apiPort = await getFreePort();
+      const appPort = await getFreePort();
+      const apiProcess = spawn(
+        "pnpm",
+        ["--filter", "@workspace/api-server", "run", "dev"],
+        {
+          env: {
+            ...process.env,
+            PORT: String(apiPort),
+            NODE_ENV: "development",
+            DRAFTLINE_PROVIDER_FIXTURE: "1",
+          },
+          detached: true,
+          stdio: "ignore",
+        },
+      );
+      const appProcess = spawn(
+        "pnpm",
+        ["--filter", "@workspace/resume-tailoring", "run", "dev"],
+        {
+          env: {
+            ...process.env,
+            BASE_PATH: basePath,
+            PORT: String(appPort),
+            API_SERVER_PORT: String(apiPort),
+            NODE_ENV: "development",
+            VITE_DRAFTLINE_PROVIDER_FIXTURE: "1",
+          },
+          detached: true,
+          stdio: "ignore",
+        },
+      );
+      const browserProfile = await mkdtemp(
+        join(tmpdir(), `mounted-provider-cancel-browser-${runIndex}-`),
+      );
+      let browser;
+      let client;
+      let sessionId;
+
+      try {
+        await waitForHttp(`http://127.0.0.1:${apiPort}/api/healthz`);
+        const appUrl = `http://127.0.0.1:${appPort}${normalizedBasePath}`;
+        await waitForHttp(appUrl);
+        ({ browser, client, sessionId } = await launchBrowser(
+          appUrl,
+          browserProfile,
+        ));
+        await seedSourceRecords(client, sessionId, normalizedBasePath);
+        await reloadBrowserPage(client, sessionId);
+        await waitForTestId(client, sessionId, "provider-fixture-panel");
+        await clickTestId(client, sessionId, "checkbox-provider-fixture");
+
+        const fixtureRequests = await captureProviderFixtureRequests(
+          client,
+          sessionId,
+        );
+        const privateJobDescription = `Senior platform engineer ${PRIVATE_BROWSER_INPUT}`;
+        const privateResume = `Alex Candidate\nFrontend Engineer\n${PRIVATE_BROWSER_INPUT}`;
+        await setTextarea(
+          client,
+          sessionId,
+          "textarea-job-description",
+          privateJobDescription,
+        );
+        await setTextarea(client, sessionId, "textarea-resume", privateResume);
+        await setSelectValue(
+          client,
+          sessionId,
+          "select-provider-fixture-mode",
+          "success",
+        );
+        await clickTestId(client, sessionId, "button-parse-job-description");
+        await waitForTestId(client, sessionId, "parsed-job-description");
+
+        await setSelectValue(
+          client,
+          sessionId,
+          "select-provider-fixture-mode",
+          "slow",
+        );
+        await clickTestId(client, sessionId, "button-generate-resume");
+        await waitForTestIdText(
+          client,
+          sessionId,
+          "button-generate-resume",
+          "Generating…",
+        );
+        await clickTestId(client, sessionId, "button-cancel-generation-resume");
+        await waitForTestIdText(
+          client,
+          sessionId,
+          "generation-feedback-resume",
+          "Generation canceled. Your source inputs are still here to retry.",
+        );
+        assert.deepEqual(await readTextareas(client, sessionId), {
+          resume: privateResume,
+          jobDescription: privateJobDescription,
+        });
+        await waitForMissingTestId(
+          client,
+          sessionId,
+          "textarea-generated-resume",
+        );
+
+        // A retry must win over the canceled request even after the delayed
+        // provider response eventually reaches the mounted proxy.
+        await setSelectValue(
+          client,
+          sessionId,
+          "select-provider-fixture-mode",
+          "success",
+        );
+        await clickTestId(client, sessionId, "button-generate-resume");
+        await waitForTestId(client, sessionId, "textarea-generated-resume");
+        assert.equal(
+          await readGeneratedValue(client, sessionId, "resume"),
+          "Fixture tailored resume for Alex Candidate",
+        );
+
+        await setSelectValue(
+          client,
+          sessionId,
+          "select-provider-fixture-mode",
+          "slow",
+        );
+        await clickTestId(client, sessionId, "button-analyze-ats-resume");
+        await waitForTestIdText(
+          client,
+          sessionId,
+          "button-analyze-ats-resume",
+          "Analyzing…",
+        );
+        await clickTestId(client, sessionId, "button-cancel-ats-resume");
+        await waitForTestIdText(
+          client,
+          sessionId,
+          "ats-feedback-resume",
+          "ATS analysis canceled. Your draft is still here to retry.",
+        );
+        assert.equal(
+          await readGeneratedValue(client, sessionId, "resume"),
+          "Fixture tailored resume for Alex Candidate",
+        );
+        assert.equal(
+          await evaluate(
+            client,
+            sessionId,
+            `!document.querySelector('[data-testid="ats-panel-resume"] [data-testid="ats-report"]')`,
+          ),
+          true,
+        );
+
+        // Retry ATS before the canceled response arrives. The late response
+        // must not replace either the saved draft or the retry feedback.
+        await setSelectValue(
+          client,
+          sessionId,
+          "select-provider-fixture-mode",
+          "success",
+        );
+        await clickTestId(client, sessionId, "button-analyze-ats-resume");
+        await waitForTestId(client, sessionId, "ats-report");
+        await waitForTestIdText(
+          client,
+          sessionId,
+          "ats-feedback-resume",
+          "analysis saved",
+        );
+        assert.equal(
+          await evaluate(
+            client,
+            sessionId,
+            `[...document.querySelectorAll('[data-testid="ats-panel-resume"] [role="progressbar"]')][0]?.getAttribute("aria-valuenow")`,
+          ),
+          "87",
+        );
+
+        // Both canceled fixture requests use the same delayed response. Wait
+        // for it to be released so this verifies the mounted stale-result
+        // guards rather than only the immediate post-cancel state.
+        await new Promise((resolve) => setTimeout(resolve, 10_500));
+        assert.equal(
+          await readGeneratedValue(client, sessionId, "resume"),
+          "Fixture tailored resume for Alex Candidate",
+        );
+        assert.equal(
+          await evaluate(
+            client,
+            sessionId,
+            `document.querySelector('[data-testid="ats-feedback-resume"]')?.textContent`,
+          ),
+          "ATS analysis saved with this draft in your browser.",
+        );
+        assert.equal(
+          await evaluate(
+            client,
+            sessionId,
+            `[...document.querySelectorAll('[data-testid="ats-panel-resume"] [role="progressbar"]')][0]?.getAttribute("aria-valuenow")`,
+          ),
+          "87",
+        );
+
+        const canceledRequests = fixtureRequests
+          .filter(({ postData }) => {
+            const body = postData ? JSON.parse(postData) : undefined;
+            return body?.fixtureMode === "slow";
+          })
+          .map(({ method, url, postData }) => ({
+            method,
+            url,
+            body: postData ? JSON.parse(postData) : undefined,
+          }));
+        assert.deepEqual(
+          canceledRequests.map(({ url }) => new URL(url).pathname).sort(),
+          ["/api/provider-fixture/ats-check", "/api/provider-fixture/generate"],
+        );
+        assert.ok(
+          canceledRequests.every(
+            ({ method, url }) =>
+              method === "POST" &&
+              new URL(url).port === String(appPort) &&
+              new URL(url).pathname.startsWith("/api/provider-fixture/"),
+          ),
+          `${basePath} canceled provider requests must use the mounted app proxy`,
+        );
+        assert.equal(
+          canceledRequests.find(({ url }) =>
+            url.endsWith("/api/provider-fixture/generate"),
+          )?.body.resumeText,
+          privateResume,
+        );
+        assert.equal(
+          canceledRequests.find(({ url }) =>
+            url.endsWith("/api/provider-fixture/ats-check"),
+          )?.body.generatedContent,
+          "Fixture tailored resume for Alex Candidate",
+        );
+      } finally {
+        await client?.close();
+        await stopProcess(browser);
+        await stopProcess(appProcess);
+        await stopProcess(apiProcess);
+        await rm(browserProfile, {
+          recursive: true,
+          force: true,
+          maxRetries: 10,
+          retryDelay: 100,
+        });
+      }
+    }
+  },
+);
+
 test("keeps real provider failures private in browser feedback", async () => {
   const apiPort = await getFreePort();
   const appPort = await getFreePort();
