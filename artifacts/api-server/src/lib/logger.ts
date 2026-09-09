@@ -1,4 +1,5 @@
 import pino, {
+  type Bindings,
   type DestinationStream,
   type LogFn,
   type Logger,
@@ -85,6 +86,65 @@ const SAFE_PRODUCTION_LOG_FIELDS = new Set([
   "port",
 ]);
 
+const SAFE_PRODUCTION_BINDING_FIELDS = new Set([
+  "req",
+  "res",
+  "err",
+  "reqId",
+  "requestId",
+  "event",
+  "operation",
+  "classification",
+  "statusCode",
+  "port",
+]);
+
+function sanitizeProductionBindings(bindings: Bindings): Bindings {
+  const safeBindings: Bindings = {};
+  for (const [key, value] of Object.entries(bindings)) {
+    if (!SAFE_PRODUCTION_BINDING_FIELDS.has(key)) {
+      continue;
+    }
+
+    safeBindings[key] =
+      key === "req"
+        ? requestLogSerializer(value as IncomingMessage)
+        : key === "res"
+          ? responseLogSerializer(value as ServerResponse)
+          : key === "err"
+            ? errorLogSerializer(value)
+            : value;
+  }
+  return safeBindings;
+}
+
+function productionBindingsFormatter(
+  bindings: Bindings,
+): Bindings {
+  return sanitizeProductionBindings(bindings);
+}
+
+function guardProductionBindings(target: Logger): Logger {
+  const child = target.child;
+  target.child = function guardedChild(
+    this: Logger,
+    bindings: Bindings,
+    options?: Parameters<Logger["child"]>[1],
+  ) {
+    return child.call(this, sanitizeProductionBindings(bindings), options);
+  } as Logger["child"];
+
+  const setBindings = target.setBindings;
+  target.setBindings = function guardedSetBindings(
+    this: Logger,
+    bindings: Bindings,
+  ): void {
+    setBindings.call(this, sanitizeProductionBindings(bindings));
+  };
+
+  return target;
+}
+
 function productionLogMethod(
   this: Logger,
   args: Parameters<LogFn>,
@@ -115,7 +175,7 @@ export function createLogger(options: LoggerOptions = {}): Logger {
   const isProduction =
     options.production ?? process.env.NODE_ENV === "production";
 
-  return pino(
+  const instance = pino(
     {
       level: process.env.LOG_LEVEL ?? "info",
       redact: [
@@ -136,6 +196,9 @@ export function createLogger(options: LoggerOptions = {}): Logger {
             hooks: {
               logMethod: productionLogMethod,
             },
+            formatters: {
+              bindings: productionBindingsFormatter,
+            },
           }
         : {
             transport: {
@@ -146,6 +209,8 @@ export function createLogger(options: LoggerOptions = {}): Logger {
     },
     options.destination,
   );
+
+  return isProduction ? guardProductionBindings(instance) : instance;
 }
 
 export const logger = createLogger();

@@ -1618,3 +1618,69 @@ test("production logger keeps top-level diagnostics private", () => {
   assert.equal("providerPayload" in entry, false);
   assert.equal("credential" in entry, false);
 });
+
+test("production child logger bindings keep private diagnostics out of JSON logs", () => {
+  const logOutput = new PassThrough();
+  const logLines: string[] = [];
+  logOutput.on("data", (chunk: Buffer) => {
+    logLines.push(chunk.toString());
+  });
+
+  const productionLogger = createLogger({
+    production: true,
+    destination: logOutput as unknown as pino.DestinationStream,
+  });
+  const privateValues = {
+    resume: "履歴書 résumé приватное резюме",
+    generatedDraft: "生成された下書き مسودة خاصة",
+    providerPayload: "raw-provider-payload-bound-private-marker",
+    credential: "private-bound-provider-credential",
+  };
+
+  const diagnosticLogger = productionLogger.child({
+    requestId: "bound-diagnostic-correlation",
+    event: "provider_failure",
+    operation: "generate",
+    classification: "upstream_error",
+    resume: privateValues.resume,
+  });
+  diagnosticLogger.setBindings({
+    statusCode: 502,
+    generatedDraft: privateValues.generatedDraft,
+    providerPayload: privateValues.providerPayload,
+    credential: privateValues.credential,
+  });
+  diagnosticLogger.warn("Provider request failed");
+  productionLogger.flush();
+
+  const serializedLogs = logLines.join("");
+  for (const privateValue of Object.values(privateValues)) {
+    assert.equal(
+      serializedLogs.includes(privateValue),
+      false,
+      `production child logs must not include ${privateValue}`,
+    );
+  }
+
+  const entry = JSON.parse(serializedLogs.trim()) as Record<string, unknown>;
+  assert.deepEqual(
+    {
+      requestId: entry.requestId,
+      event: entry.event,
+      operation: entry.operation,
+      classification: entry.classification,
+      statusCode: entry.statusCode,
+    },
+    {
+      requestId: "bound-diagnostic-correlation",
+      event: "provider_failure",
+      operation: "generate",
+      classification: "upstream_error",
+      statusCode: 502,
+    },
+  );
+  assert.equal("resume" in entry, false);
+  assert.equal("generatedDraft" in entry, false);
+  assert.equal("providerPayload" in entry, false);
+  assert.equal("credential" in entry, false);
+});
