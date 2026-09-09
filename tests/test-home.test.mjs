@@ -6523,6 +6523,41 @@ test("keeps parsed job details paired when switching saved jobs from the library
       generatedResume: "Tailored resume for the frontend platform role",
     });
 
+    await setControlValue(
+      client,
+      sessionId,
+      "input-jd-industry",
+      "Climate Tech",
+    );
+    await setControlValue(client, sessionId, "input-jd-seniority", "Lead");
+    await setControlValue(
+      client,
+      sessionId,
+      "textarea-jd-required-keywords",
+      "TypeScript, React, Kubernetes",
+    );
+    await setControlValue(
+      client,
+      sessionId,
+      "textarea-jd-preferred-keywords",
+      "GraphQL, AWS",
+    );
+    await clickTestId(client, sessionId, "button-save-jd-corrections");
+    await waitForTestIdText(
+      client,
+      sessionId,
+      "job-description-feedback",
+      "corrections were saved",
+    );
+    await assertWorkspaceJob({
+      jobDescription: "Senior frontend engineer for a reliable web platform",
+      industry: "Climate Tech",
+      seniority: "Lead",
+      requiredKeywords: "TypeScript, React, Kubernetes",
+      preferredKeywords: "GraphQL, AWS",
+      generatedResume: "Tailored resume for the frontend platform role",
+    });
+
     await clickTestId(client, sessionId, "link-library");
     await waitForTestId(client, sessionId, "button-new-profile");
     await clickTestId(client, sessionId, "library-tab-jobs");
@@ -6549,7 +6584,57 @@ test("keeps parsed job details paired when switching saved jobs from the library
       generatedResume: "Tailored resume for the financial systems role",
     });
 
+    await clickTestId(client, sessionId, "link-library");
+    await waitForTestId(client, sessionId, "button-new-profile");
+    await clickTestId(client, sessionId, "library-tab-jobs");
+    await clickTestId(
+      client,
+      sessionId,
+      `button-use-job-${savedJobs.firstJobId}`,
+    );
+    assert.equal(
+      (await waitForWorkspaceDraft(client, sessionId, {
+        resumeText: "Alex Candidate\nFrontend Engineer\nTypeScript and React",
+        jobDescriptionText:
+          "Senior frontend engineer for a reliable web platform",
+      })).jdId,
+      savedJobs.firstJobId,
+    );
+    await clickTestId(client, sessionId, "link-back-workspace");
+    await waitForTestId(client, sessionId, "textarea-resume");
+    await assertWorkspaceJob({
+      jobDescription: "Senior frontend engineer for a reliable web platform",
+      industry: "Climate Tech",
+      seniority: "Lead",
+      requiredKeywords: "TypeScript, React, Kubernetes",
+      preferredKeywords: "GraphQL, AWS",
+      generatedResume: "Tailored resume for the frontend platform role",
+    });
+
     await reloadPage(client, sessionId);
+    await assertWorkspaceJob({
+      jobDescription: "Senior frontend engineer for a reliable web platform",
+      industry: "Climate Tech",
+      seniority: "Lead",
+      requiredKeywords: "TypeScript, React, Kubernetes",
+      preferredKeywords: "GraphQL, AWS",
+      generatedResume: "Tailored resume for the frontend platform role",
+    });
+
+    await clickTestId(client, sessionId, "link-library");
+    await waitForTestId(client, sessionId, "button-new-profile");
+    await clickTestId(client, sessionId, "library-tab-jobs");
+    await clickTestId(
+      client,
+      sessionId,
+      `button-use-job-${savedJobs.secondJobId}`,
+    );
+    await waitForWorkspaceDraft(client, sessionId, {
+      resumeText: "Alex Candidate\nFrontend Engineer\nTypeScript and React",
+      jobDescriptionText: "Staff financial systems architect for a global bank",
+    });
+    await clickTestId(client, sessionId, "link-back-workspace");
+    await waitForTestId(client, sessionId, "textarea-resume");
     await assertWorkspaceJob({
       jobDescription: "Staff financial systems architect for a global bank",
       industry: "Finance",
