@@ -216,6 +216,9 @@ function Home() {
       >
     >
   >({});
+  const [generationConflicts, setGenerationConflicts] = useState<
+    Partial<Record<GenerationType, Generation>>
+  >({});
   const [atsFeedback, setAtsFeedback] = useState<
     Partial<
       Record<
@@ -637,6 +640,13 @@ function Home() {
         setGenerations((current) =>
           current.filter((generation) => generation.id !== change.id),
         );
+        setGenerationConflicts((current) => {
+          const next = { ...current };
+          for (const type of ['resume', 'coverLetter'] as GenerationType[]) {
+            if (next[type]?.id === change.id) delete next[type];
+          }
+          return next;
+        });
         return;
       }
 
@@ -652,12 +662,16 @@ function Home() {
         ) ?? generationBaselineRef.current[type];
       if (!currentRecord || currentRecord.id !== incoming.id) return;
 
+      setGenerationConflicts((current) => ({
+        ...current,
+        [type]: incoming,
+      }));
       setGenerationFeedback((current) => ({
         ...current,
         [type]: {
           kind: 'error',
           message:
-            'This saved result changed in another browser tab. Your edits are still here; reload or reset this result to review the latest version before saving.',
+            'This saved result changed in another browser tab. Your edits are still here; review the newer version before saving.',
         },
       }));
     });
@@ -836,6 +850,7 @@ function Home() {
         ? { coverLetter: restoredCoverLetter.content }
         : {}),
     });
+    setGenerationConflicts({});
     setGenerationFeedback({});
     setAtsFeedback({});
     setDraftConflict(undefined);
@@ -1039,6 +1054,7 @@ function Home() {
     setResume(value);
     setResumeFeedback(undefined);
     setGeneratedDrafts({});
+    setGenerationConflicts({});
     setGenerationFeedback({});
     setAtsFeedback({});
     latestDraftRef.current = {
@@ -1055,6 +1071,7 @@ function Home() {
     setJobDescription(value);
     setJobDescriptionFeedback(undefined);
     setGeneratedDrafts({});
+    setGenerationConflicts({});
     setGenerationFeedback({});
     setAtsFeedback({});
     latestDraftRef.current = {
@@ -1072,6 +1089,7 @@ function Home() {
     setSavedResumeText('');
     setResumeFeedback(undefined);
     setGeneratedDrafts({});
+    setGenerationConflicts({});
     setGenerationFeedback({});
     setAtsFeedback({});
     latestDraftRef.current = {
@@ -1618,6 +1636,21 @@ function Home() {
         return;
       }
       if (caught instanceof LibraryRecordConflictError) {
+        const currentRecord = caught.currentRecord;
+        if (
+          currentRecord &&
+          'content' in currentRecord &&
+          'type' in currentRecord
+        ) {
+          setGenerations((current) => [
+            currentRecord as Generation,
+            ...current.filter((item) => item.id !== currentRecord.id),
+          ]);
+          setGenerationConflicts((current) => ({
+            ...current,
+            [type]: currentRecord as Generation,
+          }));
+        }
         setAtsFeedback((current) => ({
           ...current,
           [type]: {
@@ -1719,13 +1752,17 @@ function Home() {
             currentRecord as Generation,
             ...current.filter((item) => item.id !== currentRecord.id),
           ]);
+          setGenerationConflicts((current) => ({
+            ...current,
+            [type]: currentRecord as Generation,
+          }));
         }
         setGenerationFeedback((current) => ({
           ...current,
           [type]: {
             kind: 'error',
             message:
-              'This saved result changed in another browser tab. Your edits are still here; reload or reset this result to review the latest version before saving.',
+              'This saved result changed in another browser tab. Your edits are still here; review the newer version before saving.',
           },
         }));
         return;
@@ -1761,6 +1798,53 @@ function Home() {
       delete next[type];
       return next;
     });
+    setAtsFeedback((current) => {
+      const next = { ...current };
+      delete next[type];
+      return next;
+    });
+  };
+
+  const useNewerGeneratedDraft = (type: GenerationType) => {
+    const newer = generationConflicts[type];
+    if (!newer) return;
+
+    generationAttemptRef.current[type] += 1;
+    generationAbortControllerRef.current[type]?.abort();
+    delete generationAbortControllerRef.current[type];
+    atsAttemptRef.current[type] += 1;
+    atsAbortControllerRef.current[type]?.abort();
+    delete atsAbortControllerRef.current[type];
+    if (type === 'resume') resumeGenerationMutation.reset();
+    else coverLetterGenerationMutation.reset();
+
+    generationBaselineRef.current[type] = newer;
+    generationEditedRef.current[type] = false;
+    generatedDraftsRef.current = {
+      ...generatedDraftsRef.current,
+      [type]: newer.content,
+    };
+    setGeneratedDrafts((current) => ({
+      ...current,
+      [type]: newer.content,
+    }));
+    setGenerations((current) => [
+      newer,
+      ...current.filter((item) => item.id !== newer.id),
+    ]);
+    setGenerationConflicts((current) => {
+      const next = { ...current };
+      delete next[type];
+      return next;
+    });
+    setGenerationFeedback((current) => ({
+      ...current,
+      [type]: {
+        kind: 'success',
+        message:
+          'The newer saved version is now open. Your previous local edits were not saved.',
+      },
+    }));
     setAtsFeedback((current) => {
       const next = { ...current };
       delete next[type];
@@ -1833,6 +1917,7 @@ function Home() {
     setParsedJobDescription(undefined);
     setJobDescriptionFeedback(undefined);
     setGeneratedDrafts({});
+    setGenerationConflicts({});
     setGenerationFeedback({});
     setAtsFeedback({});
     jobDescriptionInteractionRef.current = true;
@@ -2194,6 +2279,7 @@ function Home() {
       message: `Loaded ${saved.source === 'paste' ? 'saved resume' : 'imported resume'} into the editor.`,
     });
     setGeneratedDrafts({});
+    setGenerationConflicts({});
     setGenerationFeedback({});
     setAtsFeedback({});
     latestDraftRef.current = {
@@ -2753,6 +2839,8 @@ function Home() {
                 coverLetterResult={generatedDrafts.coverLetter}
                 resumeGeneration={generationRecord('resume')}
                 coverLetterGeneration={generationRecord('coverLetter')}
+                resumeConflict={generationConflicts.resume}
+                coverLetterConflict={generationConflicts.coverLetter}
                 resumeFeedback={generationFeedback.resume}
                 coverLetterFeedback={generationFeedback.coverLetter}
                 resumeAtsFeedback={atsFeedback.resume}
@@ -2800,6 +2888,7 @@ function Home() {
                 }}
                 onSave={saveGeneratedEdit}
                 onReset={resetGeneratedDraft}
+                onUseNewer={useNewerGeneratedDraft}
                 onAddResume={focusResume}
                 onExport={exportGeneratedDraft}
               />
@@ -3070,6 +3159,8 @@ function OutputCard({
   coverLetterResult,
   resumeGeneration,
   coverLetterGeneration,
+  resumeConflict,
+  coverLetterConflict,
   resumeFeedback,
   coverLetterFeedback,
   resumeAtsFeedback,
@@ -3089,6 +3180,7 @@ function OutputCard({
   onEdit,
   onSave,
   onReset,
+  onUseNewer,
   onAddResume,
   onExport,
 }: {
@@ -3099,6 +3191,8 @@ function OutputCard({
   coverLetterResult?: string;
   resumeGeneration?: Generation;
   coverLetterGeneration?: Generation;
+  resumeConflict?: Generation;
+  coverLetterConflict?: Generation;
   resumeFeedback?: { kind: 'success' | 'error'; message: string };
   coverLetterFeedback?: { kind: 'success' | 'error'; message: string };
   resumeAtsFeedback?: { kind: 'success' | 'error'; message: string };
@@ -3118,6 +3212,7 @@ function OutputCard({
   onEdit: (type: GenerationType, value: string) => void;
   onSave: (type: GenerationType) => Promise<void>;
   onReset: (type: GenerationType) => void;
+  onUseNewer: (type: GenerationType) => void;
   onAddResume: () => void;
   onExport: (
     type: GenerationType,
@@ -3139,6 +3234,8 @@ function OutputCard({
   const [exportFeedback, setExportFeedback] = useState<
     Partial<Record<GenerationType, { kind: 'success' | 'error'; message: string }>>
   >({});
+  const [reviewingConflict, setReviewingConflict] =
+    useState<GenerationType>();
 
   const completeExport = async (
     type: GenerationType,
@@ -3215,6 +3312,7 @@ function OutputCard({
     label: string,
     result: string | undefined,
     generation: Generation | undefined,
+    conflict: Generation | undefined,
     feedback: { kind: 'success' | 'error'; message: string } | undefined,
     loading: boolean,
     generationCancelable: boolean,
@@ -3267,6 +3365,63 @@ function OutputCard({
               Reset result
             </button>
           </div>
+          {conflict && (
+            <div
+              className="mt-3 rounded-lg border border-amber-300/30 bg-amber-300/10 p-3 text-primary-foreground"
+              data-testid={`generation-conflict-${type}`}
+            >
+              <p className="text-xs leading-5">
+                This saved result changed in another browser tab. Your current
+                edits are still here and will not be replaced automatically.
+              </p>
+              <div className="mt-2 flex flex-wrap gap-2">
+                <button
+                  type="button"
+                  onClick={() =>
+                    setReviewingConflict((current) =>
+                      current === type ? undefined : type,
+                    )
+                  }
+                  data-testid={`button-review-newer-generated-${type}`}
+                  className="rounded-lg border border-primary-foreground/25 px-3 py-2 text-xs font-semibold text-primary-foreground transition hover:bg-primary-foreground/10"
+                >
+                  {reviewingConflict === type
+                    ? 'Hide newer version'
+                    : 'Review newer version'}
+                </button>
+                {reviewingConflict === type && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setReviewingConflict(undefined);
+                      onUseNewer(type);
+                    }}
+                    data-testid={`button-use-newer-generated-${type}`}
+                    className="rounded-lg bg-primary-foreground px-3 py-2 text-xs font-bold text-primary transition hover:bg-primary-foreground/90"
+                  >
+                    Use newer saved version
+                  </button>
+                )}
+              </div>
+              {reviewingConflict === type && (
+                <div
+                  className="mt-3 rounded-lg border border-primary-foreground/15 bg-background/95 p-3 text-foreground"
+                  data-testid={`generation-newer-preview-${type}`}
+                >
+                  <p className="text-[10px] font-semibold uppercase tracking-[0.14em] text-muted-foreground">
+                    Newer saved version
+                  </p>
+                  <pre className="mt-2 max-h-64 overflow-auto whitespace-pre-wrap break-words text-sm leading-6">
+                    {conflict.content}
+                  </pre>
+                  <p className="mt-3 text-xs leading-5 text-muted-foreground">
+                    Your current edits remain in the editor above until you
+                    explicitly choose the newer version.
+                  </p>
+                </div>
+              )}
+            </div>
+          )}
           <div className="mt-4 border-t border-primary-foreground/15 pt-3">
             <p className="text-[10px] font-semibold uppercase tracking-[0.14em] text-primary-foreground/55">
               Export this saved version
@@ -3389,6 +3544,7 @@ function OutputCard({
             'Resume, tuned to the role',
             resumeResult,
             resumeGeneration,
+            resumeConflict,
             resumeFeedback,
             resumeLoading,
             resumeGenerationCancelable,
@@ -3401,6 +3557,7 @@ function OutputCard({
             'Letter, written for the role',
             coverLetterResult,
             coverLetterGeneration,
+            coverLetterConflict,
             coverLetterFeedback,
             coverLetterLoading,
             coverLetterGenerationCancelable,

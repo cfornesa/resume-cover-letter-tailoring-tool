@@ -6235,17 +6235,51 @@ test("rejects stale saved cover-letter edits across open tabs", async () => {
       staleEdits,
       "the stale tab must keep its local edits visible after the newer save",
     );
+    await waitForTestId(
+      client,
+      secondSessionId,
+      "button-review-newer-generated-coverLetter",
+    );
+    await clickTestId(
+      client,
+      secondSessionId,
+      "button-review-newer-generated-coverLetter",
+    );
+    await waitForTestId(
+      client,
+      secondSessionId,
+      "generation-newer-preview-coverLetter",
+    );
+    assert.match(
+      await evaluate(
+        client,
+        secondSessionId,
+        `document.querySelector('[data-testid="generation-newer-preview-coverLetter"]')?.textContent ?? ""`,
+      ),
+      new RegExp(newerEdits),
+      "the conflict review must show the newer persisted result",
+    );
+    assert.equal(
+      await readGeneratedValue(client, secondSessionId, "coverLetter"),
+      staleEdits,
+      "reviewing the newer result must keep the local edits recoverable",
+    );
 
     await clickTestId(
       client,
       secondSessionId,
-      "button-save-generated-coverLetter",
+      "button-use-newer-generated-coverLetter",
     );
-    await waitForTestIdText(
+    await waitForGeneratedValue(
       client,
       secondSessionId,
-      "generation-feedback-coverLetter",
-      "Your edits are still here; reload or reset this result",
+      "coverLetter",
+      newerEdits,
+    );
+    await waitForMissingTestId(
+      client,
+      secondSessionId,
+      "generation-conflict-coverLetter",
     );
     assert.equal(
       await evaluate(
@@ -6257,7 +6291,7 @@ test("rejects stale saved cover-letter edits across open tabs", async () => {
           )}))?.content)`,
       ),
       newerEdits,
-      "the stale save must not replace the newer persisted generation",
+      "adopting the newer result must not write stale local edits over it",
     );
 
     await reloadBrowserPage(client, firstSessionId);
