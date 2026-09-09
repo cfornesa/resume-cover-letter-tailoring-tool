@@ -2964,8 +2964,14 @@ async function seedJobDescriptionScenario(client, sessionId, profileId) {
   );
 }
 
-async function seedJobSwitchScenario(client, sessionId, basePath = "/") {
+async function seedJobSwitchScenario(
+  client,
+  sessionId,
+  profileId,
+  basePath = "/",
+) {
   const modulePath = JSON.stringify(`${basePath}src/lib/indexed-db.ts`);
+  const encodedProfileId = JSON.stringify(profileId);
   return evaluate(
     client,
     sessionId,
@@ -2989,7 +2995,24 @@ async function seedJobSwitchScenario(client, sessionId, basePath = "/") {
           seniorityLevel: "Staff",
         },
       });
-      return { firstJobId: firstJob.id, secondJobId: secondJob.id };
+      const firstGeneration = await store.createGeneration({
+        profileId: ${encodedProfileId},
+        jdId: firstJob.id,
+        type: "resume",
+        content: "Tailored resume for the frontend platform role",
+      });
+      const secondGeneration = await store.createGeneration({
+        profileId: ${encodedProfileId},
+        jdId: secondJob.id,
+        type: "resume",
+        content: "Tailored resume for the financial systems role",
+      });
+      return {
+        firstJobId: firstJob.id,
+        firstGenerationId: firstGeneration.id,
+        secondJobId: secondJob.id,
+        secondGenerationId: secondGeneration.id,
+      };
     })`,
   );
 }
@@ -5513,8 +5536,12 @@ test("keeps parsed job details paired when switching saved jobs from the library
     await waitForTestId(client, sessionId, "textarea-resume");
     await clickTestId(client, sessionId, "link-library");
     await waitForTestId(client, sessionId, "button-new-profile");
-    await seedSourceRecords(client, sessionId);
-    const savedJobs = await seedJobSwitchScenario(client, sessionId);
+    const sourceRecords = await seedSourceRecords(client, sessionId);
+    const savedJobs = await seedJobSwitchScenario(
+      client,
+      sessionId,
+      sourceRecords.profileId,
+    );
     await waitForWorkspaceDraft(client, sessionId, {
       resumeText: "Alex Candidate\nFrontend Engineer\nTypeScript and React",
       jobDescriptionText: "",
@@ -5526,12 +5553,14 @@ test("keeps parsed job details paired when switching saved jobs from the library
       seniority,
       requiredKeywords,
       preferredKeywords,
+      generatedResume,
     }) => {
       await waitForTextareas(client, sessionId, {
         resume: "Alex Candidate\nFrontend Engineer\nTypeScript and React",
         jobDescription,
       });
       await waitForTestId(client, sessionId, "parsed-job-description");
+      await waitForTestId(client, sessionId, "textarea-generated-resume");
       assert.deepEqual(
         await evaluate(
           client,
@@ -5541,6 +5570,7 @@ test("keeps parsed job details paired when switching saved jobs from the library
             seniority: document.querySelector('[data-testid="input-jd-seniority"]')?.value ?? "",
             requiredKeywords: document.querySelector('[data-testid="textarea-jd-required-keywords"]')?.value ?? "",
             preferredKeywords: document.querySelector('[data-testid="textarea-jd-preferred-keywords"]')?.value ?? "",
+            generatedResume: document.querySelector('[data-testid="textarea-generated-resume"]')?.value ?? "",
           }))()`,
         ),
         {
@@ -5548,6 +5578,7 @@ test("keeps parsed job details paired when switching saved jobs from the library
           seniority,
           requiredKeywords,
           preferredKeywords,
+          generatedResume,
         },
       );
     };
@@ -5579,6 +5610,7 @@ test("keeps parsed job details paired when switching saved jobs from the library
       seniority: "Senior",
       requiredKeywords: "TypeScript, React",
       preferredKeywords: "GraphQL",
+      generatedResume: "Tailored resume for the frontend platform role",
     });
 
     await clickTestId(client, sessionId, "link-library");
@@ -5604,6 +5636,7 @@ test("keeps parsed job details paired when switching saved jobs from the library
       seniority: "Staff",
       requiredKeywords: "Go, PostgreSQL",
       preferredKeywords: "Kafka",
+      generatedResume: "Tailored resume for the financial systems role",
     });
 
     await reloadPage(client, sessionId);
@@ -5613,6 +5646,7 @@ test("keeps parsed job details paired when switching saved jobs from the library
       seniority: "Staff",
       requiredKeywords: "Go, PostgreSQL",
       preferredKeywords: "Kafka",
+      generatedResume: "Tailored resume for the financial systems role",
     });
   } finally {
     await client?.close();
@@ -5662,8 +5696,12 @@ test("recovers saved-job selection after a storage failure without losing select
     await waitForTestId(client, sessionId, "textarea-resume");
     await clickTestId(client, sessionId, "link-library");
     await waitForTestId(client, sessionId, "button-new-profile");
-    await seedSourceRecords(client, sessionId);
-    const savedJobs = await seedJobSwitchScenario(client, sessionId);
+    const sourceRecords = await seedSourceRecords(client, sessionId);
+    const savedJobs = await seedJobSwitchScenario(
+      client,
+      sessionId,
+      sourceRecords.profileId,
+    );
     await waitForWorkspaceDraft(client, sessionId, {
       resumeText: "Alex Candidate\nFrontend Engineer\nTypeScript and React",
       jobDescriptionText: "",
