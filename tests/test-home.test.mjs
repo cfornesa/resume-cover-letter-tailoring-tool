@@ -16,6 +16,7 @@ import { describe, test } from "node:test";
 import { PROVIDER_FIXTURE_OPERATIONS } from "../artifacts/api-server/src/routes/provider-fixture.ts";
 
 const TEST_API_KEY = "test-provider-key";
+const SECOND_TEST_API_KEY = "second-test-provider-key";
 const RAW_UPSTREAM_PAYLOAD = "raw-upstream-provider-payload";
 const INVALID_PROVIDER_RESPONSE_DETAIL =
   "private-invalid-provider-fixture-response";
@@ -8564,6 +8565,238 @@ test("closes provider-gated actions after reset and reload", async () => {
       ),
       false,
       "browser diagnostics must not expose provider keys or source text",
+    );
+  } finally {
+    await client?.close();
+    await stopProcess(browser);
+    await stopProcess(appProcess);
+    await rm(browserProfile, {
+      recursive: true,
+      force: true,
+      maxRetries: 10,
+      retryDelay: 100,
+    });
+  }
+});
+
+test("keeps provider settings isolated between open tabs while sharing drafts", async () => {
+  const appPort = await getFreePort();
+  const appProcess = spawn(
+    "pnpm",
+    ["--filter", "@workspace/resume-tailoring", "run", "dev"],
+    {
+      env: {
+        ...process.env,
+        BASE_PATH: "/",
+        PORT: String(appPort),
+        NODE_ENV: "test",
+      },
+      detached: true,
+      stdio: "ignore",
+    },
+  );
+  const browserProfile = await mkdtemp(
+    join(tmpdir(), "provider-tab-isolation-browser-"),
+  );
+  let browser;
+  let client;
+  let firstSessionId;
+  let secondSessionId;
+  const consoleMessages = [];
+  const privateResume = `Alex Candidate\nFrontend Engineer\n${PRIVATE_BROWSER_INPUT}`;
+
+  const readProviderGateState = (sessionId) =>
+    evaluate(
+      client,
+      sessionId,
+      `(() => {
+        const setupNotice = document.querySelector(
+          '[data-testid="provider-setup-notice"]',
+        );
+        return {
+          setupNotice: setupNotice?.textContent?.replace(/\\s+/g, " ").trim() ?? null,
+        };
+      })()`,
+    );
+
+  const assertProviderGate = async (sessionId, ready) => {
+    const state = await readProviderGateState(sessionId);
+    if (ready) {
+      assert.equal(state.setupNotice, null);
+    } else {
+      assert.equal(
+        state.setupNotice,
+        "Provider setup is required before parsing a role, generating drafts, or checking ATS fit.Open Settings",
+      );
+    }
+  };
+
+  const readVisibleFeedback = (sessionId) =>
+    evaluate(
+      client,
+      sessionId,
+      `Array.from(document.querySelectorAll('[role="alert"], [role="status"]'))
+        .map((element) => element.textContent ?? "")
+        .join("\\n")`,
+    );
+
+  try {
+    const appUrl = `http://127.0.0.1:${appPort}/`;
+    await waitForHttp(appUrl);
+    ({
+      browser,
+      client,
+      sessionId: firstSessionId,
+    } = await launchBrowser(appUrl, browserProfile));
+    client.listeners.set(
+      "Runtime.consoleAPICalled",
+      new Set([
+        (message) => {
+          if (
+            message.sessionId !== firstSessionId &&
+            message.sessionId !== secondSessionId
+          ) {
+            return;
+          }
+          consoleMessages.push(
+            (message.params.args ?? [])
+              .map((argument) => argument.value ?? argument.description ?? "")
+              .join(" "),
+          );
+        },
+      ]),
+    );
+
+    await seedSourceRecords(client, firstSessionId);
+    await reloadPage(client, firstSessionId);
+    await waitForTestId(client, firstSessionId, "select-active-profile");
+    await setTextarea(client, firstSessionId, "textarea-resume", privateResume);
+    await clickTestId(client, firstSessionId, "button-save-resume");
+    await waitForTestIdText(
+      client,
+      firstSessionId,
+      "resume-feedback",
+      "Resume saved locally",
+    );
+
+    ({ sessionId: secondSessionId } = await openBrowserTab(client, appUrl));
+    await waitForTestId(client, secondSessionId, "select-active-profile");
+    await waitForTextareas(client, secondSessionId, {
+      resume: privateResume,
+      jobDescription: "",
+    });
+    await assertProviderGate(firstSessionId, false);
+    await assertProviderGate(secondSessionId, false);
+
+    // A save in the first tab opens only its provider gate. The second tab
+    // still sees the shared draft, but must not inherit the transient key.
+    await clickTestId(client, firstSessionId, "link-settings");
+    await waitForTestId(client, firstSessionId, "input-api-key");
+    await setControlValue(
+      client,
+      firstSessionId,
+      "input-api-key",
+      TEST_API_KEY,
+    );
+    await clickTestId(client, firstSessionId, "button-save-settings");
+    await waitForPageText(client, firstSessionId, "Provider settings saved");
+    await clickTestId(client, firstSessionId, "link-back-workspace");
+    await waitForTestId(client, firstSessionId, "button-parse-job-description");
+    await assertProviderGate(firstSessionId, true);
+    await assertProviderGate(secondSessionId, false);
+
+    // The second tab can establish different transient access without
+    // changing the first tab's active provider gate.
+    await clickTestId(client, secondSessionId, "link-settings");
+    await waitForTestId(client, secondSessionId, "input-api-key");
+    await setSelectValue(
+      client,
+      secondSessionId,
+      "select-provider",
+      "anthropic",
+    );
+    await setControlValue(
+      client,
+      secondSessionId,
+      "input-api-key",
+      SECOND_TEST_API_KEY,
+    );
+    await clickTestId(client, secondSessionId, "button-save-settings");
+    await waitForPageText(client, secondSessionId, "Provider settings saved");
+    await clickTestId(client, secondSessionId, "link-back-workspace");
+    await waitForTestId(client, secondSessionId, "button-parse-job-description");
+    await assertProviderGate(firstSessionId, true);
+    await assertProviderGate(secondSessionId, true);
+
+    // Resetting the first tab must not revoke access held by the second tab.
+    await clickTestId(client, firstSessionId, "link-settings");
+    await waitForTestId(client, firstSessionId, "button-reset-settings");
+    await clickTestId(client, firstSessionId, "button-reset-settings");
+    await waitForPageText(client, firstSessionId, "Provider settings reset");
+    await clickTestId(client, firstSessionId, "link-back-workspace");
+    await waitForTestId(client, firstSessionId, "provider-setup-notice");
+    await assertProviderGate(firstSessionId, false);
+    await assertProviderGate(secondSessionId, true);
+
+    // Reconnect the first tab, then reset the second one to cover both
+    // directions while the other tab remains connected.
+    await clickTestId(client, firstSessionId, "link-settings");
+    await waitForTestId(client, firstSessionId, "input-api-key");
+    await setControlValue(
+      client,
+      firstSessionId,
+      "input-api-key",
+      TEST_API_KEY,
+    );
+    await clickTestId(client, firstSessionId, "button-save-settings");
+    await waitForPageText(client, firstSessionId, "Provider settings saved");
+    await clickTestId(client, firstSessionId, "link-back-workspace");
+    await waitForTestId(client, firstSessionId, "button-parse-job-description");
+    await assertProviderGate(firstSessionId, true);
+
+    await clickTestId(client, secondSessionId, "link-settings");
+    await waitForTestId(client, secondSessionId, "button-reset-settings");
+    await clickTestId(client, secondSessionId, "button-reset-settings");
+    await waitForPageText(client, secondSessionId, "Provider settings reset");
+    await clickTestId(client, secondSessionId, "link-back-workspace");
+    await waitForTestId(client, secondSessionId, "provider-setup-notice");
+    await assertProviderGate(firstSessionId, true);
+    await assertProviderGate(secondSessionId, false);
+
+    // Provider changes must not clear or expose the shared local resume draft.
+    assert.deepEqual(await readTextareas(client, firstSessionId), {
+      resume: privateResume,
+      jobDescription: "",
+    });
+    assert.deepEqual(await readTextareas(client, secondSessionId), {
+      resume: privateResume,
+      jobDescription: "",
+    });
+
+    for (const sessionId of [firstSessionId, secondSessionId]) {
+      const feedback = await readVisibleFeedback(sessionId);
+      assert.doesNotMatch(
+        feedback,
+        new RegExp(
+          `${TEST_API_KEY}|${SECOND_TEST_API_KEY}|${PRIVATE_BROWSER_INPUT}`,
+        ),
+        "visible feedback must not expose provider keys or private source text",
+      );
+      const pageMarkup = await readPageMarkup(client, sessionId);
+      assert.doesNotMatch(
+        pageMarkup,
+        new RegExp(`${TEST_API_KEY}|${SECOND_TEST_API_KEY}`),
+        "rendered markup must not expose provider keys",
+      );
+    }
+    assert.equal(
+      consoleMessages.some((message) =>
+        new RegExp(
+          `${TEST_API_KEY}|${SECOND_TEST_API_KEY}|${PRIVATE_BROWSER_INPUT}`,
+        ).test(message),
+      ),
+      false,
+      "browser diagnostics must not expose provider keys or private source text",
     );
   } finally {
     await client?.close();
