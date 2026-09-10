@@ -11,6 +11,7 @@ export interface SettingsStorage {
   getItem(key: string): string | null;
   setItem(key: string, value: string): void;
   removeItem(key: string): void;
+  subscribe?(listener: () => void): () => void;
 }
 
 export type ProviderSettingsForm = Omit<ProviderSettings, "apiKey"> & {
@@ -126,6 +127,19 @@ function browserStorage(): SettingsStorage | undefined {
       removeItem(key) {
         metadataStorage.removeItem(key);
         if (key === PROVIDER_SETTINGS_STORAGE_KEY) keyStorage.removeItem(secretsKey);
+      },
+      subscribe(listener) {
+        const handleStorage = (event: StorageEvent) => {
+          if (
+            event.storageArea !== metadataStorage ||
+            (event.key !== null && event.key !== PROVIDER_SETTINGS_STORAGE_KEY)
+          ) {
+            return;
+          }
+          listener();
+        };
+        window.addEventListener("storage", handleStorage);
+        return () => window.removeEventListener("storage", handleStorage);
       },
     };
   } catch {
@@ -273,6 +287,10 @@ export function createProviderSettingsStore(
     const snapshot = load();
     for (const listener of listeners) listener(snapshot);
   };
+  storage?.subscribe?.(() => {
+    persisted = readPersistedSettings(storage);
+    notify();
+  });
   const persist = () => {
     try {
       storage?.setItem(

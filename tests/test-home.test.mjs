@@ -13204,6 +13204,209 @@ test("restores saved provider profiles after reload without sharing tab keys", a
   }
 });
 
+test("refreshes saved provider profiles in an already-open tab without sharing keys", async () => {
+  const appPort = await getFreePort();
+  const appProcess = spawn(
+    "pnpm",
+    ["--filter", "@workspace/resume-tailoring", "run", "dev"],
+    {
+      env: {
+        ...process.env,
+        BASE_PATH: "/",
+        PORT: String(appPort),
+        NODE_ENV: "test",
+      },
+      detached: true,
+      stdio: "ignore",
+    },
+  );
+  const browserProfile = await mkdtemp(
+    join(tmpdir(), "provider-profile-cross-tab-browser-"),
+  );
+  let browser;
+  let client;
+  let firstSessionId;
+  let secondSessionId;
+
+  try {
+    const appUrl = `http://127.0.0.1:${appPort}/`;
+    await waitForHttp(appUrl);
+    ({ browser, client, sessionId: firstSessionId } = await launchBrowser(
+      appUrl,
+      browserProfile,
+    ));
+
+    await waitForTestId(client, firstSessionId, "link-settings");
+    await clickTestId(client, firstSessionId, "link-settings");
+    await waitForTestId(client, firstSessionId, "input-provider-profile-name");
+    await setControlValue(
+      client,
+      firstSessionId,
+      "input-provider-profile-name",
+      "Primary profile",
+    );
+    await setControlValue(
+      client,
+      firstSessionId,
+      "input-api-key-v2",
+      TEST_API_KEY,
+    );
+    await clickTestId(client, firstSessionId, "button-save-settings");
+    await waitForPageText(client, firstSessionId, "AI profile saved");
+
+    ({ sessionId: secondSessionId } = await openBrowserTab(client, appUrl));
+    await waitForTestId(client, secondSessionId, "link-settings");
+    await clickTestId(client, secondSessionId, "link-settings");
+    await waitForPageText(client, secondSessionId, "Primary profile");
+    await waitForPageText(client, secondSessionId, "openai · No key saved");
+    assert.equal(
+      await evaluate(
+        client,
+        secondSessionId,
+        `document.querySelector('[data-testid="input-api-key-v2"]')?.value`,
+      ),
+      "",
+      "an existing tab must not receive another tab's provider key",
+    );
+
+    // Add a profile in the first tab. The second tab stays on the settings
+    // route and must receive the metadata change through the storage event.
+    await clickTestId(client, firstSessionId, "button-new-provider-profile");
+    await setControlValue(
+      client,
+      firstSessionId,
+      "input-provider-profile-name",
+      "Secondary profile",
+    );
+    await setSelectValue(
+      client,
+      firstSessionId,
+      "select-provider-v2",
+      "anthropic",
+    );
+    await setControlValue(
+      client,
+      firstSessionId,
+      "input-api-key-v2",
+      SECOND_TEST_API_KEY,
+    );
+    await clickTestId(client, firstSessionId, "button-save-settings");
+    await waitForPageText(client, firstSessionId, "AI profile saved");
+    await waitForPageText(client, secondSessionId, "Secondary profile");
+    await waitForPageText(client, secondSessionId, "anthropic · No key saved");
+    assert.equal(
+      await evaluate(
+        client,
+        secondSessionId,
+        `document.querySelector('[data-testid="input-api-key-v2"]')?.value`,
+      ),
+      "",
+      "metadata refreshes must not copy the first tab's new provider key",
+    );
+
+    // Rename the selected profile in the first tab. The open second tab must
+    // replace the old label without a route navigation or reload.
+    await setControlValue(
+      client,
+      firstSessionId,
+      "input-provider-profile-name",
+      "Renamed profile",
+    );
+    await clickTestId(client, firstSessionId, "button-save-settings");
+    await waitForPageText(client, firstSessionId, "AI profile updated");
+    await waitForPageText(client, secondSessionId, "Renamed profile");
+    assert.equal(
+      await evaluate(
+        client,
+        secondSessionId,
+        `document.body.textContent.includes("Secondary profile")`,
+      ),
+      false,
+      "the renamed profile's old metadata must disappear from the open tab",
+    );
+
+    const primaryProfileButton = await evaluate(
+      client,
+      firstSessionId,
+      `Array.from(document.querySelectorAll('[data-testid^="button-select-provider-profile-"]'))
+        .find((button) => button.textContent.includes("Primary profile"))
+        ?.getAttribute("data-testid")`,
+    );
+    assert.ok(primaryProfileButton);
+    await clickTestId(client, firstSessionId, primaryProfileButton);
+    await evaluate(
+      client,
+      secondSessionId,
+      `new Promise((resolve, reject) => {
+        const deadline = Date.now() + 5000;
+        const check = () => {
+          const button = Array.from(document.querySelectorAll('[data-testid^="button-select-provider-profile-"]'))
+            .find((candidate) => candidate.textContent.includes("Primary profile"));
+          if (button?.parentElement?.className.includes("border-primary/50")) {
+            resolve(true);
+            return;
+          }
+          if (Date.now() >= deadline) {
+            reject(new Error("Timed out waiting for the selected profile metadata to refresh."));
+            return;
+          }
+          setTimeout(check, 20);
+        };
+        check();
+      })`,
+    );
+
+    const renamedProfileDeleteButton = await evaluate(
+      client,
+      firstSessionId,
+      `Array.from(document.querySelectorAll('[data-testid^="button-delete-provider-profile-"]'))
+        .find((button) => button.parentElement?.textContent.includes("Renamed profile"))
+        ?.getAttribute("data-testid")`,
+    );
+    assert.ok(renamedProfileDeleteButton);
+    await clickTestId(client, firstSessionId, renamedProfileDeleteButton);
+    await waitForMissingTestId(client, firstSessionId, renamedProfileDeleteButton);
+    await waitForMissingTestId(
+      client,
+      secondSessionId,
+      renamedProfileDeleteButton,
+    );
+    await waitForPageText(client, secondSessionId, "Primary profile");
+    assert.equal(
+      await evaluate(
+        client,
+        secondSessionId,
+        `document.body.textContent.includes("Renamed profile")`,
+      ),
+      false,
+      "the deleted profile must disappear from the already-open tab",
+    );
+    assert.equal(
+      await evaluate(
+        client,
+        secondSessionId,
+        `Object.values(sessionStorage).join("\\n").includes(${JSON.stringify(
+          TEST_API_KEY,
+        )}) || Object.values(sessionStorage).join("\\n").includes(${JSON.stringify(
+          SECOND_TEST_API_KEY,
+        )})`,
+      ),
+      false,
+      "cross-tab metadata updates must not transfer provider keys",
+    );
+  } finally {
+    await client?.close();
+    await stopProcess(browser);
+    await stopProcess(appProcess);
+    await rm(browserProfile, {
+      recursive: true,
+      force: true,
+      maxRetries: 10,
+      retryDelay: 100,
+    });
+  }
+});
+
 test("restores the ATS report belonging to each saved generated draft", async () => {
   const appPort = await getFreePort();
   const appProcess = spawn(
