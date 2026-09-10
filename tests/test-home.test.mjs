@@ -8847,6 +8847,21 @@ test("searches mounted saved-library labels, source text, and legacy records", a
       "assigned",
       "reloading must preserve the Persona filter",
     );
+    await waitForTestId(
+      client,
+      sessionId,
+      `button-use-resume-${records.labeledResumeId}`,
+    );
+    await waitForMissingTestId(
+      client,
+      sessionId,
+      `button-use-resume-${records.unlabeledResumeId}`,
+    );
+    await waitForMissingTestId(
+      client,
+      sessionId,
+      `button-use-resume-${records.legacyResumeId}`,
+    );
     await clickTestId(client, sessionId, "button-clear-resumes-search");
     await waitForMissingTestId(client, sessionId, "button-clear-resumes-search");
     await clickTestId(client, sessionId, "library-tab-jobs");
@@ -8859,6 +8874,21 @@ test("searches mounted saved-library labels, source text, and legacy records", a
       ),
       "Platform role",
       "reloading must restore the saved job-description search",
+    );
+    await waitForTestId(
+      client,
+      sessionId,
+      `button-use-job-${records.labeledJobId}`,
+    );
+    await waitForMissingTestId(
+      client,
+      sessionId,
+      `button-use-job-${records.unlabeledJobId}`,
+    );
+    await waitForMissingTestId(
+      client,
+      sessionId,
+      `button-use-job-${records.legacyJobId}`,
     );
     await clickTestId(client, sessionId, "button-clear-jobs-search");
     await waitForMissingTestId(client, sessionId, "button-clear-jobs-search");
