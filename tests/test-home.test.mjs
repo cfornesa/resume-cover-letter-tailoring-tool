@@ -12758,6 +12758,252 @@ test("keeps provider settings isolated between open tabs while sharing drafts", 
   }
 });
 
+test("restores saved provider profiles after reload without sharing tab keys", async () => {
+  const appPort = await getFreePort();
+  const appProcess = spawn(
+    "pnpm",
+    ["--filter", "@workspace/resume-tailoring", "run", "dev"],
+    {
+      env: {
+        ...process.env,
+        BASE_PATH: "/",
+        PORT: String(appPort),
+        NODE_ENV: "test",
+      },
+      detached: true,
+      stdio: "ignore",
+    },
+  );
+  const browserProfile = await mkdtemp(
+    join(tmpdir(), "provider-profile-refresh-browser-"),
+  );
+  let browser;
+  let client;
+  let firstSessionId;
+  let secondSessionId;
+  const consoleMessages = [];
+  const profileName = "Refresh-safe OpenAI";
+
+  const readProviderProfileStorage = (sessionId) =>
+    evaluate(
+      client,
+      sessionId,
+      `(() => ({
+        url: location.href,
+        referrer: document.referrer,
+        historyState: JSON.stringify(history.state),
+        localStorage: Array.from({ length: localStorage.length }, (_, index) =>
+          localStorage.getItem(localStorage.key(index)) ?? ""
+        ).join("\\n"),
+        visibleText: document.body.textContent ?? "",
+        markup: document.documentElement.outerHTML,
+      }))()`,
+    );
+
+  try {
+    const appUrl = `http://127.0.0.1:${appPort}/`;
+    await waitForHttp(appUrl);
+    ({
+      browser,
+      client,
+      sessionId: firstSessionId,
+    } = await launchBrowser(appUrl, browserProfile));
+    client.listeners.set(
+      "Runtime.consoleAPICalled",
+      new Set([
+        (message) => {
+          if (
+            message.sessionId !== firstSessionId &&
+            message.sessionId !== secondSessionId
+          ) {
+            return;
+          }
+          consoleMessages.push(
+            (message.params.args ?? [])
+              .map((argument) => argument.value ?? argument.description ?? "")
+              .join(" "),
+          );
+        },
+      ]),
+    );
+
+    await waitForTestId(client, firstSessionId, "link-settings");
+    await clickTestId(client, firstSessionId, "link-settings");
+    await waitForTestId(client, firstSessionId, "input-provider-profile-name");
+    await setControlValue(
+      client,
+      firstSessionId,
+      "input-provider-profile-name",
+      profileName,
+    );
+    await setControlValue(
+      client,
+      firstSessionId,
+      "input-api-key",
+      TEST_API_KEY,
+    );
+    await clickTestId(client, firstSessionId, "button-save-settings");
+    await waitForPageText(
+      client,
+      firstSessionId,
+      "AI profile saved",
+    );
+
+    const storedBeforeReload = await readProviderProfileStorage(
+      firstSessionId,
+    );
+    assert.doesNotMatch(
+      storedBeforeReload.localStorage,
+      new RegExp(TEST_API_KEY),
+      "the provider key must not be written to localStorage",
+    );
+    assert.equal(
+      storedBeforeReload.url.includes(TEST_API_KEY),
+      false,
+      "the provider key must not enter the current URL",
+    );
+    assert.equal(
+      storedBeforeReload.referrer.includes(TEST_API_KEY),
+      false,
+      "the provider key must not enter the document referrer",
+    );
+    assert.doesNotMatch(
+      storedBeforeReload.historyState,
+      new RegExp(TEST_API_KEY),
+      "the provider key must not enter browser history state",
+    );
+    assert.doesNotMatch(
+      storedBeforeReload.visibleText,
+      new RegExp(TEST_API_KEY),
+      "the provider key must not appear in visible page text",
+    );
+    assert.doesNotMatch(
+      storedBeforeReload.markup,
+      new RegExp(TEST_API_KEY),
+      "the provider key must not appear in rendered markup",
+    );
+
+    // Return to the workspace before reloading so the helper can wait for the
+    // restored workspace, then revisit settings to inspect the saved profile.
+    await clickTestId(client, firstSessionId, "link-back-workspace");
+    await waitForTestId(client, firstSessionId, "textarea-resume");
+    await reloadPage(client, firstSessionId);
+    await clickTestId(client, firstSessionId, "link-settings");
+    await waitForPageText(client, firstSessionId, profileName);
+    await waitForPageText(client, firstSessionId, "openai · ••••••••");
+    assert.equal(
+      await evaluate(
+        client,
+        firstSessionId,
+        `document.querySelector('[data-testid="input-api-key"]')?.value`,
+      ),
+      "",
+      "the restored settings form must not place the key in the input",
+    );
+
+    await clickTestId(client, firstSessionId, "link-back-workspace");
+    await waitForTestId(client, firstSessionId, "textarea-job-description");
+    await setTextarea(
+      client,
+      firstSessionId,
+      "textarea-job-description",
+      "Senior platform engineer",
+    );
+    await waitForEnabledTestId(
+      client,
+      firstSessionId,
+      "button-parse-job-description",
+    );
+    await waitForMissingTestId(
+      client,
+      firstSessionId,
+      "provider-setup-notice",
+    );
+
+    ({ sessionId: secondSessionId } = await openBrowserTab(client, appUrl));
+    await waitForTestId(client, secondSessionId, "link-settings");
+    await clickTestId(client, secondSessionId, "link-settings");
+    await waitForPageText(client, secondSessionId, profileName);
+    await waitForPageText(client, secondSessionId, "openai · No key saved");
+    assert.equal(
+      await evaluate(
+        client,
+        secondSessionId,
+        `document.querySelector('[data-testid="input-api-key"]')?.value`,
+      ),
+      "",
+      "a new tab must not inherit the first tab's key",
+    );
+
+    await clickTestId(client, secondSessionId, "link-back-workspace");
+    await waitForTestId(client, secondSessionId, "provider-setup-notice");
+
+    // Supplying a key in the second tab should unlock only that tab's
+    // provider-backed controls.
+    await clickTestId(client, secondSessionId, "link-settings");
+    await waitForTestId(client, secondSessionId, "input-api-key");
+    await setControlValue(
+      client,
+      secondSessionId,
+      "input-api-key",
+      SECOND_TEST_API_KEY,
+    );
+    await clickTestId(client, secondSessionId, "button-save-settings");
+    await waitForPageText(
+      client,
+      secondSessionId,
+      "AI profile updated",
+    );
+    await clickTestId(client, secondSessionId, "link-back-workspace");
+    await waitForTestId(
+      client,
+      secondSessionId,
+      "button-parse-job-description",
+    );
+    await waitForMissingTestId(
+      client,
+      secondSessionId,
+      "provider-setup-notice",
+    );
+
+    for (const sessionId of [firstSessionId, secondSessionId]) {
+      const pageState = await readProviderProfileStorage(sessionId);
+      assert.doesNotMatch(
+        pageState.localStorage,
+        new RegExp(`${TEST_API_KEY}|${SECOND_TEST_API_KEY}`),
+        "provider keys must not appear in localStorage",
+      );
+      assert.doesNotMatch(
+        `${pageState.url}\n${pageState.referrer}\n${pageState.historyState}`,
+        new RegExp(`${TEST_API_KEY}|${SECOND_TEST_API_KEY}`),
+        "provider keys must not appear in browser-visible navigation state",
+      );
+      assert.doesNotMatch(
+        `${pageState.visibleText}\n${pageState.markup}`,
+        new RegExp(`${TEST_API_KEY}|${SECOND_TEST_API_KEY}`),
+        "provider keys must not appear in visible page content",
+      );
+    }
+    assert.equal(
+      consoleMessages.some((message) =>
+        new RegExp(`${TEST_API_KEY}|${SECOND_TEST_API_KEY}`).test(message),
+      ),
+      false,
+      "browser diagnostics must not expose provider keys",
+    );
+  } finally {
+    await client?.close();
+    await stopProcess(browser);
+    await stopProcess(appProcess);
+    await rm(browserProfile, {
+      recursive: true,
+      force: true,
+      maxRetries: 10,
+      retryDelay: 100,
+    });
+  }
+});
+
 test("restores the ATS report belonging to each saved generated draft", async () => {
   const appPort = await getFreePort();
   const appProcess = spawn(
