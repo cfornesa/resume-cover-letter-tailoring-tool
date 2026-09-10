@@ -758,7 +758,8 @@ function ConfirmDelete({
 export function LibraryPage() {
   const [tab, setTab] = useState<LibraryTab>('profiles');
   const [resumeFilter, setResumeFilter] = useState<ResumeFilter>(readResumeFilter);
-  const [sourceSearch, setSourceSearch] = useState('');
+  const [resumeSearch, setResumeSearch] = useState('');
+  const [jobSearch, setJobSearch] = useState('');
   const [profiles, setProfiles] = useState<Profile[]>([]);
   const [resumes, setResumes] = useState<Resume[]>([]);
   const [jobs, setJobs] = useState<JobDescription[]>([]);
@@ -786,7 +787,8 @@ export function LibraryPage() {
       ({ name: 'Unassigned Persona' } as Profile),
   }), [profiles]);
   const jobById = useMemo(() => new Map(jobs.map((job) => [job.id, job])), [jobs]);
-  const normalizedSourceSearch = sourceSearch.trim().toLocaleLowerCase();
+  const normalizedResumeSearch = resumeSearch.trim().toLocaleLowerCase();
+  const normalizedJobSearch = jobSearch.trim().toLocaleLowerCase();
   const filteredResumes = useMemo(
     () =>
       resumes.filter((resume) => {
@@ -796,22 +798,22 @@ export function LibraryPage() {
             ? Boolean(resume.profileId)
             : !resume.profileId);
         const matchesSearch =
-          !normalizedSourceSearch ||
+          !normalizedResumeSearch ||
           searchableText(resume.label, resume.rawText).includes(
-            normalizedSourceSearch,
+            normalizedResumeSearch,
           );
         return matchesPersona && matchesSearch;
       }),
-    [normalizedSourceSearch, resumes, resumeFilter],
+    [normalizedResumeSearch, resumes, resumeFilter],
   );
   const filteredJobs = useMemo(
     () =>
       jobs.filter(
         (job) =>
-          !normalizedSourceSearch ||
-          searchableText(job.label, job.jdText).includes(normalizedSourceSearch),
+          !normalizedJobSearch ||
+          searchableText(job.label, job.jdText).includes(normalizedJobSearch),
       ),
-    [jobs, normalizedSourceSearch],
+    [jobs, normalizedJobSearch],
   );
 
   useEffect(() => () => {
@@ -1191,7 +1193,9 @@ export function LibraryPage() {
     unassigned: resumes.filter((resume) => !resume.profileId).length,
   };
   const jobSelectionSaving = jobSelection?.status === 'saving';
-  const hasSourceSearch = normalizedSourceSearch.length > 0;
+  const activeSourceSearch = tab === 'resumes' ? resumeSearch : jobSearch;
+  const normalizedActiveSourceSearch = activeSourceSearch.trim().toLocaleLowerCase();
+  const hasSourceSearch = normalizedActiveSourceSearch.length > 0;
   const visibleRecordCount =
     tab === 'resumes'
       ? filteredResumes.length
@@ -1326,8 +1330,14 @@ export function LibraryPage() {
                   id="library-source-search"
                   data-testid={`input-${tab}-search`}
                   type="search"
-                  value={sourceSearch}
-                  onChange={(event) => setSourceSearch(event.target.value)}
+                  value={activeSourceSearch}
+                  onChange={(event) => {
+                    if (tab === 'resumes') {
+                      setResumeSearch(event.target.value);
+                    } else {
+                      setJobSearch(event.target.value);
+                    }
+                  }}
                   placeholder={sourceSearchPlaceholder}
                   className="library-input min-w-0 flex-1"
                 />
@@ -1335,7 +1345,13 @@ export function LibraryPage() {
                   <button
                     type="button"
                     data-testid={`button-clear-${tab}-search`}
-                    onClick={() => setSourceSearch('')}
+                    onClick={() => {
+                      if (tab === 'resumes') {
+                        setResumeSearch('');
+                      } else {
+                        setJobSearch('');
+                      }
+                    }}
                     className="library-button library-button-secondary shrink-0"
                   >
                     <X className="h-4 w-4" aria-hidden="true" /> Clear search
@@ -1372,7 +1388,7 @@ export function LibraryPage() {
                {visibleRecordCount === 0 && (
                 <div className="rounded-xl border border-dashed border-border p-8 text-center">
                   <p className="font-serif text-xl font-semibold">{hasSourceSearch && (tab === 'resumes' || tab === 'jobs') ? 'No matching sources.' : 'Nothing saved here yet.'}</p>
-                   <p className="mx-auto mt-2 max-w-md text-sm leading-6 text-muted-foreground">{hasSourceSearch && (tab === 'resumes' || tab === 'jobs') ? `No ${tab === 'resumes' ? 'saved resumes' : 'job descriptions'} match “${sourceSearch.trim()}”. Try another label or source-text search.` : tab === 'profiles' ? 'Create a profile once, then reuse its context for every role.' : tab === 'resumes' ? resumeFilter === 'assigned' ? 'No resumes have a Persona yet.' : resumeFilter === 'unassigned' ? 'All saved resumes have a Persona.' : 'Save source material with or without a Persona so it is ready when you need it.' : tab === 'jobs' ? 'Parsed job descriptions will appear here after you save a role from the workspace.' : 'Generated resumes and cover letters will appear here after a successful generation.'}</p>
+                   <p className="mx-auto mt-2 max-w-md text-sm leading-6 text-muted-foreground">{hasSourceSearch && (tab === 'resumes' || tab === 'jobs') ? `No ${tab === 'resumes' ? 'saved resumes' : 'job descriptions'} match “${activeSourceSearch.trim()}”. Try another label or source-text search.` : tab === 'profiles' ? 'Create a profile once, then reuse its context for every role.' : tab === 'resumes' ? resumeFilter === 'assigned' ? 'No resumes have a Persona yet.' : resumeFilter === 'unassigned' ? 'All saved resumes have a Persona.' : 'Save source material with or without a Persona so it is ready when you need it.' : tab === 'jobs' ? 'Parsed job descriptions will appear here after you save a role from the workspace.' : 'Generated resumes and cover letters will appear here after a successful generation.'}</p>
                 </div>
               )}
             </div>
