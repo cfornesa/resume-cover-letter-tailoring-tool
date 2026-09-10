@@ -404,6 +404,10 @@ export interface LocalStore {
     input: UpdateGenerationInput,
     options?: LibraryRecordSaveOptions,
   ): Promise<Generation>;
+  invalidateAtsReports(
+    profileId: string,
+    jdId: string,
+  ): Promise<Generation[]>;
   deleteGeneration(
     id: string,
     options?: LibraryRecordSaveOptions,
@@ -1425,6 +1429,25 @@ export function createLocalStore(options: LocalStoreOptions = {}): LocalStore {
     return generation;
   };
 
+  const invalidateAtsReports = async (
+    profileId: string,
+    jdId: string,
+  ): Promise<Generation[]> => {
+    const candidates = await listGenerations({ profileId, jdId });
+    const invalidated: Generation[] = [];
+    for (const candidate of candidates) {
+      if (!candidate.atsReport) continue;
+      invalidated.push(
+        await updateGeneration(
+          candidate.id,
+          { atsReport: undefined },
+          { expectedRecord: candidate },
+        ),
+      );
+    }
+    return invalidated;
+  };
+
   const deleteGeneration = async (
     id: string,
     options?: LibraryRecordSaveOptions,
@@ -1674,6 +1697,7 @@ export function createLocalStore(options: LocalStoreOptions = {}): LocalStore {
     getGeneration,
     listGenerations,
     updateGeneration,
+    invalidateAtsReports,
     deleteGeneration,
     restoreGeneration,
     getWorkspaceDraft,
@@ -1725,6 +1749,7 @@ export const {
   getGeneration,
   listGenerations,
   updateGeneration,
+  invalidateAtsReports,
   deleteGeneration,
   restoreGeneration,
   getWorkspaceDraft,

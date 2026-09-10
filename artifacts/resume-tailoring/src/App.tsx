@@ -55,6 +55,7 @@ import {
   getPendingAtsRecovery,
   getResume,
   getWorkspaceSnapshot,
+  invalidateAtsReports,
   listJobDescriptions,
   listGenerations,
   listProfiles,
@@ -2091,6 +2092,52 @@ function Home() {
       });
     }
   };
+  const invalidateAtsForSourceResumeChange = async () => {
+    if (!activeProfileId || !jobDescriptionId) return;
+
+    atsAttemptRef.current.resume += 1;
+    atsAttemptRef.current.coverLetter += 1;
+    atsAbortControllerRef.current.resume?.abort();
+    atsAbortControllerRef.current.coverLetter?.abort();
+    delete atsAbortControllerRef.current.resume;
+    delete atsAbortControllerRef.current.coverLetter;
+    setFixtureAtsPending({});
+
+    const invalidated = await invalidateAtsReports(
+      activeProfileId,
+      jobDescriptionId,
+    );
+    if (invalidated.length === 0) return;
+
+    const invalidatedById = new Map(
+      invalidated.map((generation) => [generation.id, generation]),
+    );
+    setGenerations((current) =>
+      current.map(
+        (generation) => invalidatedById.get(generation.id) ?? generation,
+      ),
+    );
+    for (const generation of invalidated) {
+      if (
+        generationBaselineRef.current[generation.type]?.id === generation.id
+      ) {
+        generationBaselineRef.current[generation.type] = generation;
+      }
+    }
+    setAtsFeedback((current) => {
+      const next = { ...current };
+      for (const generation of invalidated) {
+        next[generation.type] = {
+          kind: 'success',
+          message:
+            'Source resume changed. Run ATS analysis again for this draft.',
+        };
+      }
+      return next;
+    });
+    clearPendingAtsRecovery();
+    setPendingAtsRecovery(undefined);
+  };
   const savePastedResume = async () => {
     const parsed = ResumePasteInputSchema.safeParse({
       profileId: activeProfileId ?? '',
@@ -2117,6 +2164,8 @@ function Home() {
       rawText: parsed.data.rawText,
       source: 'paste' as const,
     };
+    const sourceResumeChanged =
+      Boolean(resumeId) && resumeInput.rawText !== savedResumeText;
     let savedResume:
       | Awaited<ReturnType<typeof createResume>>
       | undefined;
@@ -2139,6 +2188,9 @@ function Home() {
         setResume(record.rawText);
         setResumeId(record.id);
         setSavedResumeText(record.rawText);
+        if (sourceResumeChanged) {
+          await invalidateAtsForSourceResumeChange();
+        }
         setResumeFeedback({
           kind: 'success',
           message: 'Resume saved locally and linked to the active profile.',
@@ -2176,6 +2228,8 @@ function Home() {
       let savedResume:
         | Awaited<ReturnType<typeof createResume>>
         | undefined;
+      const sourceResumeChanged =
+        Boolean(resumeId) && imported.rawText !== savedResumeText;
       retry = {
         category: 'resume',
         label: 'Retry imported resume save',
@@ -2200,6 +2254,9 @@ function Home() {
           setResume(record.rawText);
           setResumeId(record.id);
           setSavedResumeText(record.rawText);
+          if (sourceResumeChanged) {
+            await invalidateAtsForSourceResumeChange();
+          }
           setResumeFeedback({
             kind: 'success',
             message: `${

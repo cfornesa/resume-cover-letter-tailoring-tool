@@ -13189,6 +13189,246 @@ test("keeps revised resume ATS scores cleared after a full reload", async () => 
   }
 });
 
+test("clears tailored ATS reports when the saved source resume changes", async () => {
+  const appPort = await getFreePort();
+  const appProcess = spawn(
+    "pnpm",
+    ["--filter", "@workspace/resume-tailoring", "run", "dev"],
+    {
+      env: {
+        ...process.env,
+        BASE_PATH: "/",
+        PORT: String(appPort),
+        NODE_ENV: "test",
+      },
+      detached: true,
+      stdio: "ignore",
+    },
+  );
+  const browserProfile = await mkdtemp(
+    join(tmpdir(), "source-resume-ats-revision-browser-"),
+  );
+  let browser;
+  let client;
+  let sessionId;
+
+  try {
+    await waitForHttp(`http://127.0.0.1:${appPort}/`);
+    ({ browser, client, sessionId } = await launchBrowser(
+      `http://127.0.0.1:${appPort}/`,
+      browserProfile,
+    ));
+    const sourceRecords = await seedSourceRecords(client, sessionId);
+    const generationRecords = await evaluate(
+      client,
+      sessionId,
+      `import("/src/lib/indexed-db.ts").then(async ({ createLocalStore }) => {
+        const store = createLocalStore();
+        const targetJob = await store.createJobDescription({
+          jdText: "Senior platform engineer for a reliable web product",
+          parsedResult: {
+            requiredKeywords: ["TypeScript", "React"],
+            preferredKeywords: ["GraphQL"],
+            industry: "Technology",
+            seniorityLevel: "Senior",
+          },
+        });
+        const unrelatedJob = await store.createJobDescription({
+          jdText: "Product designer improving a collaborative workspace",
+          parsedResult: {
+            requiredKeywords: ["Figma"],
+            preferredKeywords: ["Research"],
+            industry: "Design",
+            seniorityLevel: "Mid",
+          },
+        });
+        const targetResume = await store.createGeneration({
+          profileId: ${JSON.stringify(sourceRecords.profileId)},
+          jdId: targetJob.id,
+          type: "resume",
+          content: "Tailored resume based on the original source",
+          atsReport: {
+            matchScore: 61,
+            missingCritical: ["Safe critical source gap"],
+            missingPreferred: ["Safe preferred source gap"],
+            inferredIndustryGaps: ["Safe source industry gap"],
+          },
+        });
+        const targetCoverLetter = await store.createGeneration({
+          profileId: ${JSON.stringify(sourceRecords.profileId)},
+          jdId: targetJob.id,
+          type: "coverLetter",
+          content: "Cover letter based on the original source",
+          atsReport: {
+            matchScore: 62,
+            missingCritical: ["Safe cover source gap"],
+            missingPreferred: ["Safe cover preferred gap"],
+            inferredIndustryGaps: ["Safe cover industry gap"],
+          },
+        });
+        const unrelatedGeneration = await store.createGeneration({
+          profileId: ${JSON.stringify(sourceRecords.profileId)},
+          jdId: unrelatedJob.id,
+          type: "resume",
+          content: "Unrelated job tailored resume",
+          atsReport: {
+            matchScore: 94,
+            missingCritical: ["Safe unrelated critical gap"],
+            missingPreferred: ["Safe unrelated preferred gap"],
+            inferredIndustryGaps: ["Safe unrelated industry gap"],
+          },
+        });
+        await store.saveWorkspaceDraft({
+          profileId: ${JSON.stringify(sourceRecords.profileId)},
+          resumeId: ${JSON.stringify(sourceRecords.resumeId)},
+          jdId: targetJob.id,
+          resumeText: "Alex Candidate\\nFrontend Engineer\\nTypeScript and React",
+          jobDescriptionText: targetJob.jdText,
+        });
+        return {
+          targetResumeId: targetResume.id,
+          targetCoverLetterId: targetCoverLetter.id,
+          unrelatedGenerationId: unrelatedGeneration.id,
+          targetJobText: targetJob.jdText,
+        };
+      })`,
+    );
+
+    await reloadPage(client, sessionId);
+    await waitForTestId(client, sessionId, "textarea-generated-resume");
+    await waitForTestId(client, sessionId, "textarea-generated-coverLetter");
+    assert.equal(
+      await evaluate(
+        client,
+        sessionId,
+        `document.querySelector('[data-testid="ats-report"] [role="progressbar"]')?.getAttribute("aria-valuenow")`,
+      ),
+      "61",
+      "the tailored resume should initially restore its saved ATS score",
+    );
+
+    const revisedSourceResume =
+      "Alex Candidate\nFrontend Engineer\nTypeScript, React, and platform reliability";
+    await setTextarea(
+      client,
+      sessionId,
+      "textarea-resume",
+      revisedSourceResume,
+    );
+    await clickTestId(client, sessionId, "button-save-resume");
+    await waitForTestIdText(
+      client,
+      sessionId,
+      "resume-feedback",
+      "Resume saved locally",
+    );
+
+    const afterSave = await evaluate(
+      client,
+      sessionId,
+      `import("/src/lib/indexed-db.ts").then(async ({ createLocalStore }) =>
+        (await createLocalStore().listGenerations()).map(({ id, atsReport }) => ({
+          id,
+          report: atsReport?.matchScore ?? null,
+        }))
+      )`,
+    );
+    assert.equal(
+      afterSave.find(({ id }) => id === generationRecords.targetResumeId)?.report,
+      null,
+      "the saved tailored resume report must be removed after a source edit",
+    );
+    assert.equal(
+      afterSave.find(({ id }) => id === generationRecords.targetCoverLetterId)
+        ?.report,
+      null,
+      "the tailored cover-letter report must also be refreshed for the new source",
+    );
+    assert.equal(
+      afterSave.find(
+        ({ id }) => id === generationRecords.unrelatedGenerationId,
+      )?.report,
+      94,
+      "an unrelated job-description report must remain unchanged",
+    );
+
+    await reloadPage(client, sessionId, {
+      resumeText: revisedSourceResume,
+      jobDescriptionText: generationRecords.targetJobText,
+    });
+    await waitForTestId(client, sessionId, "textarea-generated-resume");
+    await waitForMissingTestId(client, sessionId, "ats-report");
+    assert.equal(
+      await evaluate(
+        client,
+        sessionId,
+        `import("/src/lib/indexed-db.ts").then(async ({ createLocalStore }) => {
+          const generations = await createLocalStore().listGenerations();
+          return generations.map(({ id, atsReport }) => ({
+            id,
+            report: atsReport?.matchScore ?? null,
+          }));
+        })`,
+      ).then((records) =>
+        records.find(({ id }) => id === generationRecords.unrelatedGenerationId)
+          ?.report,
+      ),
+      94,
+      "reload must preserve the unrelated job-description report",
+    );
+
+    await installProviderMock(client, sessionId);
+    await evaluate(
+      client,
+      sessionId,
+      `import("/src/lib/provider-settings.ts").then(({ providerSettingsStore }) => {
+        providerSettingsStore.save({
+          provider: "openai",
+          apiKey: ${JSON.stringify(TEST_API_KEY)},
+        });
+        return true;
+      })`,
+    );
+    await waitForEnabledTestId(
+      client,
+      sessionId,
+      "button-analyze-ats-resume",
+    );
+    await clickTestId(client, sessionId, "button-analyze-ats-resume");
+    await waitForTestIdText(
+      client,
+      sessionId,
+      "ats-feedback-resume",
+      "analysis saved",
+    );
+    assert.equal(
+      await evaluate(
+        client,
+        sessionId,
+        `document.querySelector('[data-testid="ats-report"] [role="progressbar"]')?.getAttribute("aria-valuenow")`,
+      ),
+      "87",
+      "fresh ATS analysis should produce a new report after the source edit",
+    );
+    const freshRequest = await evaluate(
+      client,
+      sessionId,
+      `window.__providerMock.requests.filter(({ operation }) => operation === "ats").at(-1)`,
+    );
+    assert.equal(freshRequest.body.generatedContent, "Tailored resume based on the original source");
+  } finally {
+    await client?.close();
+    await stopProcess(browser);
+    await stopProcess(appProcess);
+    await rm(browserProfile, {
+      recursive: true,
+      force: true,
+      maxRetries: 10,
+      retryDelay: 100,
+    });
+  }
+});
+
 test("keeps ATS reports paired when two tabs switch saved generations", async () => {
   const appPort = await getFreePort();
   const appProcess = spawn(
