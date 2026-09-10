@@ -273,6 +273,7 @@ function Home() {
   const parseAbortControllerRef = useRef<AbortController | undefined>(undefined);
   const providerReadyRef = useRef(false);
   const providerProfileIdRef = useRef<string | undefined>(undefined);
+  const providerRequestEpochRef = useRef(0);
   const generationAttemptRef = useRef<Record<GenerationType, number>>({
     resume: 0,
     coverLetter: 0,
@@ -337,25 +338,6 @@ function Home() {
   const providerReady =
     providerAccess.hasApiKey || providerAccess.fixtureEnabled;
 
-  useEffect(() => {
-    const refreshProviderAccess = () => {
-      const settings = providerSettingsStore.load();
-      setProviderAccess({
-        activeProfileId: settings.activeProfileId,
-        hasApiKey: settings.hasApiKey,
-        fixtureEnabled: Boolean(getProviderFixtureSettings()),
-      });
-    };
-    refreshProviderAccess();
-    const unsubscribeSettings = providerSettingsStore.subscribe(
-      refreshProviderAccess,
-    );
-    const unsubscribeFixture = subscribeProviderFixture(refreshProviderAccess);
-    return () => {
-      unsubscribeSettings();
-      unsubscribeFixture();
-    };
-  }, []);
   latestDraftRef.current = {
     profileId: activeProfileId,
     resumeId,
@@ -372,77 +354,70 @@ function Home() {
   const resumeAtsMutation = useCheckAts();
   const coverLetterAtsMutation = useCheckAts();
 
+  const revokeProviderRequests = () => {
+    providerRequestEpochRef.current += 1;
+    parseAttemptRef.current += 1;
+    parseAbortControllerRef.current?.abort();
+    parseAbortControllerRef.current = undefined;
+    generationAttemptRef.current.resume += 1;
+    generationAttemptRef.current.coverLetter += 1;
+    generationAbortControllerRef.current.resume?.abort();
+    generationAbortControllerRef.current.coverLetter?.abort();
+    delete generationAbortControllerRef.current.resume;
+    delete generationAbortControllerRef.current.coverLetter;
+    atsAttemptRef.current.resume += 1;
+    atsAttemptRef.current.coverLetter += 1;
+    atsAbortControllerRef.current.resume?.abort();
+    atsAbortControllerRef.current.coverLetter?.abort();
+    delete atsAbortControllerRef.current.resume;
+    delete atsAbortControllerRef.current.coverLetter;
+    resumeGenerationMutation.reset();
+    coverLetterGenerationMutation.reset();
+    resumeAtsMutation.reset();
+    coverLetterAtsMutation.reset();
+    setRealParsePending(false);
+    setFixtureParsePending(false);
+    setFixtureGenerationPending({});
+    setFixtureAtsPending({});
+    setJobDescriptionFeedback(undefined);
+    setGenerationFeedback({});
+    setAtsFeedback({});
+  };
+
   useEffect(() => {
-    const providerProfileChanged =
-      providerProfileIdRef.current !== undefined &&
-      providerProfileIdRef.current !== providerAccess.activeProfileId;
-    if (providerReadyRef.current && !providerReady) {
-      // Provider-backed feedback is only meaningful for the provider session
-      // that produced it. Keep local records and resume-save feedback intact,
-      // but invalidate any request that is still settling after access is
-      // revoked so a late response cannot recreate stale success feedback.
-      parseAttemptRef.current += 1;
-      parseAbortControllerRef.current?.abort();
-      parseAbortControllerRef.current = undefined;
-      generationAttemptRef.current.resume += 1;
-      generationAttemptRef.current.coverLetter += 1;
-      generationAbortControllerRef.current.resume?.abort();
-      generationAbortControllerRef.current.coverLetter?.abort();
-      delete generationAbortControllerRef.current.resume;
-      delete generationAbortControllerRef.current.coverLetter;
-      atsAttemptRef.current.resume += 1;
-      atsAttemptRef.current.coverLetter += 1;
-      atsAbortControllerRef.current.resume?.abort();
-      atsAbortControllerRef.current.coverLetter?.abort();
-      delete atsAbortControllerRef.current.resume;
-      delete atsAbortControllerRef.current.coverLetter;
-      resumeGenerationMutation.reset();
-      coverLetterGenerationMutation.reset();
-      resumeAtsMutation.reset();
-      coverLetterAtsMutation.reset();
-      setRealParsePending(false);
-      setFixtureParsePending(false);
-      setFixtureGenerationPending({});
-      setFixtureAtsPending({});
-      setJobDescriptionFeedback(undefined);
-      setGenerationFeedback({});
-      setAtsFeedback({});
-    }
-    if (providerProfileChanged) {
-      // A profile can be deleted in another tab and replaced by a different
-      // profile that still has access in this tab. The request must remain
-      // bound to the profile that started it, not just to the fact that some
-      // provider key is still available.
-      parseAttemptRef.current += 1;
-      parseAbortControllerRef.current?.abort();
-      parseAbortControllerRef.current = undefined;
-      generationAttemptRef.current.resume += 1;
-      generationAttemptRef.current.coverLetter += 1;
-      generationAbortControllerRef.current.resume?.abort();
-      generationAbortControllerRef.current.coverLetter?.abort();
-      delete generationAbortControllerRef.current.resume;
-      delete generationAbortControllerRef.current.coverLetter;
-      atsAttemptRef.current.resume += 1;
-      atsAttemptRef.current.coverLetter += 1;
-      atsAbortControllerRef.current.resume?.abort();
-      atsAbortControllerRef.current.coverLetter?.abort();
-      delete atsAbortControllerRef.current.resume;
-      delete atsAbortControllerRef.current.coverLetter;
-      resumeGenerationMutation.reset();
-      coverLetterGenerationMutation.reset();
-      resumeAtsMutation.reset();
-      coverLetterAtsMutation.reset();
-      setRealParsePending(false);
-      setFixtureParsePending(false);
-      setFixtureGenerationPending({});
-      setFixtureAtsPending({});
-      setJobDescriptionFeedback(undefined);
-      setGenerationFeedback({});
-      setAtsFeedback({});
-    }
-    providerReadyRef.current = providerReady;
-    providerProfileIdRef.current = providerAccess.activeProfileId;
-  }, [providerAccess.activeProfileId, providerReady]);
+    const refreshProviderAccess = () => {
+      const settings = providerSettingsStore.load();
+      const fixtureEnabled = Boolean(getProviderFixtureSettings());
+      const nextProviderReady = settings.hasApiKey || fixtureEnabled;
+      const providerProfileChanged =
+        providerProfileIdRef.current !== undefined &&
+        providerProfileIdRef.current !== settings.activeProfileId;
+      if (
+        (providerReadyRef.current && !nextProviderReady) ||
+        providerProfileChanged
+      ) {
+        // Revoke synchronously at the storage-event boundary. A late provider
+        // response can otherwise settle before React runs the next effect.
+        revokeProviderRequests();
+      }
+      providerReadyRef.current = nextProviderReady;
+      providerProfileIdRef.current = settings.activeProfileId;
+      setProviderAccess({
+        activeProfileId: settings.activeProfileId,
+        hasApiKey: settings.hasApiKey,
+        fixtureEnabled,
+      });
+    };
+    refreshProviderAccess();
+    const unsubscribeSettings = providerSettingsStore.subscribe(
+      refreshProviderAccess,
+    );
+    const unsubscribeFixture = subscribeProviderFixture(refreshProviderAccess);
+    return () => {
+      unsubscribeSettings();
+      unsubscribeFixture();
+    };
+  }, []);
 
   const retainStorageRecovery = (
     error: unknown,
@@ -1182,6 +1157,15 @@ function Home() {
 
     const attempt = parseAttemptRef.current + 1;
     parseAttemptRef.current = attempt;
+    const requestEpoch = providerRequestEpochRef.current;
+    const requestProfileId = providerSettingsStore.getActiveProfileId();
+    const providerRequestStillCurrent = () =>
+      requestEpoch === providerRequestEpochRef.current &&
+      (fixtureSettings
+        ? Boolean(getProviderFixtureSettings())
+        : providerSettingsStore.hasTransientProviderRequestAccess(
+            requestProfileId,
+          ));
     setJobDescriptionFeedback(undefined);
     const parseAbortController = new AbortController();
     parseAbortControllerRef.current = parseAbortController;
@@ -1200,13 +1184,18 @@ function Home() {
             parsedRequest.data as ParseJobDescriptionRequest,
             { signal: parseAbortController.signal },
           );
-      if (parseAttemptRef.current !== attempt) return;
+      if (
+        parseAttemptRef.current !== attempt ||
+        !providerRequestStillCurrent()
+      )
+        return;
 
       const normalizedResult = ParsedJobDescriptionSchema.parse(response);
       let savedJobDescription:
         | Awaited<ReturnType<typeof createJobDescription>>
         | undefined;
       const saveParsedJobDescription = async () => {
+        if (!providerRequestStillCurrent()) return;
         const saved = savedJobDescription
           ? await updateStoredJobDescription(savedJobDescription.id, {
               jdText: parsedRequest.data.jdText,
@@ -1223,6 +1212,7 @@ function Home() {
               });
         savedJobDescription = saved;
 
+        if (!providerRequestStillCurrent()) return;
         setJobDescription(saved.jdText);
         setJobDescriptionId(saved.id);
         setParsedJobDescription(saved.parsedResult);
@@ -1248,7 +1238,11 @@ function Home() {
       };
       await saveParsedJobDescription();
     } catch (caught) {
-      if (parseAttemptRef.current !== attempt) return;
+      if (
+        parseAttemptRef.current !== attempt ||
+        !providerRequestStillCurrent()
+      )
+        return;
       if (localSaveRetry) {
         retainStorageRecovery(caught, localSaveRetry);
         setJobDescriptionFeedback({
@@ -1407,6 +1401,10 @@ function Home() {
 
     const attempt = generationAttemptRef.current[type] + 1;
     generationAttemptRef.current[type] = attempt;
+    const requestEpoch = providerRequestEpochRef.current;
+    const providerRequestStillCurrent = () =>
+      requestEpoch === providerRequestEpochRef.current &&
+      providerSettingsStore.hasTransientProviderRequestAccess(profile.id);
     setGenerationFeedback((current) => {
       const next = { ...current };
       delete next[type];
@@ -1438,7 +1436,11 @@ function Home() {
         : await mutation.mutateAsync({
             data: parsedRequest.data as GenerateRequest,
           });
-      if (generationAttemptRef.current[type] !== attempt) return;
+      if (
+        generationAttemptRef.current[type] !== attempt ||
+        !providerRequestStillCurrent()
+      )
+        return;
       const normalized = GeneratedContentSchema.parse(response);
       if (normalized.type !== type) {
         throw new Error('The provider returned a different draft type.');
@@ -1447,6 +1449,11 @@ function Home() {
         | Awaited<ReturnType<typeof createGeneration>>
         | undefined;
       const saveGeneratedRecord = async () => {
+        if (
+          generationAttemptRef.current[type] !== attempt ||
+          !providerRequestStillCurrent()
+        )
+          return;
         const record =
           savedGeneration ??
           (await createGeneration({
@@ -1456,9 +1463,18 @@ function Home() {
             content: normalized.content,
           }));
         savedGeneration = record;
+        if (
+          generationAttemptRef.current[type] !== attempt ||
+          !providerRequestStillCurrent()
+        )
+          return;
         generationBaselineRef.current[type] = record;
         generationEditedRef.current[type] = false;
-        if (generationAttemptRef.current[type] !== attempt) return;
+        if (
+          generationAttemptRef.current[type] !== attempt ||
+          !providerRequestStillCurrent()
+        )
+          return;
         setGenerations((current) => [
           record,
           ...current.filter((item) => item.id !== record.id),
@@ -1488,7 +1504,11 @@ function Home() {
       };
       await saveGeneratedRecord();
     } catch (caught) {
-      if (generationAttemptRef.current[type] !== attempt) return;
+      if (
+        generationAttemptRef.current[type] !== attempt ||
+        !providerRequestStillCurrent()
+      )
+        return;
       if (localSaveRetry) {
         retainStorageRecovery(caught, localSaveRetry);
         setGenerationFeedback((current) => ({
@@ -1590,6 +1610,10 @@ function Home() {
 
     const attempt = atsAttemptRef.current[type] + 1;
     atsAttemptRef.current[type] = attempt;
+    const requestEpoch = providerRequestEpochRef.current;
+    const providerRequestStillCurrent = () =>
+      requestEpoch === providerRequestEpochRef.current &&
+      providerSettingsStore.hasTransientProviderRequestAccess(record.profileId);
     atsGenerationRef.current[type] = record;
     setAtsFeedback((current) => {
       const next = { ...current };
@@ -1621,16 +1645,29 @@ function Home() {
         : await mutation.mutateAsync({
             data: parsedRequest.data as AtsCheckRequest,
           });
-      if (atsAttemptRef.current[type] !== attempt) return;
+      if (
+        atsAttemptRef.current[type] !== attempt ||
+        !providerRequestStillCurrent()
+      )
+        return;
       const report = AtsReportSchema.parse(response);
       reportForRecovery = report;
       const saveAtsReport = async () => {
+        if (
+          atsAttemptRef.current[type] !== attempt ||
+          !providerRequestStillCurrent()
+        )
+          return;
         const saved = await updateGeneration(
           record.id,
           { atsReport: report },
           { expectedRecord: record },
         );
-        if (atsAttemptRef.current[type] !== attempt) return;
+        if (
+          atsAttemptRef.current[type] !== attempt ||
+          !providerRequestStillCurrent()
+        )
+          return;
         generationBaselineRef.current[type] = saved;
         setGenerations((current) =>
           current.map((item) => (item.id === saved.id ? saved : item)),
@@ -1653,7 +1690,11 @@ function Home() {
       };
       await saveAtsReport();
     } catch (caught) {
-      if (atsAttemptRef.current[type] !== attempt) return;
+      if (
+        atsAttemptRef.current[type] !== attempt ||
+        !providerRequestStillCurrent()
+      )
+        return;
       if (caught instanceof LibraryRecordNotFoundError) {
         if (pendingAtsRecoveryRef.current?.generationId === record.id) {
           clearPendingAtsRecovery();

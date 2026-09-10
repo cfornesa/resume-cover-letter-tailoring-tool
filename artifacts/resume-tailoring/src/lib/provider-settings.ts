@@ -56,6 +56,7 @@ export interface ProviderSettingsStore {
   deleteProfile(profileId: string): ProviderSettingsSnapshot;
   reset(): ProviderSettingsSnapshot;
   getTransientProviderRequestSettings(): ProviderSettings | undefined;
+  hasTransientProviderRequestAccess(profileId: string | undefined): boolean;
   subscribe(listener: (snapshot: ProviderSettingsSnapshot) => void): () => void;
 }
 
@@ -502,6 +503,13 @@ export function createProviderSettingsStore(
       ...(active.organization ? { organization: active.organization } : {}),
     };
   };
+  const hasTransientProviderRequestAccess = (profileId: string | undefined) => {
+    if (!profileId) return false;
+    const active = persisted.profiles.find(
+      (profile) => profile.id === profileId,
+    );
+    return Boolean(active?.apiKey && persisted.activeProfileId === profileId);
+  };
 
   return {
     load,
@@ -514,6 +522,7 @@ export function createProviderSettingsStore(
     deleteProfile,
     reset,
     getTransientProviderRequestSettings,
+    hasTransientProviderRequestAccess,
     subscribe(listener) {
       listeners.add(listener);
       return () => listeners.delete(listener);

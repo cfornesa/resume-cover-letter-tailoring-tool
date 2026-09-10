@@ -139,6 +139,8 @@ test("supports independent keys for the same provider and ignores malformed prof
   });
   store.select(first.activeProfileId!);
   assert.equal(store.getTransientProviderRequestSettings()?.apiKey, "work-key");
+  assert.equal(store.hasTransientProviderRequestAccess(first.activeProfileId), true);
+  assert.equal(store.hasTransientProviderRequestAccess(second.activeProfileId), false);
 
   storage.setItem(
     PROVIDER_SETTINGS_STORAGE_KEY,
@@ -150,6 +152,7 @@ test("supports independent keys for the same provider and ignores malformed prof
   const recovered = createProviderSettingsStore(storage);
   assert.equal(recovered.load().hasApiKey, false);
   assert.equal(recovered.load().profiles.length, 0);
+  assert.equal(recovered.hasTransientProviderRequestAccess("broken"), false);
 });
 
 test("notifies subscribers when transient provider access changes", () => {

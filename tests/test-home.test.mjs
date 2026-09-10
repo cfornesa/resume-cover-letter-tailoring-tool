@@ -14086,21 +14086,71 @@ test("revokes provider access in every open tab when browser data is cleared", a
       "the second tab must have provider-backed parsing enabled before the clear",
     );
 
-    await clickTestId(client, firstSessionId, "link-settings");
-    await clickTestId(client, secondSessionId, "link-settings");
-    await waitForPageText(client, firstSessionId, firstProfileName);
-    await waitForPageText(client, firstSessionId, secondProfileName);
-    await waitForPageText(client, secondSessionId, firstProfileName);
-    await waitForPageText(client, secondSessionId, secondProfileName);
+    // Hold a provider response in the first workspace tab. Clearing browser
+    // data from another open tab must revoke the request before its response
+    // is released, rather than merely disabling the visible controls.
+    await installProviderMock(client, firstSessionId);
+    await setProviderMockModes(client, firstSessionId, {
+      parseMode: "loading",
+    });
+    await clickTestId(client, firstSessionId, "button-parse-job-description");
+    await waitForTestIdText(
+      client,
+      firstSessionId,
+      "button-parse-job-description",
+      "Parsing…",
+    );
 
-    // Use a short-lived same-origin context to model browser-wide data
-    // clearing. The two application tabs must receive the clear event; the
-    // clearing context is closed so it cannot retain stale in-memory state.
-    const { sessionId: clearingSessionId, targetId: clearingTargetId } =
-      await openBrowserTab(client, appUrl);
+    const {
+      sessionId: clearingSessionId,
+      targetId: clearingTargetId,
+    } = await openBrowserTab(client, appUrl);
     await waitForTestId(client, clearingSessionId, "textarea-resume");
     await evaluate(client, clearingSessionId, `localStorage.clear(); true`);
     await client.send("Target.closeTarget", { targetId: clearingTargetId });
+    await waitForTestId(client, firstSessionId, "provider-setup-notice");
+    await waitForTestId(client, secondSessionId, "provider-setup-notice");
+
+    await releaseDelayedParse(client, firstSessionId);
+    const lateParseState = await evaluate(
+      client,
+      firstSessionId,
+      `new Promise((resolve) => setTimeout(async () => {
+        const { listJobDescriptions } = await import("/src/lib/indexed-db.ts");
+        resolve({
+          parsedVisible:
+            document.querySelector('[data-testid="parsed-job-description"]') !== null,
+          feedback: document.querySelector('[data-testid="job-description-feedback"]')?.textContent ?? null,
+          bodyText: document.body.textContent ?? "",
+          jobDescriptionCount: (await listJobDescriptions()).length,
+        });
+      }, 100))`,
+    );
+    assert.equal(
+      lateParseState.parsedVisible,
+      false,
+      "a late provider parse must not render stale parsed job details",
+    );
+    assert.equal(
+      lateParseState.feedback,
+      null,
+      "a late provider parse must not restore success or failure feedback",
+    );
+    assert.doesNotMatch(
+      lateParseState.bodyText,
+      /StaleKeyword|StalePreference|Stale Industry/,
+      "stale provider parse content must stay out of the workspace",
+    );
+    assert.equal(
+      lateParseState.jobDescriptionCount,
+      0,
+      "a late provider parse must not create a saved job description",
+    );
+
+    await clickTestId(client, firstSessionId, "link-settings");
+    await clickTestId(client, secondSessionId, "link-settings");
+    await waitForTestId(client, firstSessionId, "button-new-provider-profile");
+    await waitForTestId(client, secondSessionId, "button-new-provider-profile");
 
     for (const sessionId of [firstSessionId, secondSessionId]) {
       for (const profileId of firstStorageBeforeClear.profileIds) {
