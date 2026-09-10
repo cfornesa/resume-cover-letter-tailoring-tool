@@ -8231,11 +8231,13 @@ test("filters saved resumes by Persona assignment and remembers the choice", asy
         });
         const assigned = await store.createResume({
           profileId: profile.id,
-          rawText: "Assigned resume source",
+          label: "Assigned candidate resume",
+          rawText: "Assigned resume source for platform role",
           source: "paste",
         });
         const unassigned = await store.createResume({
-          rawText: "Unassigned resume source",
+          label: "Unassigned candidate resume",
+          rawText: "Unassigned resume source for platform role",
           source: "upload",
         });
         return { assignedId: assigned.id, unassignedId: unassigned.id };
@@ -8295,6 +8297,54 @@ test("filters saved resumes by Persona assignment and remembers the choice", asy
       `button-edit-resume-${records.unassignedId}`,
     );
 
+    await setControlValue(
+      client,
+      sessionId,
+      "input-resumes-search",
+      "platform role",
+    );
+    await waitForTestId(
+      client,
+      sessionId,
+      `button-use-resume-${records.assignedId}`,
+    );
+    await waitForMissingTestId(
+      client,
+      sessionId,
+      `button-use-resume-${records.unassignedId}`,
+    );
+    assert.equal(
+      await evaluate(
+        client,
+        sessionId,
+        `document.querySelector('[data-testid="select-resume-filter"]')?.value`,
+      ),
+      "assigned",
+      "searching must preserve the assigned Persona filter",
+    );
+
+    await clickTestId(client, sessionId, "button-clear-resumes-search");
+    await waitForMissingTestId(client, sessionId, "button-clear-resumes-search");
+    await waitForTestId(
+      client,
+      sessionId,
+      `button-use-resume-${records.assignedId}`,
+    );
+    await waitForMissingTestId(
+      client,
+      sessionId,
+      `button-use-resume-${records.unassignedId}`,
+    );
+    assert.equal(
+      await evaluate(
+        client,
+        sessionId,
+        `document.querySelector('[data-testid="select-resume-filter"]')?.value`,
+      ),
+      "assigned",
+      "clearing the search must keep the assigned Persona filter",
+    );
+
     await clickTestId(client, sessionId, "link-back-workspace");
     await waitForTestId(client, sessionId, "select-active-profile");
     await clickTestId(client, sessionId, "link-library");
@@ -8347,6 +8397,54 @@ test("filters saved resumes by Persona assignment and remembers the choice", asy
       client,
       sessionId,
       `button-edit-resume-${records.assignedId}`,
+    );
+
+    await setControlValue(
+      client,
+      sessionId,
+      "input-resumes-search",
+      "platform role",
+    );
+    await waitForTestId(
+      client,
+      sessionId,
+      `button-use-resume-${records.unassignedId}`,
+    );
+    await waitForMissingTestId(
+      client,
+      sessionId,
+      `button-use-resume-${records.assignedId}`,
+    );
+    assert.equal(
+      await evaluate(
+        client,
+        sessionId,
+        `document.querySelector('[data-testid="select-resume-filter"]')?.value`,
+      ),
+      "unassigned",
+      "searching must preserve the unassigned Persona filter",
+    );
+
+    await clickTestId(client, sessionId, "button-clear-resumes-search");
+    await waitForMissingTestId(client, sessionId, "button-clear-resumes-search");
+    await waitForTestId(
+      client,
+      sessionId,
+      `button-use-resume-${records.unassignedId}`,
+    );
+    await waitForMissingTestId(
+      client,
+      sessionId,
+      `button-use-resume-${records.assignedId}`,
+    );
+    assert.equal(
+      await evaluate(
+        client,
+        sessionId,
+        `document.querySelector('[data-testid="select-resume-filter"]')?.value`,
+      ),
+      "unassigned",
+      "clearing the search must keep the unassigned Persona filter",
     );
   } finally {
     await client?.close();
