@@ -136,6 +136,44 @@ function browserStorage(): SettingsStorage | undefined {
           ) {
             return;
           }
+          if (
+            event.key === null ||
+            event.key === PROVIDER_SETTINGS_STORAGE_KEY
+          ) {
+            try {
+              if (event.key === null || event.newValue === null) {
+                keyStorage.removeItem(secretsKey);
+              } else {
+                const parsed = JSON.parse(event.newValue) as {
+                  profiles?: Array<Record<string, unknown>>;
+                };
+                if (!Array.isArray(parsed.profiles)) {
+                  keyStorage.removeItem(secretsKey);
+                  listener();
+                  return;
+                }
+                const profileIds = new Set(
+                  parsed.profiles
+                    .map((profile) => profile.id)
+                    .filter(
+                      (profileId): profileId is string =>
+                        typeof profileId === "string",
+                    ),
+                );
+                const secrets = JSON.parse(
+                  keyStorage.getItem(secretsKey) ?? "{}",
+                ) as Record<string, unknown>;
+                const retainedSecrets = Object.fromEntries(
+                  Object.entries(secrets).filter(([profileId]) =>
+                    profileIds.has(profileId),
+                  ),
+                );
+                keyStorage.setItem(secretsKey, JSON.stringify(retainedSecrets));
+              }
+            } catch {
+              // Keep an unreadable browser event from blocking settings recovery.
+            }
+          }
           listener();
         };
         window.addEventListener("storage", handleStorage);

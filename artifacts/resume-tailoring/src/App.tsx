@@ -4193,7 +4193,21 @@ function SettingsPageV2() {
 
   useEffect(() => providerSettingsStore.subscribe((next) => {
     setSavedSettings(next);
-    setEditingId(next.activeProfileId);
+    setEditingId((currentEditingId) => {
+      const nextEditingId = next.activeProfileId;
+      if (currentEditingId !== nextEditingId) {
+        const profile = next.profiles.find((candidate) => candidate.id === nextEditingId);
+        setForm({
+          provider: profile?.provider ?? 'openai',
+          apiKey: '',
+          name: profile?.name ?? '',
+          ...(profile?.baseUrl ? { baseUrl: profile.baseUrl } : {}),
+          ...(profile?.model ? { model: profile.model } : {}),
+          ...(profile?.organization ? { organization: profile.organization } : {}),
+        });
+      }
+      return nextEditingId;
+    });
   }), []);
 
   const updateField = <Key extends keyof ProviderSettingsForm>(

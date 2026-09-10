@@ -12875,7 +12875,8 @@ test("keeps provider settings isolated between open tabs while sharing drafts", 
     await assertProviderGate(firstSessionId, true);
     await assertProviderGate(secondSessionId, true);
 
-    // Resetting the first tab must not revoke access held by the second tab.
+    // Resetting the first tab removes the shared profiles, so the second tab
+    // must not keep silently usable provider access.
     await clickTestId(client, firstSessionId, "link-settings");
     await waitForTestId(client, firstSessionId, "button-reset-settings");
     await clickTestId(client, firstSessionId, "button-reset-settings");
@@ -12883,10 +12884,11 @@ test("keeps provider settings isolated between open tabs while sharing drafts", 
     await clickTestId(client, firstSessionId, "link-back-workspace");
     await waitForTestId(client, firstSessionId, "provider-setup-notice");
     await assertProviderGate(firstSessionId, false);
-    await assertProviderGate(secondSessionId, true);
+    await waitForTestId(client, secondSessionId, "provider-setup-notice");
+    await assertProviderGate(secondSessionId, false);
 
     // Reconnect the first tab, then reset the second one to cover both
-    // directions while the other tab remains connected.
+    // directions while confirming the other tab is also revoked.
     await clickTestId(client, firstSessionId, "link-settings");
     await waitForTestId(client, firstSessionId, "input-api-key");
     await setControlValue(
@@ -12907,7 +12909,8 @@ test("keeps provider settings isolated between open tabs while sharing drafts", 
     await waitForPageText(client, secondSessionId, "Provider settings reset");
     await clickTestId(client, secondSessionId, "link-back-workspace");
     await waitForTestId(client, secondSessionId, "provider-setup-notice");
-    await assertProviderGate(firstSessionId, true);
+    await waitForTestId(client, firstSessionId, "provider-setup-notice");
+    await assertProviderGate(firstSessionId, false);
     await assertProviderGate(secondSessionId, false);
 
     // Provider changes must not clear or expose the shared local resume draft.
@@ -13325,15 +13328,23 @@ test("refreshes saved provider profiles in an already-open tab without sharing k
       "the renamed profile's old metadata must disappear from the open tab",
     );
 
-    const primaryProfileButton = await evaluate(
+    const renamedProfileButton = await evaluate(
       client,
-      firstSessionId,
+      secondSessionId,
       `Array.from(document.querySelectorAll('[data-testid^="button-select-provider-profile-"]'))
-        .find((button) => button.textContent.includes("Primary profile"))
+        .find((button) => button.textContent.includes("Renamed profile"))
         ?.getAttribute("data-testid")`,
     );
-    assert.ok(primaryProfileButton);
-    await clickTestId(client, firstSessionId, primaryProfileButton);
+    assert.ok(renamedProfileButton);
+    await clickTestId(client, secondSessionId, renamedProfileButton);
+    await setControlValue(
+      client,
+      secondSessionId,
+      "input-api-key-v2",
+      SECOND_TEST_API_KEY,
+    );
+    await clickTestId(client, secondSessionId, "button-save-settings");
+    await waitForPageText(client, secondSessionId, "AI profile updated");
     await evaluate(
       client,
       secondSessionId,
@@ -13341,7 +13352,7 @@ test("refreshes saved provider profiles in an already-open tab without sharing k
         const deadline = Date.now() + 5000;
         const check = () => {
           const button = Array.from(document.querySelectorAll('[data-testid^="button-select-provider-profile-"]'))
-            .find((candidate) => candidate.textContent.includes("Primary profile"));
+            .find((candidate) => candidate.textContent.includes("Renamed profile"));
           if (button?.parentElement?.className.includes("border-primary/50")) {
             resolve(true);
             return;
@@ -13381,6 +13392,8 @@ test("refreshes saved provider profiles in an already-open tab without sharing k
       false,
       "the deleted profile must disappear from the already-open tab",
     );
+    await clickTestId(client, secondSessionId, "link-back-workspace");
+    await waitForTestId(client, secondSessionId, "provider-setup-notice");
     assert.equal(
       await evaluate(
         client,
