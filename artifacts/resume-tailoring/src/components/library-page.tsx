@@ -113,7 +113,8 @@ type JobSelectionState = {
 };
 
 type ResumeWorkspaceSyncState = {
-  resume: Resume;
+  resumeId: string;
+  profileId?: string;
   status: 'retrying' | 'error';
   error?: string;
 };
@@ -904,11 +905,14 @@ export function LibraryPage() {
     setJobForm(job);
   };
 
-  const syncSavedResumeToWorkspace = async (saved: Resume) => {
+  const syncSavedResumeToWorkspace = async (
+    resumeId: string,
+    profileId?: string,
+  ) => {
     const draft = await getWorkspaceDraft();
-    if (draft?.resumeId !== saved.id) return false;
+    if (draft?.resumeId !== resumeId) return false;
     const savedDraft = await saveWorkspaceDraft({
-      profileId: saved.profileId ?? null,
+      profileId: profileId ?? null,
     });
     setActiveDraft(savedDraft);
     return true;
@@ -929,22 +933,24 @@ export function LibraryPage() {
   };
 
   const handleSavedResume = async (saved: Resume) => {
-    if (activeDraft.resumeId === saved.id) {
-      try {
-        await syncSavedResumeToWorkspace(saved);
+    try {
+      const draft = await getWorkspaceDraft();
+      if (draft?.resumeId === saved.id) {
+        await syncSavedResumeToWorkspace(saved.id, saved.profileId);
         setResumeWorkspaceSync(undefined);
-      } catch (caught) {
-        setResumeWorkspaceSync({
-          resume: saved,
-          status: 'error',
-          error:
-            caught instanceof Error
-              ? caught.message
-              : 'The workspace Persona could not be updated. Try again.',
-        });
+      } else {
+        setResumeWorkspaceSync(undefined);
       }
-    } else {
-      setResumeWorkspaceSync(undefined);
+    } catch (caught) {
+      setResumeWorkspaceSync({
+        resumeId: saved.id,
+        profileId: saved.profileId,
+        status: 'error',
+        error:
+          caught instanceof Error
+            ? caught.message
+            : 'The workspace Persona could not be updated. Try again.',
+      });
     }
     setLibraryConflict('');
     setResumeForm(undefined);
@@ -958,7 +964,10 @@ export function LibraryPage() {
     const pendingSync = resumeWorkspaceSync;
     setResumeWorkspaceSync({ ...pendingSync, status: 'retrying' });
     try {
-      const synced = await syncSavedResumeToWorkspace(pendingSync.resume);
+      const synced = await syncSavedResumeToWorkspace(
+        pendingSync.resumeId,
+        pendingSync.profileId,
+      );
       if (!synced) {
         setResumeWorkspaceSync(undefined);
         return;

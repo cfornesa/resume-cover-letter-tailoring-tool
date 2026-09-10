@@ -8367,6 +8367,173 @@ test("keeps saved resume confirmation separate from workspace Persona sync failu
   }
 });
 
+test("recovers after saving an unassigned resume when the workspace Persona clear fails", async () => {
+  const appPort = await getFreePort();
+  const appProcess = spawn(
+    "pnpm",
+    ["--filter", "@workspace/resume-tailoring", "run", "dev"],
+    {
+      env: {
+        ...process.env,
+        BASE_PATH: "/",
+        PORT: String(appPort),
+        NODE_ENV: "test",
+      },
+      detached: true,
+      stdio: "ignore",
+    },
+  );
+  const browserProfile = await mkdtemp(
+    join(tmpdir(), "resume-unassignment-recovery-browser-"),
+  );
+  let browser;
+  let client;
+  let sessionId;
+
+  try {
+    const appUrl = `http://127.0.0.1:${appPort}/`;
+    await waitForHttp(appUrl);
+    ({ browser, client, sessionId } = await launchBrowser(
+      appUrl,
+      browserProfile,
+      storageRetryControllerDocumentScript,
+    ));
+
+    const sourceRecords = await seedWorkspaceResumeSyncScenario(
+      client,
+      sessionId,
+    );
+    await reloadPage(client, sessionId, {
+      resumeText: "Workspace resume text that must stay unchanged",
+      jobDescriptionText: "Workspace job description that must stay unchanged",
+    });
+    await waitForTestId(client, sessionId, "select-active-profile");
+
+    await clickTestId(client, sessionId, "link-library");
+    await waitForTestId(client, sessionId, "button-new-profile");
+    await clickTestId(client, sessionId, "library-tab-resumes");
+    await clickTestId(
+      client,
+      sessionId,
+      `button-edit-resume-${sourceRecords.resumeId}`,
+    );
+    await waitForTestId(client, sessionId, "library-dialog");
+    await setSelectValue(
+      client,
+      sessionId,
+      `select-edit-resume-profile-${sourceRecords.resumeId}`,
+      "",
+    );
+    await setTextarea(
+      client,
+      sessionId,
+      `textarea-edit-resume-${sourceRecords.resumeId}`,
+      "Updated unassigned resume",
+    );
+
+    await setStorageRetryMode(client, sessionId, "fail-workspace-sync");
+    await clickTestId(
+      client,
+      sessionId,
+      `button-save-resume-${sourceRecords.resumeId}`,
+    );
+    await waitForMissingTestId(client, sessionId, "library-dialog");
+    await waitForTestId(client, sessionId, "resume-workspace-sync-status");
+    await waitForPageText(client, sessionId, "Resume saved.");
+
+    const savedAfterFailure = await evaluate(
+      client,
+      sessionId,
+      `import("/src/lib/indexed-db.ts").then(async ({ createLocalStore }) => {
+        const store = createLocalStore();
+        const resume = await store.getResume(${JSON.stringify(sourceRecords.resumeId)});
+        const draft = await store.getWorkspaceDraft();
+        return {
+          resumeProfileId: resume?.profileId ?? null,
+          resumeText: resume?.rawText,
+          draftProfileId: draft?.profileId,
+          draftResumeId: draft?.resumeId,
+          draftResumeText: draft?.resumeText,
+          draftJobDescriptionText: draft?.jobDescriptionText,
+        };
+      })`,
+    );
+    assert.deepEqual(
+      savedAfterFailure,
+      {
+        resumeProfileId: null,
+        resumeText: "Updated unassigned resume",
+        draftProfileId: sourceRecords.profileId,
+        draftResumeId: sourceRecords.resumeId,
+        draftResumeText: "Workspace resume text that must stay unchanged",
+        draftJobDescriptionText:
+          "Workspace job description that must stay unchanged",
+      },
+      "the completed No Persona library edit must survive a failed workspace write",
+    );
+
+    await setStorageRetryMode(client, sessionId, "success");
+    await clickTestId(
+      client,
+      sessionId,
+      "button-retry-resume-workspace-sync",
+    );
+    await waitForMissingTestId(
+      client,
+      sessionId,
+      "resume-workspace-sync-status",
+    );
+    await waitForWorkspaceDraft(client, sessionId, {
+      resumeText: "Workspace resume text that must stay unchanged",
+      jobDescriptionText: "Workspace job description that must stay unchanged",
+    });
+
+    const savedAfterRetry = await readWorkspaceDraft(client, sessionId);
+    assert.deepEqual(
+      {
+        profileId: savedAfterRetry?.profileId,
+        resumeId: savedAfterRetry?.resumeId,
+        resumeText: savedAfterRetry?.resumeText,
+        jobDescriptionText: savedAfterRetry?.jobDescriptionText,
+      },
+      {
+        profileId: undefined,
+        resumeId: sourceRecords.resumeId,
+        resumeText: "Workspace resume text that must stay unchanged",
+        jobDescriptionText:
+          "Workspace job description that must stay unchanged",
+      },
+      "retrying the Persona clear must preserve both workspace text fields",
+    );
+
+    await clickTestId(client, sessionId, "link-back-workspace");
+    await waitForTestId(client, sessionId, "select-active-profile");
+    await waitForTextareas(client, sessionId, {
+      resume: "Workspace resume text that must stay unchanged",
+      jobDescription: "Workspace job description that must stay unchanged",
+    });
+    assert.equal(
+      await evaluate(
+        client,
+        sessionId,
+        `document.querySelector('[data-testid="select-active-profile"]')?.value`,
+      ),
+      "",
+      "the recovered workspace must have no active Persona",
+    );
+  } finally {
+    await client?.close();
+    await stopProcess(browser);
+    await stopProcess(appProcess);
+    await rm(browserProfile, {
+      recursive: true,
+      force: true,
+      maxRetries: 10,
+      retryDelay: 100,
+    });
+  }
+});
+
 test("keeps the active workspace Persona synced after reassigning its saved resume", async () => {
   const appPort = await getFreePort();
   const appProcess = spawn(
