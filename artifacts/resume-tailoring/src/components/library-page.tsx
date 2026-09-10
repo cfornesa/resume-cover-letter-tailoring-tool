@@ -1,5 +1,6 @@
 import {
   useEffect,
+  useDeferredValue,
   useId,
   useCallback,
   useMemo,
@@ -815,8 +816,15 @@ export function LibraryPage() {
       ({ name: 'Unassigned Persona' } as Profile),
   }), [profiles]);
   const jobById = useMemo(() => new Map(jobs.map((job) => [job.id, job])), [jobs]);
-  const normalizedResumeSearch = resumeSearch.trim().toLocaleLowerCase();
-  const normalizedJobSearch = jobSearch.trim().toLocaleLowerCase();
+  const deferredResumeSearch = useDeferredValue(resumeSearch);
+  const deferredJobSearch = useDeferredValue(jobSearch);
+  const normalizedResumeSearch = deferredResumeSearch.trim().toLocaleLowerCase();
+  const normalizedJobSearch = deferredJobSearch.trim().toLocaleLowerCase();
+  const currentNormalizedResumeSearch = resumeSearch.trim().toLocaleLowerCase();
+  const currentNormalizedJobSearch = jobSearch.trim().toLocaleLowerCase();
+  const resumeSearchPending =
+    normalizedResumeSearch !== currentNormalizedResumeSearch;
+  const jobSearchPending = normalizedJobSearch !== currentNormalizedJobSearch;
   const filteredResumes = useMemo(
     () =>
       resumes.filter((resume) => {
@@ -1232,6 +1240,12 @@ export function LibraryPage() {
         : tab === 'profiles'
           ? profiles.length
           : generations.length;
+  const sourceSearchPending =
+    tab === 'resumes'
+      ? resumeSearchPending
+      : tab === 'jobs'
+        ? jobSearchPending
+        : false;
   const sourceSearchLabel = 'Search by label or source text';
   const sourceSearchPlaceholder =
     tab === 'resumes'
@@ -1398,7 +1412,9 @@ export function LibraryPage() {
               </p>
             </div>
           )}
-          {loading ? <p role="status" aria-live="polite" className="py-10 text-center text-sm text-muted-foreground">Loading your saved items…</p> : (
+          {loading ? <p role="status" aria-live="polite" className="py-10 text-center text-sm text-muted-foreground">Loading your saved items…</p> : sourceSearchPending ? (
+            <p data-testid={`status-${tab}-search`} role="status" aria-live="polite" className="py-10 text-center text-sm text-muted-foreground">Updating search results…</p>
+          ) : (
             <div className="grid gap-3">
               {tab === 'profiles' && profiles.map((profile) => {
                 const resumeCount = resumes.filter((resume) => resume.profileId === profile.id).length;

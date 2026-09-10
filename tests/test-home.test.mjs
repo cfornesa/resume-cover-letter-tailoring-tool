@@ -2896,6 +2896,54 @@ async function seedLibrarySearchScenario(client, sessionId, basePath = "/") {
   );
 }
 
+async function seedLargeLibrarySearchScenario(client, sessionId, basePath = "/") {
+  const modulePath = JSON.stringify(`${basePath}src/lib/indexed-db.ts`);
+  return evaluate(
+    client,
+    sessionId,
+    `import(${modulePath}).then(async ({ createLocalStore }) => {
+      const store = createLocalStore();
+      const profile = await store.createProfile({
+        name: "Archive Persona",
+        skills: ["TypeScript", "React"],
+        workHistory: [],
+        achievements: [],
+        education: [],
+      });
+      const archiveResumes = [];
+      const archiveJobs = [];
+      for (let index = 0; index < 100; index += 1) {
+        archiveResumes.push(await store.createResume({
+          profileId: profile.id,
+          label: index === 0 ? "Archive target resume" : \`Archive resume \${index}\`,
+          rawText: index === 0
+            ? "Unique archive target resume body"
+            : \`Archive resume body \${index}: frontend platform experience\`,
+          source: "paste",
+        }));
+        archiveJobs.push(await store.createJobDescription({
+          label: index === 0 ? "Archive target job" : \`Archive job \${index}\`,
+          jdText: index === 0
+            ? "Unique archive target job description"
+            : \`Archive job description \${index}: platform engineering role\`,
+          parsedResult: {
+            requiredKeywords: ["TypeScript"],
+            preferredKeywords: ["React"],
+            industry: "Technology",
+            seniorityLevel: "Senior",
+          },
+        }));
+      }
+      return {
+        resumeCount: archiveResumes.length,
+        jobCount: archiveJobs.length,
+        resumeTargetId: archiveResumes[0].id,
+        jobTargetId: archiveJobs[0].id,
+      };
+    })`,
+  );
+}
+
 async function seedWorkspaceResumeSyncScenario(client, sessionId) {
   return evaluate(
     client,
@@ -8782,6 +8830,145 @@ test("searches mounted saved-library labels, source text, and legacy records", a
       ),
       "",
       "clearing the resume search must remove only the resume search",
+    );
+
+    const archive = await seedLargeLibrarySearchScenario(
+      client,
+      sessionId,
+      basePath,
+    );
+    await reloadBrowserPage(client, sessionId);
+    await waitForTestId(client, sessionId, "button-new-profile");
+    await clickTestId(client, sessionId, "library-tab-resumes");
+    await waitForTestId(client, sessionId, "input-resumes-search");
+
+    const archiveResumeIds = await visibleRecordIds("resume");
+    const baselineResumeCount = archiveResumeIds.length - archive.resumeCount;
+    assert.equal(
+      archiveResumeIds.filter((id) => id === archive.resumeTargetId).length,
+      1,
+      "the mounted library must render the representative archive resume",
+    );
+    assert.ok(
+      baselineResumeCount >= 0 && baselineResumeCount <= 3,
+      "the large resume archive must stay bounded to the seeded records",
+    );
+
+    await setControlValue(
+      client,
+      sessionId,
+      "input-resumes-search",
+      "Unique archive target resume",
+    );
+    assert.equal(
+      await evaluate(
+        client,
+        sessionId,
+        `document.querySelector('[data-testid="input-resumes-search"]')?.value`,
+      ),
+      "Unique archive target resume",
+      "typing in a large archive must update the search input immediately",
+    );
+    await waitForTestId(
+      client,
+      sessionId,
+      `button-use-resume-${archive.resumeTargetId}`,
+      2_000,
+    );
+    assert.deepEqual(
+      await visibleRecordIds("resume"),
+      [archive.resumeTargetId],
+      "the large archive search must settle on the matching resume without stale rows",
+    );
+
+    await setControlValue(
+      client,
+      sessionId,
+      "input-resumes-search",
+      "archive resume query with no matches",
+    );
+    await waitForPageText(client, sessionId, "No matching sources.", 2_000);
+    assert.deepEqual(
+      await visibleRecordIds("resume"),
+      [],
+      "a large archive no-match search must remove the previous resume result",
+    );
+    await clickTestId(client, sessionId, "button-clear-resumes-search");
+    await waitForTestId(
+      client,
+      sessionId,
+      `button-use-resume-${archive.resumeTargetId}`,
+      2_000,
+    );
+    assert.equal(
+      (await visibleRecordIds("resume")).length,
+      archive.resumeCount + baselineResumeCount,
+      "clearing a large archive search must restore every resume",
+    );
+
+    await clickTestId(client, sessionId, "library-tab-jobs");
+    await waitForTestId(client, sessionId, "input-jobs-search");
+    const archiveJobIds = await visibleRecordIds("job");
+    const baselineJobCount = archiveJobIds.length - archive.jobCount;
+    assert.equal(
+      archiveJobIds.filter((id) => id === archive.jobTargetId).length,
+      1,
+      "the mounted library must render the representative archive jobs",
+    );
+    assert.ok(
+      baselineJobCount >= 0 && baselineJobCount <= 3,
+      "the large job archive must stay bounded to the seeded records",
+    );
+    await setControlValue(
+      client,
+      sessionId,
+      "input-jobs-search",
+      "Unique archive target job",
+    );
+    assert.equal(
+      await evaluate(
+        client,
+        sessionId,
+        `document.querySelector('[data-testid="input-jobs-search"]')?.value`,
+      ),
+      "Unique archive target job",
+      "typing in a large job archive must update the search input immediately",
+    );
+    await waitForTestId(
+      client,
+      sessionId,
+      `button-use-job-${archive.jobTargetId}`,
+      2_000,
+    );
+    assert.deepEqual(
+      await visibleRecordIds("job"),
+      [archive.jobTargetId],
+      "the large archive search must settle on the matching job without stale rows",
+    );
+
+    await setControlValue(
+      client,
+      sessionId,
+      "input-jobs-search",
+      "archive job query with no matches",
+    );
+    await waitForPageText(client, sessionId, "No matching sources.", 2_000);
+    assert.deepEqual(
+      await visibleRecordIds("job"),
+      [],
+      "a large archive no-match search must remove the previous job result",
+    );
+    await clickTestId(client, sessionId, "button-clear-jobs-search");
+    await waitForTestId(
+      client,
+      sessionId,
+      `button-use-job-${archive.jobTargetId}`,
+      2_000,
+    );
+    assert.equal(
+      (await visibleRecordIds("job")).length,
+      archive.jobCount + baselineJobCount,
+      "clearing a large archive search must restore every job",
     );
 
     await clickTestId(client, sessionId, "library-tab-generations");
