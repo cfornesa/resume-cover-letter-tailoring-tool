@@ -8553,6 +8553,128 @@ test("searches mounted saved-library labels, source text, and legacy records", a
       await waitForTestId(client, sessionId, `button-use-job-${jobId}`);
     }
 
+    await clickTestId(client, sessionId, "library-tab-resumes");
+    await waitForTestId(client, sessionId, "input-resumes-search");
+    await setControlValue(
+      client,
+      sessionId,
+      "input-resumes-search",
+      "Platform master resume",
+    );
+    await waitForTestId(
+      client,
+      sessionId,
+      `button-use-resume-${records.labeledResumeId}`,
+    );
+    await waitForMissingTestId(
+      client,
+      sessionId,
+      `button-use-resume-${records.unlabeledResumeId}`,
+    );
+    await waitForMissingTestId(
+      client,
+      sessionId,
+      `button-use-resume-${records.legacyResumeId}`,
+    );
+
+    await clickTestId(client, sessionId, "library-tab-jobs");
+    await waitForTestId(client, sessionId, "input-jobs-search");
+    await setControlValue(
+      client,
+      sessionId,
+      "input-jobs-search",
+      "Platform role",
+    );
+    await waitForTestId(
+      client,
+      sessionId,
+      `button-use-job-${records.labeledJobId}`,
+    );
+    await waitForMissingTestId(
+      client,
+      sessionId,
+      `button-use-job-${records.unlabeledJobId}`,
+    );
+    await waitForMissingTestId(
+      client,
+      sessionId,
+      `button-use-job-${records.legacyJobId}`,
+    );
+
+    await clickTestId(client, sessionId, "library-tab-resumes");
+    await waitForTestId(client, sessionId, "input-resumes-search");
+    assert.equal(
+      await evaluate(
+        client,
+        sessionId,
+        `document.querySelector('[data-testid="input-resumes-search"]')?.value`,
+      ),
+      "Platform master resume",
+      "switching back to resumes must preserve its independent search query",
+    );
+    await waitForTestId(
+      client,
+      sessionId,
+      `button-use-resume-${records.labeledResumeId}`,
+    );
+    await waitForMissingTestId(
+      client,
+      sessionId,
+      `button-use-resume-${records.unlabeledResumeId}`,
+    );
+    await waitForMissingTestId(
+      client,
+      sessionId,
+      `button-use-resume-${records.legacyResumeId}`,
+    );
+
+    await clickTestId(client, sessionId, "button-clear-resumes-search");
+    await waitForMissingTestId(client, sessionId, "button-clear-resumes-search");
+    for (const resumeId of [
+      records.labeledResumeId,
+      records.unlabeledResumeId,
+      records.legacyResumeId,
+    ]) {
+      await waitForTestId(client, sessionId, `button-use-resume-${resumeId}`);
+    }
+
+    await clickTestId(client, sessionId, "library-tab-jobs");
+    await waitForTestId(client, sessionId, "input-jobs-search");
+    assert.equal(
+      await evaluate(
+        client,
+        sessionId,
+        `document.querySelector('[data-testid="input-jobs-search"]')?.value`,
+      ),
+      "Platform role",
+      "clearing the resume search must preserve the job search query",
+    );
+    await waitForTestId(
+      client,
+      sessionId,
+      `button-use-job-${records.labeledJobId}`,
+    );
+    await waitForMissingTestId(
+      client,
+      sessionId,
+      `button-use-job-${records.unlabeledJobId}`,
+    );
+    await waitForMissingTestId(
+      client,
+      sessionId,
+      `button-use-job-${records.legacyJobId}`,
+    );
+
+    await clickTestId(client, sessionId, "button-clear-jobs-search");
+    await waitForMissingTestId(client, sessionId, "button-clear-jobs-search");
+    for (const jobId of [
+      records.labeledJobId,
+      records.unlabeledJobId,
+      records.legacyJobId,
+    ]) {
+      await waitForTestId(client, sessionId, `button-use-job-${jobId}`);
+    }
+
     await clickTestId(client, sessionId, "library-tab-generations");
     await waitForPageText(client, sessionId, "Nothing saved here yet.");
   } finally {
