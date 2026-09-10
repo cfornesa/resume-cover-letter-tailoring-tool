@@ -4373,6 +4373,19 @@ function SettingsPageV2() {
   };
 
   const saveProfile = () => {
+    if (
+      profileConflict?.kind === 'updated' &&
+      !window.confirm(
+        'This AI profile changed in another browser tab. Replace the newer saved version with your local edits?',
+      )
+    ) {
+      setFeedback({
+        kind: 'error',
+        message: 'Save canceled. Your local AI profile edits are still here.',
+      });
+      return;
+    }
+
     try {
       const savingEditingId = editingIdRef.current;
       const next = runLocalStoreChange(() =>
