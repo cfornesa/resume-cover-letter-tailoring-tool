@@ -7833,6 +7833,181 @@ test("keeps an unassigned resume after Persona deletion and lets the library rea
   }
 });
 
+test("filters saved resumes by Persona assignment and remembers the choice", async () => {
+  const appPort = await getFreePort();
+  const appProcess = spawn(
+    "pnpm",
+    ["--filter", "@workspace/resume-tailoring", "run", "dev"],
+    {
+      env: {
+        ...process.env,
+        BASE_PATH: "/",
+        PORT: String(appPort),
+        NODE_ENV: "test",
+      },
+      detached: true,
+      stdio: "ignore",
+    },
+  );
+  const browserProfile = await mkdtemp(
+    join(tmpdir(), "resume-library-filter-browser-"),
+  );
+  let browser;
+  let client;
+  let sessionId;
+
+  try {
+    const appUrl = `http://127.0.0.1:${appPort}/`;
+    await waitForHttp(appUrl);
+    ({ browser, client, sessionId } = await launchBrowser(
+      appUrl,
+      browserProfile,
+    ));
+
+    const records = await evaluate(
+      client,
+      sessionId,
+      `import("/src/lib/indexed-db.ts").then(async ({ createLocalStore }) => {
+        const store = createLocalStore();
+        const profile = await store.createProfile({
+          name: "Assigned Persona",
+          skills: [],
+          workHistory: [],
+          achievements: [],
+          education: [],
+        });
+        const assigned = await store.createResume({
+          profileId: profile.id,
+          rawText: "Assigned resume source",
+          source: "paste",
+        });
+        const unassigned = await store.createResume({
+          rawText: "Unassigned resume source",
+          source: "upload",
+        });
+        return { assignedId: assigned.id, unassignedId: unassigned.id };
+      })`,
+    );
+
+    await reloadPage(client, sessionId);
+    await waitForTestId(client, sessionId, "link-library");
+    await clickTestId(client, sessionId, "link-library");
+    await waitForTestId(client, sessionId, "button-new-profile");
+    await clickTestId(client, sessionId, "library-tab-resumes");
+    await waitForTestId(client, sessionId, "select-resume-filter");
+    await waitForTestId(
+      client,
+      sessionId,
+      `button-edit-resume-${records.assignedId}`,
+    );
+    await waitForTestId(
+      client,
+      sessionId,
+      `button-edit-resume-${records.unassignedId}`,
+    );
+
+    assert.equal(
+      await evaluate(
+        client,
+        sessionId,
+        `document.querySelector('[data-testid="select-resume-filter"]')?.value`,
+      ),
+      "all",
+    );
+
+    await setSelectValue(
+      client,
+      sessionId,
+      "select-resume-filter",
+      "assigned",
+    );
+    await waitForTestId(
+      client,
+      sessionId,
+      `button-use-resume-${records.assignedId}`,
+    );
+    await waitForTestId(
+      client,
+      sessionId,
+      `button-edit-resume-${records.assignedId}`,
+    );
+    await waitForTestId(
+      client,
+      sessionId,
+      `button-delete-resume-${records.assignedId}`,
+    );
+    await waitForMissingTestId(
+      client,
+      sessionId,
+      `button-edit-resume-${records.unassignedId}`,
+    );
+
+    await clickTestId(client, sessionId, "link-back-workspace");
+    await waitForTestId(client, sessionId, "select-active-profile");
+    await clickTestId(client, sessionId, "link-library");
+    await clickTestId(client, sessionId, "library-tab-resumes");
+    await waitForTestId(client, sessionId, "select-resume-filter");
+    assert.equal(
+      await evaluate(
+        client,
+        sessionId,
+        `document.querySelector('[data-testid="select-resume-filter"]')?.value`,
+      ),
+      "assigned",
+    );
+
+    await reloadBrowserPage(client, sessionId);
+    await waitForTestId(client, sessionId, "button-new-profile");
+    await clickTestId(client, sessionId, "library-tab-resumes");
+    await waitForTestId(client, sessionId, "select-resume-filter");
+    assert.equal(
+      await evaluate(
+        client,
+        sessionId,
+        `document.querySelector('[data-testid="select-resume-filter"]')?.value`,
+      ),
+      "assigned",
+    );
+
+    await setSelectValue(
+      client,
+      sessionId,
+      "select-resume-filter",
+      "unassigned",
+    );
+    await waitForTestId(
+      client,
+      sessionId,
+      `button-use-resume-${records.unassignedId}`,
+    );
+    await waitForTestId(
+      client,
+      sessionId,
+      `button-edit-resume-${records.unassignedId}`,
+    );
+    await waitForTestId(
+      client,
+      sessionId,
+      `button-delete-resume-${records.unassignedId}`,
+    );
+    await waitForMissingTestId(
+      client,
+      sessionId,
+      `button-edit-resume-${records.assignedId}`,
+    );
+  } finally {
+    await client?.close();
+    await stopProcess(browser);
+    await stopProcess(appProcess);
+    await rm(browserProfile, {
+      recursive: true,
+      force: true,
+      maxRetries: 10,
+      retryDelay: 100,
+    });
+  }
+});
+
 test("keeps the active workspace Persona synced after reassigning its saved resume", async () => {
   const appPort = await getFreePort();
   const appProcess = spawn(
