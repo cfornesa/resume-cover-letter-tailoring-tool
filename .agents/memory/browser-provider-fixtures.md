@@ -8,3 +8,9 @@ Browser smoke tests that reload the resume-tailoring page must reinstall the pag
 **Why:** A real page reload clears both kinds of state. Without restoring them, a test can mistake missing fixture setup for a regression in local recovery or provider retry behavior.
 
 **How to apply:** After `reloadPage` in a provider-backed scenario, install the mock again and save the test provider settings before clicking parse, generate, or ATS actions. Keep local-storage recovery assertions independent of the provider request count across the reload.
+
+Fixture-backed requests are already authorized by the fixture setting, so their post-response freshness guards must not require a real provider profile key. Keep the epoch and fixture-enabled checks, but use the saved-key check only for real provider requests.
+
+**Why:** A successful fixture response was previously discarded after the request completed because the shared guard still looked for a transient API-key profile. The UI then showed no generated content or success feedback even though the fixture endpoint succeeded.
+
+**How to apply:** When adding or changing parse, generation, or ATS completion guards, branch authorization by request mode and keep the existing revocation epoch check for both modes.

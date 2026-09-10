@@ -1661,7 +1661,8 @@ function Home() {
     const requestEpoch = providerRequestEpochRef.current;
     const providerRequestStillCurrent = () =>
       requestEpoch === providerRequestEpochRef.current &&
-      providerSettingsStore.hasTransientProviderRequestAccess(record.profileId);
+      (Boolean(fixtureSettings) ||
+        providerSettingsStore.hasTransientProviderRequestAccess(record.profileId));
     atsGenerationRef.current[type] = record;
     setAtsFeedback((current) => {
       const next = { ...current };
