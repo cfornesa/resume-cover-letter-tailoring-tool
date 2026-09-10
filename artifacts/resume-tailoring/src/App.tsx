@@ -4268,6 +4268,43 @@ function SettingsPageV2() {
     }
   };
 
+  const rehydrateProfiles = () => {
+    try {
+      const next = providerSettingsStore.rehydrate();
+      savedSettingsRef.current = next;
+      setSavedSettings(next);
+      setFeedback({
+        kind: 'success',
+        message: 'Saved AI profiles refreshed.',
+      });
+    } catch (error) {
+      setFeedback({
+        kind: 'error',
+        message:
+          error instanceof Error
+            ? error.message
+            : 'Saved AI profiles could not be refreshed. Try again.',
+      });
+    }
+  };
+
+  useEffect(() => {
+    const rehydrateOnReturn = () => {
+      if (document.visibilityState === 'hidden') return;
+      try {
+        providerSettingsStore.rehydrate();
+      } catch {
+        // Keep the current settings visible until the next retry.
+      }
+    };
+    window.addEventListener('focus', rehydrateOnReturn);
+    document.addEventListener('visibilitychange', rehydrateOnReturn);
+    return () => {
+      window.removeEventListener('focus', rehydrateOnReturn);
+      document.removeEventListener('visibilitychange', rehydrateOnReturn);
+    };
+  }, []);
+
   const updateField = <Key extends keyof ProviderSettingsForm>(
     field: Key,
     value: ProviderSettingsForm[Key],
@@ -4363,7 +4400,10 @@ function SettingsPageV2() {
         <section className="enter-up-delay mt-10 rounded-2xl border border-border bg-card/75 p-5 shadow-[var(--shadow-soft)] sm:p-7">
           <div className="flex flex-wrap items-start justify-between gap-4">
             <div><p className="label-caps">Saved AI profiles</p><h2 className="mt-2 font-serif text-2xl font-semibold">Choose a connection</h2></div>
-            <button type="button" data-testid="button-new-provider-profile" onClick={startNewProfile} className="rounded-lg border border-border px-3 py-2 text-sm font-semibold text-foreground transition hover:border-primary hover:text-primary">New AI profile</button>
+            <div className="flex flex-wrap justify-end gap-2">
+              <button type="button" data-testid="button-refresh-provider-profiles" onClick={rehydrateProfiles} className="rounded-lg border border-border px-3 py-2 text-sm font-semibold text-muted-foreground transition hover:border-primary hover:text-primary">Refresh saved profiles</button>
+              <button type="button" data-testid="button-new-provider-profile" onClick={startNewProfile} className="rounded-lg border border-border px-3 py-2 text-sm font-semibold text-foreground transition hover:border-primary hover:text-primary">New AI profile</button>
+            </div>
           </div>
           <div className="mt-5 grid gap-2">
             {savedSettings.profiles.length === 0 && <p className="rounded-xl border border-dashed border-border px-4 py-5 text-sm text-muted-foreground">No AI profiles saved yet. Resume paste, import, and Persona setup work without one.</p>}

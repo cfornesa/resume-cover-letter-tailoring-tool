@@ -24,6 +24,26 @@ class MemoryStorage implements SettingsStorage {
   }
 }
 
+class FlakyStorage extends MemoryStorage {
+  failReads = false;
+  failWrites = false;
+
+  override getItem(key: string): string | null {
+    if (this.failReads) throw new Error("temporary storage read failure");
+    return super.getItem(key);
+  }
+
+  override setItem(key: string, value: string): void {
+    if (this.failWrites) throw new Error("temporary storage write failure");
+    super.setItem(key, value);
+  }
+
+  override removeItem(key: string): void {
+    if (this.failWrites) throw new Error("temporary storage delete failure");
+    super.removeItem(key);
+  }
+}
+
 test("normalizes blank optional provider settings without persisting empty values", () => {
   assert.deepEqual(
     normalizeProviderSettingsInput({
@@ -151,6 +171,90 @@ test("notifies subscribers when transient provider access changes", () => {
     { hasApiKey: true, provider: "gemini" },
     { hasApiKey: false, provider: "openai" },
   ]);
+});
+
+test("rehydrates profile metadata after temporary add, rename, and delete failures", () => {
+  const storage = new FlakyStorage();
+  const store = createProviderSettingsStore(storage);
+
+  storage.failWrites = true;
+  const added = store.save({
+    name: "Temporary profile",
+    provider: "openai",
+    apiKey: "temporary-key",
+  });
+  assert.equal(store.load().profiles[0]?.name, "Temporary profile");
+  assert.equal(storage.getItem(PROVIDER_SETTINGS_STORAGE_KEY), null);
+
+  storage.failWrites = false;
+  assert.equal(store.rehydrate().profiles[0]?.name, "Temporary profile");
+  assert.equal(
+    store.getTransientProviderRequestSettings()?.apiKey,
+    "temporary-key",
+  );
+
+  storage.failWrites = true;
+  store.saveProfile(
+    {
+      name: "Renamed temporary profile",
+      provider: "openai",
+      apiKey: "",
+    },
+    added.activeProfileId,
+  );
+  storage.failWrites = false;
+  assert.equal(
+    store.rehydrate().profiles[0]?.name,
+    "Renamed temporary profile",
+  );
+  assert.equal(
+    store.getTransientProviderRequestSettings()?.apiKey,
+    "temporary-key",
+  );
+
+  storage.failWrites = true;
+  store.deleteProfile(added.activeProfileId!);
+  storage.failWrites = false;
+  assert.deepEqual(store.rehydrate().profiles, []);
+  assert.equal(
+    createProviderSettingsStore(storage).getTransientProviderRequestSettings(),
+    undefined,
+  );
+});
+
+test("keeps the current metadata until a failed storage read can be retried", () => {
+  const storage = new FlakyStorage();
+  const store = createProviderSettingsStore(storage);
+  store.save({
+    name: "Saved profile",
+    provider: "gemini",
+    apiKey: "saved-key",
+  });
+
+  storage.setItem(
+    PROVIDER_SETTINGS_STORAGE_KEY,
+    JSON.stringify({
+      profiles: [
+        {
+          id: "remote-profile",
+          name: "Remote profile",
+          provider: "anthropic",
+          apiKey: "remote-key",
+        },
+      ],
+      activeProfileId: "remote-profile",
+    }),
+  );
+  storage.failReads = true;
+  assert.throws(() => store.rehydrate(), /Browser storage is not available|temporary storage read failure/);
+  assert.equal(store.load().profiles[0]?.name, "Saved profile");
+
+  storage.failReads = false;
+  assert.equal(store.rehydrate().profiles[0]?.name, "Remote profile");
+  assert.equal(
+    store.getTransientProviderRequestSettings()?.apiKey,
+    "remote-key",
+  );
 });
 
 test("masks keys without exposing any key characters", () => {

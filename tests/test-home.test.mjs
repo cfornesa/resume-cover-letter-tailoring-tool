@@ -13629,6 +13629,24 @@ test("refreshes saved provider profiles in an already-open tab without sharing k
       "",
       "an existing tab must not receive another tab's provider key",
     );
+    await evaluate(
+      client,
+      secondSessionId,
+      `(() => {
+        const storage = window.localStorage;
+        const prototype = Object.getPrototypeOf(storage);
+        const originalGetItem = prototype.getItem;
+        const state = { blocked: true };
+        prototype.getItem = function (key) {
+          if (state.blocked && this === storage) {
+            throw new DOMException("Temporary provider metadata failure", "SecurityError");
+          }
+          return originalGetItem.call(this, key);
+        };
+        window.__providerStorageRecovery = state;
+        return true;
+      })()`,
+    );
 
     const localSelectionDraft = "Local draft survives remote selection";
     await setControlValue(
@@ -13661,6 +13679,25 @@ test("refreshes saved provider profiles in an already-open tab without sharing k
     );
     await clickTestId(client, firstSessionId, "button-save-settings");
     await waitForPageText(client, firstSessionId, "AI profile saved");
+    assert.equal(
+      await evaluate(
+        client,
+        secondSessionId,
+        `document.body.textContent.includes("Secondary profile")`,
+      ),
+      false,
+      "a failed metadata read must not replace the open tab with an empty profile list",
+    );
+    await evaluate(
+      client,
+      secondSessionId,
+      `window.__providerStorageRecovery.blocked = false; true`,
+    );
+    await clickTestId(
+      client,
+      secondSessionId,
+      "button-refresh-provider-profiles",
+    );
     await waitForPageText(client, secondSessionId, "Secondary profile");
     await waitForPageText(client, secondSessionId, "anthropic · No key saved");
     assert.equal(
@@ -13708,8 +13745,32 @@ test("refreshes saved provider profiles in an already-open tab without sharing k
       "input-provider-profile-name",
       "Renamed profile",
     );
+    await evaluate(
+      client,
+      secondSessionId,
+      `window.__providerStorageRecovery.blocked = true; true`,
+    );
     await clickTestId(client, firstSessionId, "button-save-settings");
     await waitForPageText(client, firstSessionId, "AI profile updated");
+    assert.equal(
+      await evaluate(
+        client,
+        secondSessionId,
+        `document.body.textContent.includes("Secondary profile")`,
+      ),
+      true,
+      "a failed metadata read must leave the previous profile name visible",
+    );
+    await evaluate(
+      client,
+      secondSessionId,
+      `window.__providerStorageRecovery.blocked = false; true`,
+    );
+    await clickTestId(
+      client,
+      secondSessionId,
+      "button-refresh-provider-profiles",
+    );
     await waitForPageText(client, secondSessionId, "Renamed profile");
     assert.equal(
       await evaluate(
@@ -13791,8 +13852,32 @@ test("refreshes saved provider profiles in an already-open tab without sharing k
       "input-provider-profile-name",
       localDeletionDraft,
     );
+    await evaluate(
+      client,
+      secondSessionId,
+      `window.__providerStorageRecovery.blocked = true; true`,
+    );
     await clickTestId(client, firstSessionId, renamedProfileDeleteButton);
     await waitForMissingTestId(client, firstSessionId, renamedProfileDeleteButton);
+    assert.equal(
+      await evaluate(
+        client,
+        secondSessionId,
+        `document.body.textContent.includes("Renamed profile")`,
+      ),
+      true,
+      "a failed metadata read must leave a deleted profile visible until recovery",
+    );
+    await evaluate(
+      client,
+      secondSessionId,
+      `window.__providerStorageRecovery.blocked = false; true`,
+    );
+    await clickTestId(
+      client,
+      secondSessionId,
+      "button-refresh-provider-profiles",
+    );
     await waitForMissingTestId(
       client,
       secondSessionId,

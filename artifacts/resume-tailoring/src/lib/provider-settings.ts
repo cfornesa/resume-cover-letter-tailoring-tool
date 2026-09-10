@@ -46,6 +46,7 @@ export interface ProviderSettingsStore {
   load(): ProviderSettingsSnapshot;
   listProfiles(): ProviderProfileSnapshot[];
   getActiveProfileId(): string | undefined;
+  rehydrate(): ProviderSettingsSnapshot;
   save(input: ProviderSettingsForm): ProviderSettingsSnapshot;
   saveProfile(
     input: ProviderProfileInput,
@@ -83,120 +84,130 @@ type PersistedProviderSettings = {
 
 function browserStorage(): SettingsStorage | undefined {
   if (typeof window === "undefined") return undefined;
-  try {
-    const metadataStorage = window.localStorage;
-    const keyStorage = window.sessionStorage;
-    const secretsKey = `${PROVIDER_SETTINGS_STORAGE_KEY}:keys`;
-    return {
-      getItem(key) {
-        const metadata = metadataStorage.getItem(key);
-        if (!metadata) return null;
-        if (key !== PROVIDER_SETTINGS_STORAGE_KEY) return metadata;
-        try {
-          const parsed = JSON.parse(metadata) as {
-            profiles?: Array<Record<string, unknown>>;
-            activeProfileId?: string;
-          };
-          const secrets = JSON.parse(keyStorage.getItem(secretsKey) ?? "{}") as Record<
-            string,
-            unknown
-          >;
-          return JSON.stringify({
-            ...parsed,
-            profiles: (parsed.profiles ?? []).map((profile) => ({
-              ...profile,
-              apiKey:
-                typeof secrets[String(profile.id)] === "string"
-                  ? secrets[String(profile.id)]
-                  : "",
-            })),
-          });
-        } catch {
-          return metadata;
-        }
-      },
-      setItem(key, value) {
-        if (key !== PROVIDER_SETTINGS_STORAGE_KEY) {
-          metadataStorage.setItem(key, value);
-          return;
-        }
-        const parsed = JSON.parse(value) as {
+  const secretsKey = `${PROVIDER_SETTINGS_STORAGE_KEY}:keys`;
+  const getStorages = () => ({
+    metadataStorage: window.localStorage,
+    keyStorage: window.sessionStorage,
+  });
+  return {
+    getItem(key) {
+      const { metadataStorage, keyStorage } = getStorages();
+      const metadata = metadataStorage.getItem(key);
+      if (!metadata) return null;
+      if (key !== PROVIDER_SETTINGS_STORAGE_KEY) return metadata;
+      try {
+        const parsed = JSON.parse(metadata) as {
           profiles?: Array<Record<string, unknown>>;
           activeProfileId?: string;
         };
-        const secrets: Record<string, string> = {};
-        const profiles = (parsed.profiles ?? []).map((profile) => {
-          const { apiKey, ...metadata } = profile;
-          if (typeof apiKey === "string" && apiKey) {
-            secrets[String(profile.id)] = apiKey;
-          }
-          return metadata;
+        const secrets = JSON.parse(keyStorage.getItem(secretsKey) ?? "{}") as Record<
+          string,
+          unknown
+        >;
+        return JSON.stringify({
+          ...parsed,
+          profiles: (parsed.profiles ?? []).map((profile) => ({
+            ...profile,
+            apiKey:
+              typeof secrets[String(profile.id)] === "string"
+                ? secrets[String(profile.id)]
+                : "",
+          })),
         });
-        metadataStorage.setItem(
-          key,
-          JSON.stringify({ profiles, activeProfileId: parsed.activeProfileId }),
-        );
-        keyStorage.setItem(secretsKey, JSON.stringify(secrets));
-      },
-      removeItem(key) {
-        metadataStorage.removeItem(key);
-        if (key === PROVIDER_SETTINGS_STORAGE_KEY) keyStorage.removeItem(secretsKey);
-      },
-      subscribe(listener) {
-        const handleStorage = (event: StorageEvent) => {
-          if (
-            event.storageArea !== metadataStorage ||
-            (event.key !== null && event.key !== PROVIDER_SETTINGS_STORAGE_KEY)
-          ) {
-            return;
-          }
-          if (
-            event.key === null ||
-            event.key === PROVIDER_SETTINGS_STORAGE_KEY
-          ) {
-            try {
-              if (event.key === null || event.newValue === null) {
+      } catch {
+        return metadata;
+      }
+    },
+    setItem(key, value) {
+      const { metadataStorage, keyStorage } = getStorages();
+      if (key !== PROVIDER_SETTINGS_STORAGE_KEY) {
+        metadataStorage.setItem(key, value);
+        return;
+      }
+      const parsed = JSON.parse(value) as {
+        profiles?: Array<Record<string, unknown>>;
+        activeProfileId?: string;
+      };
+      const secrets: Record<string, string> = {};
+      const profiles = (parsed.profiles ?? []).map((profile) => {
+        const { apiKey, ...metadata } = profile;
+        if (typeof apiKey === "string" && apiKey) {
+          secrets[String(profile.id)] = apiKey;
+        }
+        return metadata;
+      });
+      metadataStorage.setItem(
+        key,
+        JSON.stringify({ profiles, activeProfileId: parsed.activeProfileId }),
+      );
+      keyStorage.setItem(secretsKey, JSON.stringify(secrets));
+    },
+    removeItem(key) {
+      const { metadataStorage, keyStorage } = getStorages();
+      metadataStorage.removeItem(key);
+      if (key === PROVIDER_SETTINGS_STORAGE_KEY) keyStorage.removeItem(secretsKey);
+    },
+    subscribe(listener) {
+      const handleStorage = (event: StorageEvent) => {
+        let metadataStorage: Storage;
+        let keyStorage: Storage;
+        try {
+          ({ metadataStorage, keyStorage } = getStorages());
+        } catch {
+          // A temporary browser policy failure should not clear the in-memory
+          // profile list. The settings page can retry once storage recovers.
+          return;
+        }
+        if (
+          event.storageArea !== metadataStorage ||
+          (event.key !== null && event.key !== PROVIDER_SETTINGS_STORAGE_KEY)
+        ) {
+          return;
+        }
+        if (
+          event.key === null ||
+          event.key === PROVIDER_SETTINGS_STORAGE_KEY
+        ) {
+          try {
+            if (event.key === null || event.newValue === null) {
+              keyStorage.removeItem(secretsKey);
+            } else {
+              const parsed = JSON.parse(event.newValue) as {
+                profiles?: Array<Record<string, unknown>>;
+              };
+              if (!Array.isArray(parsed.profiles)) {
                 keyStorage.removeItem(secretsKey);
-              } else {
-                const parsed = JSON.parse(event.newValue) as {
-                  profiles?: Array<Record<string, unknown>>;
-                };
-                if (!Array.isArray(parsed.profiles)) {
-                  keyStorage.removeItem(secretsKey);
-                  listener();
-                  return;
-                }
-                const profileIds = new Set(
-                  parsed.profiles
-                    .map((profile) => profile.id)
-                    .filter(
-                      (profileId): profileId is string =>
-                        typeof profileId === "string",
-                    ),
-                );
-                const secrets = JSON.parse(
-                  keyStorage.getItem(secretsKey) ?? "{}",
-                ) as Record<string, unknown>;
-                const retainedSecrets = Object.fromEntries(
-                  Object.entries(secrets).filter(([profileId]) =>
-                    profileIds.has(profileId),
-                  ),
-                );
-                keyStorage.setItem(secretsKey, JSON.stringify(retainedSecrets));
+                listener();
+                return;
               }
-            } catch {
-              // Keep an unreadable browser event from blocking settings recovery.
+              const profileIds = new Set(
+                parsed.profiles
+                  .map((profile) => profile.id)
+                  .filter(
+                    (profileId): profileId is string =>
+                      typeof profileId === "string",
+                  ),
+              );
+              const secrets = JSON.parse(
+                keyStorage.getItem(secretsKey) ?? "{}",
+              ) as Record<string, unknown>;
+              const retainedSecrets = Object.fromEntries(
+                Object.entries(secrets).filter(([profileId]) =>
+                  profileIds.has(profileId),
+                ),
+              );
+              keyStorage.setItem(secretsKey, JSON.stringify(retainedSecrets));
             }
+          } catch {
+            // Keep an unreadable browser event from blocking settings recovery.
           }
-          listener();
-        };
-        window.addEventListener("storage", handleStorage);
-        return () => window.removeEventListener("storage", handleStorage);
-      },
-    };
-  } catch {
-    return undefined;
-  }
+        }
+        listener();
+      };
+      window.addEventListener("storage", handleStorage);
+      return () => window.removeEventListener("storage", handleStorage);
+    },
+  };
 }
 
 function optionalText(value: string | undefined): string | undefined {
@@ -279,12 +290,21 @@ function validProfile(value: unknown): value is PersistedProviderProfile {
 
 function readPersistedSettings(
   storage: SettingsStorage | undefined,
+  options: { throwOnStorageError?: boolean } = {},
 ): PersistedProviderSettings {
   if (!storage) return { profiles: [] };
 
+  let raw: string | null;
   try {
-    const raw = storage.getItem(PROVIDER_SETTINGS_STORAGE_KEY);
-    if (!raw) return { profiles: [] };
+    raw = storage.getItem(PROVIDER_SETTINGS_STORAGE_KEY);
+  } catch (error) {
+    if (options.throwOnStorageError) throw error;
+    // Invalid or inaccessible settings should leave resume intake usable.
+    return { profiles: [] };
+  }
+  if (!raw) return { profiles: [] };
+
+  try {
     const parsed: unknown = JSON.parse(raw);
 
     if (typeof parsed === "object" && parsed !== null) {
@@ -318,7 +338,7 @@ function readPersistedSettings(
       }
     }
   } catch {
-    // Invalid or inaccessible settings should leave resume intake usable.
+    // Invalid settings should leave resume intake usable.
   }
   return { profiles: [] };
 }
@@ -330,7 +350,13 @@ export function maskApiKey(apiKey: string): string {
 export function createProviderSettingsStore(
   storage: SettingsStorage | undefined = browserStorage(),
 ): ProviderSettingsStore {
-  let persisted = readPersistedSettings(storage);
+  let settingsStorage = storage;
+  const resolveStorage = () => {
+    if (!settingsStorage) settingsStorage = browserStorage();
+    return settingsStorage;
+  };
+  let persisted = readPersistedSettings(resolveStorage());
+  let persistencePending = false;
   const listeners = new Set<(snapshot: ProviderSettingsSnapshot) => void>();
 
   const load = (): ProviderSettingsSnapshot =>
@@ -339,19 +365,47 @@ export function createProviderSettingsStore(
     const snapshot = load();
     for (const listener of listeners) listener(snapshot);
   };
-  storage?.subscribe?.(() => {
-    persisted = readPersistedSettings(storage);
+  resolveStorage()?.subscribe?.(() => {
+    if (persistencePending) return;
+    try {
+      persisted = readPersistedSettings(resolveStorage(), {
+        throwOnStorageError: true,
+      });
+    } catch {
+      // Keep the last usable metadata until a later explicit rehydrate.
+      return;
+    }
     notify();
   });
   const persist = () => {
+    const currentStorage = resolveStorage();
+    if (!currentStorage) return;
     try {
-      storage?.setItem(
+      currentStorage.setItem(
         PROVIDER_SETTINGS_STORAGE_KEY,
         JSON.stringify(persisted),
       );
+      persistencePending = false;
     } catch {
+      persistencePending = true;
       // Keep the in-memory collection usable when browser storage is blocked.
     }
+  };
+
+  const rehydrate = (): ProviderSettingsSnapshot => {
+    const currentStorage = resolveStorage();
+    if (!currentStorage) return load();
+    if (persistencePending) {
+      persist();
+      if (persistencePending) {
+        throw new Error("Browser storage is not available. Try again.");
+      }
+    }
+    persisted = readPersistedSettings(currentStorage, {
+      throwOnStorageError: true,
+    });
+    notify();
+    return load();
   };
 
   const saveProfile = (
@@ -453,6 +507,7 @@ export function createProviderSettingsStore(
     load,
     listProfiles: () => load().profiles,
     getActiveProfileId: () => persisted.activeProfileId,
+    rehydrate,
     save,
     saveProfile,
     select,
