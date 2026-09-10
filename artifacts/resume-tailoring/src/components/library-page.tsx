@@ -203,11 +203,16 @@ function excerpt(value: string, length = 130) {
   return clean.length > length ? `${clean.slice(0, length).trim()}…` : clean;
 }
 
+function normalizeSearchText(value: string) {
+  return value.normalize('NFC').toLocaleLowerCase();
+}
+
 function searchableText(...values: Array<string | undefined>) {
-  return values
-    .filter((value): value is string => Boolean(value))
-    .join(' ')
-    .toLocaleLowerCase();
+  return normalizeSearchText(
+    values
+      .filter((value): value is string => Boolean(value))
+      .join(' '),
+  );
 }
 
 function profileToForm(profile?: Profile): ProfileFormState {
@@ -818,10 +823,10 @@ export function LibraryPage() {
   const jobById = useMemo(() => new Map(jobs.map((job) => [job.id, job])), [jobs]);
   const deferredResumeSearch = useDeferredValue(resumeSearch);
   const deferredJobSearch = useDeferredValue(jobSearch);
-  const normalizedResumeSearch = deferredResumeSearch.trim().toLocaleLowerCase();
-  const normalizedJobSearch = deferredJobSearch.trim().toLocaleLowerCase();
-  const currentNormalizedResumeSearch = resumeSearch.trim().toLocaleLowerCase();
-  const currentNormalizedJobSearch = jobSearch.trim().toLocaleLowerCase();
+  const normalizedResumeSearch = normalizeSearchText(deferredResumeSearch.trim());
+  const normalizedJobSearch = normalizeSearchText(deferredJobSearch.trim());
+  const currentNormalizedResumeSearch = normalizeSearchText(resumeSearch.trim());
+  const currentNormalizedJobSearch = normalizeSearchText(jobSearch.trim());
   const resumeSearchPending =
     normalizedResumeSearch !== currentNormalizedResumeSearch;
   const jobSearchPending = normalizedJobSearch !== currentNormalizedJobSearch;
@@ -1230,7 +1235,7 @@ export function LibraryPage() {
   };
   const jobSelectionSaving = jobSelection?.status === 'saving';
   const activeSourceSearch = tab === 'resumes' ? resumeSearch : jobSearch;
-  const normalizedActiveSourceSearch = activeSourceSearch.trim().toLocaleLowerCase();
+  const normalizedActiveSourceSearch = normalizeSearchText(activeSourceSearch.trim());
   const hasSourceSearch = normalizedActiveSourceSearch.length > 0;
   const visibleRecordCount =
     tab === 'resumes'

@@ -2818,7 +2818,7 @@ async function seedLibrarySearchScenario(client, sessionId, basePath = "/") {
       });
       const labeledResume = await store.createResume({
         profileId: profile.id,
-        label: "Platform master resume",
+        label: "Café Platform master resume",
         rawText: "Labeled resume body: accessibility and design systems",
         source: "paste",
       });
@@ -2829,7 +2829,7 @@ async function seedLibrarySearchScenario(client, sessionId, basePath = "/") {
         source: "upload",
       });
       const labeledJob = await store.createJobDescription({
-        label: "Platform role",
+        label: "Café Platform role",
         jdText: "Labeled job body: distributed systems and observability",
         parsedResult: {
           requiredKeywords: ["React"],
@@ -8461,7 +8461,7 @@ test("searches mounted saved-library labels, source text, and legacy records", a
       sessionId,
       `document.querySelector('[data-testid="button-use-resume-${records.labeledResumeId}"]')?.closest("article")?.textContent ?? ""`,
     );
-    assert.match(labeledResumeRow, /Search Persona resume · Platform master resume/);
+    assert.match(labeledResumeRow, /Search Persona resume · Café Platform master resume/);
     const labeledResumeCreatedAt = await evaluate(
       client,
       sessionId,
@@ -8476,6 +8476,27 @@ test("searches mounted saved-library labels, source text, and legacy records", a
       labeledResumeRow,
       new RegExp(`Saved ${labeledResumeDate.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}`),
       "searching by resume label must retain Persona and saved-date metadata",
+    );
+
+    await setControlValue(
+      client,
+      sessionId,
+      "input-resumes-search",
+      "cafe\u0301 pLaTfOrM",
+    );
+    await waitForTestId(
+      client,
+      sessionId,
+      `button-use-resume-${records.labeledResumeId}`,
+    );
+    assert.match(
+      await evaluate(
+        client,
+        sessionId,
+        `document.querySelector('[data-testid="button-use-resume-${records.labeledResumeId}"]')?.closest("article")?.textContent ?? ""`,
+      ),
+      /Café Platform master resume/,
+      "mixed-case decomposed accents must match the saved resume label without changing its display",
     );
 
     await setControlValue(
@@ -8559,6 +8580,27 @@ test("searches mounted saved-library labels, source text, and legacy records", a
       client,
       sessionId,
       `button-use-job-${records.legacyJobId}`,
+    );
+
+    await setControlValue(
+      client,
+      sessionId,
+      "input-jobs-search",
+      "cafe\u0301 pLaTfOrM",
+    );
+    await waitForTestId(
+      client,
+      sessionId,
+      `button-use-job-${records.labeledJobId}`,
+    );
+    assert.match(
+      await evaluate(
+        client,
+        sessionId,
+        `document.querySelector('[data-testid="button-use-job-${records.labeledJobId}"]')?.closest("article")?.textContent ?? ""`,
+      ),
+      /Café Platform role/,
+      "mixed-case decomposed accents must match the saved job label without changing its display",
     );
 
     await setControlValue(
