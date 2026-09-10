@@ -397,7 +397,7 @@ function ResumeForm({
   resume?: Resume;
   profiles: Profile[];
   onClose: () => void;
-  onSaved: () => void;
+  onSaved: (resume: Resume) => void | Promise<void>;
   conflict?: string;
 }) {
   const [form, setForm] = useState<ResumeFormState>(() =>
@@ -413,9 +413,10 @@ function ResumeForm({
     setError('');
     try {
       const association = form.profileId ? { profileId: form.profileId } : { profileId: null };
-      if (resume) await updateResume(resume.id, { ...association, rawText: form.rawText.trim(), source: form.source }, { expectedRecord: resume });
-      else await createResume({ ...(form.profileId ? { profileId: form.profileId } : {}), rawText: form.rawText.trim(), source: form.source });
-      onSaved();
+      const saved = resume
+        ? await updateResume(resume.id, { ...association, rawText: form.rawText.trim(), source: form.source }, { expectedRecord: resume })
+        : await createResume({ ...(form.profileId ? { profileId: form.profileId } : {}), rawText: form.rawText.trim(), source: form.source });
+      await onSaved(saved);
     } catch (caught) {
       setError(caught instanceof Error ? caught.message : 'The resume could not be saved.');
     } finally {
@@ -856,6 +857,19 @@ export function LibraryPage() {
     await refresh();
   };
 
+  const handleSavedResume = async (saved: Resume) => {
+    const draft = await getWorkspaceDraft();
+    if (draft?.resumeId === saved.id) {
+      const savedDraft = await saveWorkspaceDraft({
+        profileId: saved.profileId ?? null,
+      });
+      setActiveDraft(savedDraft);
+    }
+    setLibraryConflict('');
+    setResumeForm(undefined);
+    await refresh();
+  };
+
   const useProfile = async (profile: Profile) => {
     const resume = resumes.find((item) => item.profileId === profile.id);
     await saveWorkspaceDraft({
@@ -1090,7 +1104,7 @@ export function LibraryPage() {
         </section>
       </main>
       {profileForm !== undefined && <Modal title={profileForm ? 'Edit profile' : 'Create a profile'} description="Keep the structured details you want to reuse across applications." onClose={() => { setLibraryConflict(''); setProfileForm(undefined); }}><ProfileForm profile={profileForm ?? undefined} conflict={profileForm ? libraryConflict : undefined} onClose={() => { setLibraryConflict(''); setProfileForm(undefined); }} onSaved={() => { setLibraryConflict(''); setProfileForm(undefined); void refresh(); }} /></Modal>}
-      {resumeForm !== undefined && <Modal title={resumeForm ? 'Edit saved resume' : 'Save a resume'} description={profiles.length ? 'Attach this source material to a saved profile.' : 'Create a profile first so this resume has a home.'} onClose={() => { setLibraryConflict(''); setResumeForm(undefined); }}><ResumeForm resume={resumeForm ?? undefined} conflict={resumeForm ? libraryConflict : undefined} profiles={profiles} onClose={() => { setLibraryConflict(''); setResumeForm(undefined); }} onSaved={() => { setLibraryConflict(''); setResumeForm(undefined); void refresh(); }} /></Modal>}
+      {resumeForm !== undefined && <Modal title={resumeForm ? 'Edit saved resume' : 'Save a resume'} description={profiles.length ? 'Attach this source material to a saved profile.' : 'Create a profile first so this resume has a home.'} onClose={() => { setLibraryConflict(''); setResumeForm(undefined); }}><ResumeForm resume={resumeForm ?? undefined} conflict={resumeForm ? libraryConflict : undefined} profiles={profiles} onClose={() => { setLibraryConflict(''); setResumeForm(undefined); }} onSaved={handleSavedResume} /></Modal>}
       {jobForm && <Modal title="Edit saved job description" description="Correct the source text without breaking its saved parsed result." onClose={() => { setLibraryConflict(''); setJobForm(undefined); }}><JobForm job={jobForm} conflict={libraryConflict || undefined} onClose={() => { setLibraryConflict(''); setJobForm(undefined); }} onSaved={handleSavedJob} /></Modal>}
       <ConfirmDelete target={deleteTarget} relatedResumes={relatedResumes} relatedGenerations={relatedGenerations} onCancel={() => setDeleteTarget(undefined)} onConfirm={() => void confirmDelete()} />
     </>
