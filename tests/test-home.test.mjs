@@ -3034,6 +3034,53 @@ async function seedSavedAtsGenerationSwitchScenario(
   );
 }
 
+async function seedSavedAtsGenerationRevisionScenario(
+  client,
+  sessionId,
+  sourceRecords,
+  basePath = "/",
+) {
+  const modulePath = JSON.stringify(`${basePath}src/lib/indexed-db.ts`);
+  const encodedProfileId = JSON.stringify(sourceRecords.profileId);
+  const encodedResumeId = JSON.stringify(sourceRecords.resumeId);
+  return evaluate(
+    client,
+    sessionId,
+    `import(${modulePath}).then(async ({ createLocalStore }) => {
+      const store = createLocalStore();
+      const job = await store.createJobDescription({
+        jdText: "Senior frontend engineer for a reliable web platform",
+        parsedResult: {
+          requiredKeywords: ["TypeScript", "React"],
+          preferredKeywords: ["GraphQL"],
+          industry: "Technology",
+          seniorityLevel: "Senior",
+        },
+      });
+      const generation = await store.createGeneration({
+        profileId: ${encodedProfileId},
+        jdId: job.id,
+        type: "resume",
+        content: "Saved tailored resume draft",
+        atsReport: {
+          matchScore: 61,
+          missingCritical: ["Safe critical A"],
+          missingPreferred: ["Safe preferred A"],
+          inferredIndustryGaps: ["Safe industry A"],
+        },
+      });
+      await store.saveWorkspaceDraft({
+        profileId: ${encodedProfileId},
+        resumeId: ${encodedResumeId},
+        jdId: job.id,
+        resumeText: "Alex Candidate\\nFrontend Engineer\\nTypeScript and React",
+        jobDescriptionText: job.jdText,
+      });
+      return { jobId: job.id, generationId: generation.id };
+    })`,
+  );
+}
+
 async function seedJobDescriptionScenario(client, sessionId, profileId) {
   const encodedProfileId = JSON.stringify(profileId);
   return evaluate(
@@ -12959,6 +13006,176 @@ test("keeps an older restored draft paired while editing and rechecking ATS", as
       },
       "the newer sibling and its ATS report must remain unchanged",
     );
+  } finally {
+    await client?.close();
+    await stopProcess(browser);
+    await stopProcess(appProcess);
+    await rm(browserProfile, {
+      recursive: true,
+      force: true,
+      maxRetries: 10,
+      retryDelay: 100,
+    });
+  }
+});
+
+test("keeps revised resume ATS scores cleared after a full reload", async () => {
+  const appPort = await getFreePort();
+  const appProcess = spawn(
+    "pnpm",
+    ["--filter", "@workspace/resume-tailoring", "run", "dev"],
+    {
+      env: {
+        ...process.env,
+        BASE_PATH: "/",
+        PORT: String(appPort),
+        NODE_ENV: "test",
+      },
+      detached: true,
+      stdio: "ignore",
+    },
+  );
+  const browserProfile = await mkdtemp(
+    join(tmpdir(), "revised-ats-reload-browser-"),
+  );
+  let browser;
+  let client;
+  let sessionId;
+
+  try {
+    await waitForHttp(`http://127.0.0.1:${appPort}/`);
+    ({ browser, client, sessionId } = await launchBrowser(
+      `http://127.0.0.1:${appPort}/`,
+      browserProfile,
+    ));
+    const sourceRecords = await seedSourceRecords(client, sessionId);
+    const generationRecord = await seedSavedAtsGenerationRevisionScenario(
+      client,
+      sessionId,
+      sourceRecords,
+    );
+    await reloadPage(client, sessionId);
+    await waitForTestId(client, sessionId, "textarea-generated-resume");
+    assert.equal(
+      await readGeneratedValue(client, sessionId, "resume"),
+      "Saved tailored resume draft",
+    );
+    assert.equal(
+      await evaluate(
+        client,
+        sessionId,
+        `document.querySelector('[data-testid="ats-report"] [role="progressbar"]')?.getAttribute("aria-valuenow")`,
+      ),
+      "61",
+    );
+
+    const revisedContent =
+      "Saved tailored resume draft with focused platform experience";
+    await setControlValue(
+      client,
+      sessionId,
+      "textarea-generated-resume",
+      revisedContent,
+    );
+    await waitForTestId(client, sessionId, "ats-unsaved-resume");
+    await clickTestId(
+      client,
+      sessionId,
+      "button-save-generated-resume",
+    );
+    await waitForTestIdText(
+      client,
+      sessionId,
+      "generation-feedback-resume",
+      "Your edits were saved locally.",
+    );
+    await waitForMissingTestId(client, sessionId, "ats-report");
+
+    await reloadPage(client, sessionId);
+    await waitForTestId(client, sessionId, "textarea-generated-resume");
+    await waitForGeneratedValue(
+      client,
+      sessionId,
+      "resume",
+      revisedContent,
+    );
+    await waitForMissingTestId(client, sessionId, "ats-report");
+    assert.equal(
+      await evaluate(
+        client,
+        sessionId,
+        `import("/src/lib/indexed-db.ts").then(async ({ createLocalStore }) =>
+          (await createLocalStore().listGenerations()).find(
+            ({ id }) => id === ${JSON.stringify(generationRecord.generationId)}
+          )?.atsReport ?? null
+        )`,
+      ),
+      null,
+      "the revised generation must stay without an ATS report after reload",
+    );
+    assert.doesNotMatch(
+      await evaluate(
+        client,
+        sessionId,
+        `document.querySelector('[data-testid="ats-panel-resume"]')?.textContent ?? ""`,
+      ),
+      /61|Safe critical A/,
+      "the refreshed workspace must hide the old score and gaps",
+    );
+
+    await installProviderMock(client, sessionId);
+    await evaluate(
+      client,
+      sessionId,
+      `import("/src/lib/provider-settings.ts").then(({ providerSettingsStore }) => {
+        providerSettingsStore.save({
+          provider: "openai",
+          apiKey: ${JSON.stringify(TEST_API_KEY)},
+        });
+        return true;
+      })`,
+    );
+    await waitForEnabledTestId(
+      client,
+      sessionId,
+      "button-analyze-ats-resume",
+    );
+    await clickTestId(client, sessionId, "button-analyze-ats-resume");
+    await waitForTestIdText(
+      client,
+      sessionId,
+      "ats-feedback-resume",
+      "analysis saved",
+    );
+    await waitForTestIdText(
+      client,
+      sessionId,
+      "ats-panel-resume",
+      "Saved locally",
+    );
+
+    const atsRequests = await evaluate(
+      client,
+      sessionId,
+      `window.__providerMock.requests.filter(({ operation }) => operation === "ats")`,
+    );
+    assert.equal(atsRequests.length, 1);
+    assert.equal(
+      atsRequests[0].body.generatedContent,
+      revisedContent,
+      "fresh ATS analysis after reload must use the revised resume",
+    );
+    const savedGeneration = await evaluate(
+      client,
+      sessionId,
+      `import("/src/lib/indexed-db.ts").then(async ({ createLocalStore }) =>
+        (await createLocalStore().listGenerations()).find(
+          ({ id }) => id === ${JSON.stringify(generationRecord.generationId)}
+        )
+      )`,
+    );
+    assert.equal(savedGeneration.content, revisedContent);
+    assert.equal(savedGeneration.atsReport.matchScore, 87);
   } finally {
     await client?.close();
     await stopProcess(browser);
