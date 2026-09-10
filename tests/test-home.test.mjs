@@ -2802,6 +2802,100 @@ async function seedSourceRecords(client, sessionId, basePath = "/") {
   );
 }
 
+async function seedLibrarySearchScenario(client, sessionId, basePath = "/") {
+  const modulePath = JSON.stringify(`${basePath}src/lib/indexed-db.ts`);
+  return evaluate(
+    client,
+    sessionId,
+    `import(${modulePath}).then(async ({ createLocalStore }) => {
+      const store = createLocalStore();
+      const profile = await store.createProfile({
+        name: "Search Persona",
+        skills: ["React", "Accessibility"],
+        workHistory: [],
+        achievements: [],
+        education: [],
+      });
+      const labeledResume = await store.createResume({
+        profileId: profile.id,
+        label: "Platform master resume",
+        rawText: "Labeled resume body: accessibility and design systems",
+        source: "paste",
+      });
+      const unlabeledResume = await store.createResume({
+        profileId: profile.id,
+        label: "   ",
+        rawText: "Unlabeled resume body for fallback",
+        source: "upload",
+      });
+      const labeledJob = await store.createJobDescription({
+        label: "Platform role",
+        jdText: "Labeled job body: distributed systems and observability",
+        parsedResult: {
+          requiredKeywords: ["React"],
+          preferredKeywords: ["Accessibility"],
+          industry: "Technology",
+          seniorityLevel: "Senior",
+        },
+      });
+      const unlabeledJob = await store.createJobDescription({
+        label: " ",
+        jdText: "Unlabeled job body for fallback",
+        parsedResult: {
+          requiredKeywords: ["TypeScript"],
+          preferredKeywords: [],
+          industry: "Technology",
+          seniorityLevel: "Mid",
+        },
+      });
+
+      // These records intentionally use the pre-label shape that older
+      // browsers may already have in IndexedDB.
+      const database = await new Promise((resolve, reject) => {
+        const request = indexedDB.open("draftline-local", 1);
+        request.onsuccess = () => resolve(request.result);
+        request.onerror = () => reject(request.error);
+      });
+      await new Promise((resolve, reject) => {
+        const transaction = database.transaction(
+          ["resumes", "jdHistory"],
+          "readwrite",
+        );
+        transaction.objectStore("resumes").put({
+          id: "legacy-search-resume",
+          rawText: "Legacy resume body from earlier saved version",
+          source: "paste",
+          createdAt: "2020-01-02T00:00:00.000Z",
+        });
+        transaction.objectStore("jdHistory").put({
+          id: "legacy-search-job",
+          jdText: "Legacy job body from earlier saved version",
+          parsedResult: {
+            requiredKeywords: ["JavaScript"],
+            preferredKeywords: [],
+            industry: "Technology",
+            seniorityLevel: "Junior",
+          },
+          createdAt: "2020-01-02T00:00:00.000Z",
+        });
+        transaction.oncomplete = resolve;
+        transaction.onerror = () => reject(transaction.error);
+        transaction.onabort = () => reject(transaction.error);
+      });
+      database.close();
+      return {
+        profileId: profile.id,
+        labeledResumeId: labeledResume.id,
+        unlabeledResumeId: unlabeledResume.id,
+        legacyResumeId: "legacy-search-resume",
+        labeledJobId: labeledJob.id,
+        unlabeledJobId: unlabeledJob.id,
+        legacyJobId: "legacy-search-job",
+      };
+    })`,
+  );
+}
+
 async function seedWorkspaceResumeSyncScenario(client, sessionId) {
   return evaluate(
     client,
@@ -8206,6 +8300,261 @@ test("filters saved resumes by Persona assignment and remembers the choice", asy
       sessionId,
       `button-edit-resume-${records.assignedId}`,
     );
+  } finally {
+    await client?.close();
+    await stopProcess(browser);
+    await stopProcess(appProcess);
+    await rm(browserProfile, {
+      recursive: true,
+      force: true,
+      maxRetries: 10,
+      retryDelay: 100,
+    });
+  }
+});
+
+test("searches mounted saved-library labels, source text, and legacy records", async () => {
+  const appPort = await getFreePort();
+  const basePath = "/candidate-review/";
+  const appProcess = spawn(
+    "pnpm",
+    ["--filter", "@workspace/resume-tailoring", "run", "dev"],
+    {
+      env: {
+        ...process.env,
+        BASE_PATH: basePath,
+        PORT: String(appPort),
+        NODE_ENV: "test",
+      },
+      detached: true,
+      stdio: "ignore",
+    },
+  );
+  const browserProfile = await mkdtemp(
+    join(tmpdir(), "mounted-library-search-browser-"),
+  );
+  let browser;
+  let client;
+  let sessionId;
+
+  try {
+    const appUrl = `http://127.0.0.1:${appPort}${basePath}`;
+    await waitForHttp(appUrl);
+    ({ browser, client, sessionId } = await launchBrowser(
+      appUrl,
+      browserProfile,
+    ));
+
+    await waitForTestId(client, sessionId, "link-library");
+    await clickTestId(client, sessionId, "link-library");
+    await waitForTestId(client, sessionId, "button-new-profile");
+
+    const records = await seedLibrarySearchScenario(
+      client,
+      sessionId,
+      basePath,
+    );
+    // The library is already mounted, so reload after the external fixture
+    // writes to make its initial list read include every seeded record.
+    await reloadBrowserPage(client, sessionId);
+    await waitForTestId(client, sessionId, "button-new-profile");
+    await clickTestId(client, sessionId, "library-tab-resumes");
+    await waitForTestId(client, sessionId, "input-resumes-search");
+
+    const visibleRecordIds = async (kind) =>
+      evaluate(
+        client,
+        sessionId,
+        `Array.from(document.querySelectorAll('[data-testid^="button-use-${kind}-"]')).map((element) => element.getAttribute("data-testid")?.replace("button-use-${kind}-", ""))`,
+      );
+
+    assert.deepEqual(
+      new Set(await visibleRecordIds("resume")),
+      new Set([
+        records.labeledResumeId,
+        records.unlabeledResumeId,
+        records.legacyResumeId,
+      ]),
+      "the mounted resume library must include labeled, unlabeled, and legacy records",
+    );
+    assert.equal(
+      await evaluate(
+        client,
+        sessionId,
+        `document.querySelector("#library-panel-resumes")?.textContent.includes("Unlabeled resume")`,
+      ),
+      true,
+      "legacy and unlabeled resumes must retain their fallback label",
+    );
+
+    await setControlValue(
+      client,
+      sessionId,
+      "input-resumes-search",
+      "Platform master resume",
+    );
+    await waitForTestId(
+      client,
+      sessionId,
+      `button-use-resume-${records.labeledResumeId}`,
+    );
+    await waitForMissingTestId(
+      client,
+      sessionId,
+      `button-use-resume-${records.unlabeledResumeId}`,
+    );
+    await waitForMissingTestId(
+      client,
+      sessionId,
+      `button-use-resume-${records.legacyResumeId}`,
+    );
+    const labeledResumeRow = await evaluate(
+      client,
+      sessionId,
+      `document.querySelector('[data-testid="button-use-resume-${records.labeledResumeId}"]')?.closest("article")?.textContent ?? ""`,
+    );
+    assert.match(labeledResumeRow, /Search Persona resume · Platform master resume/);
+    const labeledResumeCreatedAt = await evaluate(
+      client,
+      sessionId,
+      `import(${JSON.stringify(`${basePath}src/lib/indexed-db.ts`)}).then(async ({ createLocalStore }) => (await createLocalStore().getResume(${JSON.stringify(records.labeledResumeId)}))?.createdAt)`,
+    );
+    const labeledResumeDate = await evaluate(
+      client,
+      sessionId,
+      `new Intl.DateTimeFormat(undefined, { month: "short", day: "numeric", year: "numeric" }).format(new Date(${JSON.stringify(labeledResumeCreatedAt)}))`,
+    );
+    assert.match(
+      labeledResumeRow,
+      new RegExp(`Saved ${labeledResumeDate.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}`),
+      "searching by resume label must retain Persona and saved-date metadata",
+    );
+
+    await setControlValue(
+      client,
+      sessionId,
+      "input-resumes-search",
+      "accessibility and design systems",
+    );
+    await waitForTestId(
+      client,
+      sessionId,
+      `button-use-resume-${records.labeledResumeId}`,
+    );
+    await waitForMissingTestId(
+      client,
+      sessionId,
+      `button-use-resume-${records.unlabeledResumeId}`,
+    );
+
+    await setControlValue(
+      client,
+      sessionId,
+      "input-resumes-search",
+      "resume text that does not exist",
+    );
+    await waitForPageText(client, sessionId, "No matching sources.");
+    await waitForMissingTestId(
+      client,
+      sessionId,
+      `button-use-resume-${records.labeledResumeId}`,
+    );
+
+    await clickTestId(client, sessionId, "button-clear-resumes-search");
+    await waitForMissingTestId(client, sessionId, "button-clear-resumes-search");
+    for (const resumeId of [
+      records.labeledResumeId,
+      records.unlabeledResumeId,
+      records.legacyResumeId,
+    ]) {
+      await waitForTestId(client, sessionId, `button-use-resume-${resumeId}`);
+    }
+
+    await clickTestId(client, sessionId, "library-tab-jobs");
+    await waitForTestId(client, sessionId, "input-jobs-search");
+    assert.deepEqual(
+      new Set(await visibleRecordIds("job")),
+      new Set([
+        records.labeledJobId,
+        records.unlabeledJobId,
+        records.legacyJobId,
+      ]),
+      "the mounted job library must include labeled, unlabeled, and legacy records",
+    );
+    assert.equal(
+      await evaluate(
+        client,
+        sessionId,
+        `document.querySelector("#library-panel-jobs")?.textContent.includes("Unlabeled job description")`,
+      ),
+      true,
+      "legacy and unlabeled jobs must retain their fallback label",
+    );
+
+    await setControlValue(
+      client,
+      sessionId,
+      "input-jobs-search",
+      "Platform role",
+    );
+    await waitForTestId(
+      client,
+      sessionId,
+      `button-use-job-${records.labeledJobId}`,
+    );
+    await waitForMissingTestId(
+      client,
+      sessionId,
+      `button-use-job-${records.unlabeledJobId}`,
+    );
+    await waitForMissingTestId(
+      client,
+      sessionId,
+      `button-use-job-${records.legacyJobId}`,
+    );
+
+    await setControlValue(
+      client,
+      sessionId,
+      "input-jobs-search",
+      "distributed systems and observability",
+    );
+    await waitForTestId(
+      client,
+      sessionId,
+      `button-use-job-${records.labeledJobId}`,
+    );
+    await waitForMissingTestId(
+      client,
+      sessionId,
+      `button-use-job-${records.unlabeledJobId}`,
+    );
+
+    await setControlValue(
+      client,
+      sessionId,
+      "input-jobs-search",
+      "job text that does not exist",
+    );
+    await waitForPageText(client, sessionId, "No matching sources.");
+    await waitForMissingTestId(
+      client,
+      sessionId,
+      `button-use-job-${records.labeledJobId}`,
+    );
+
+    await clickTestId(client, sessionId, "button-clear-jobs-search");
+    await waitForMissingTestId(client, sessionId, "button-clear-jobs-search");
+    for (const jobId of [
+      records.labeledJobId,
+      records.unlabeledJobId,
+      records.legacyJobId,
+    ]) {
+      await waitForTestId(client, sessionId, `button-use-job-${jobId}`);
+    }
+
+    await clickTestId(client, sessionId, "library-tab-generations");
+    await waitForPageText(client, sessionId, "Nothing saved here yet.");
   } finally {
     await client?.close();
     await stopProcess(browser);
