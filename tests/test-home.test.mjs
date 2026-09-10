@@ -13747,7 +13747,11 @@ test("keeps provider settings isolated between open tabs while sharing drafts", 
     await clickTestId(client, secondSessionId, "button-save-settings");
     await waitForPageText(client, secondSessionId, "Provider settings saved");
     await clickTestId(client, secondSessionId, "link-back-workspace");
-    await waitForTestId(client, secondSessionId, "button-parse-job-description");
+    await waitForTestId(
+      client,
+      secondSessionId,
+      "button-parse-job-description",
+    );
     await assertProviderGate(firstSessionId, true);
     await assertProviderGate(secondSessionId, true);
 
@@ -13861,7 +13865,8 @@ test("revokes provider access in every open tab when browser data is cleared", a
   let firstSessionId;
   let secondSessionId;
   const consoleMessages = [];
-  const profileName = "Browser-clear provider";
+  const firstProfileName = "Browser-clear primary";
+  const secondProfileName = "Browser-clear secondary";
 
   const readProviderStorage = (sessionId) =>
     evaluate(
@@ -13872,7 +13877,10 @@ test("revokes provider access in every open tab when browser data is cleared", a
         const parsedMetadata = metadata ? JSON.parse(metadata) : null;
         return {
           metadata,
-          profileId: parsedMetadata?.profiles?.[0]?.id ?? null,
+          profileIds:
+            parsedMetadata?.profiles?.map((profile) => profile.id) ?? [],
+          profileNames:
+            parsedMetadata?.profiles?.map((profile) => profile.name) ?? [],
           sessionKeys: sessionStorage.getItem("draftline-provider-settings:keys"),
         };
       })()`,
@@ -13945,7 +13953,7 @@ test("revokes provider access in every open tab when browser data is cleared", a
       client,
       firstSessionId,
       "input-provider-profile-name",
-      profileName,
+      firstProfileName,
     );
     await setControlValue(
       client,
@@ -13959,7 +13967,35 @@ test("revokes provider access in every open tab when browser data is cleared", a
     ({ sessionId: secondSessionId } = await openBrowserTab(client, appUrl));
     await waitForTestId(client, secondSessionId, "link-settings");
     await clickTestId(client, secondSessionId, "link-settings");
-    await waitForPageText(client, secondSessionId, profileName);
+    await waitForPageText(client, secondSessionId, firstProfileName);
+    await waitForPageText(client, secondSessionId, "openai · No key saved");
+    await setControlValue(
+      client,
+      secondSessionId,
+      "input-api-key-v2",
+      SECOND_TEST_API_KEY,
+    );
+    await clickTestId(client, secondSessionId, "button-save-settings");
+    await waitForPageText(client, secondSessionId, "AI profile updated");
+
+    // Add a second saved profile while both settings tabs are open. Each tab
+    // must retain its own keys for both profiles before the browser-wide clear.
+    await clickTestId(client, firstSessionId, "button-new-provider-profile");
+    await setControlValue(
+      client,
+      firstSessionId,
+      "input-provider-profile-name",
+      secondProfileName,
+    );
+    await setControlValue(
+      client,
+      firstSessionId,
+      "input-api-key-v2",
+      SECOND_TEST_API_KEY,
+    );
+    await clickTestId(client, firstSessionId, "button-save-settings");
+    await waitForPageText(client, firstSessionId, "AI profile saved");
+    await waitForPageText(client, secondSessionId, secondProfileName);
     await waitForPageText(client, secondSessionId, "openai · No key saved");
     await setControlValue(
       client,
@@ -13972,11 +14008,25 @@ test("revokes provider access in every open tab when browser data is cleared", a
 
     const firstStorageBeforeClear = await readProviderStorage(firstSessionId);
     const secondStorageBeforeClear = await readProviderStorage(secondSessionId);
-    assert.ok(firstStorageBeforeClear.profileId);
     assert.equal(
-      secondStorageBeforeClear.profileId,
-      firstStorageBeforeClear.profileId,
-      "both tabs must have the same shared provider profile before the clear",
+      firstStorageBeforeClear.profileIds.length,
+      2,
+      "the first tab must have two saved provider profiles before the clear",
+    );
+    assert.deepEqual(
+      [...firstStorageBeforeClear.profileNames].sort(),
+      [firstProfileName, secondProfileName].sort(),
+      "the first tab must retain both saved provider profile names before the clear",
+    );
+    assert.equal(
+      secondStorageBeforeClear.profileIds.length,
+      2,
+      "the second tab must have two saved provider profiles before the clear",
+    );
+    assert.deepEqual(
+      secondStorageBeforeClear.profileIds,
+      firstStorageBeforeClear.profileIds,
+      "both tabs must have the same shared provider profiles before the clear",
     );
     for (const [tabName, storage] of [
       ["first", firstStorageBeforeClear],
@@ -13984,20 +14034,29 @@ test("revokes provider access in every open tab when browser data is cleared", a
     ]) {
       assert.match(
         storage.metadata ?? "",
-        new RegExp(profileName),
+        new RegExp(`${firstProfileName}|${secondProfileName}`),
         `${tabName} tab must have provider metadata before the clear`,
       );
       assert.match(
         storage.sessionKeys ?? "",
         new RegExp(TEST_API_KEY),
-        `${tabName} tab must have its tab-scoped provider key before the clear`,
+        `${tabName} tab must have its first tab-scoped provider key before the clear`,
+      );
+      assert.match(
+        storage.sessionKeys ?? "",
+        new RegExp(SECOND_TEST_API_KEY),
+        `${tabName} tab must have its second tab-scoped provider key before the clear`,
       );
     }
 
     await clickTestId(client, firstSessionId, "link-back-workspace");
     await clickTestId(client, secondSessionId, "link-back-workspace");
     await waitForTestId(client, firstSessionId, "button-parse-job-description");
-    await waitForTestId(client, secondSessionId, "button-parse-job-description");
+    await waitForTestId(
+      client,
+      secondSessionId,
+      "button-parse-job-description",
+    );
     await setControlValue(
       client,
       firstSessionId,
@@ -14011,7 +14070,11 @@ test("revokes provider access in every open tab when browser data is cleared", a
       "Senior platform engineer",
     );
     await waitForMissingTestId(client, firstSessionId, "provider-setup-notice");
-    await waitForMissingTestId(client, secondSessionId, "provider-setup-notice");
+    await waitForMissingTestId(
+      client,
+      secondSessionId,
+      "provider-setup-notice",
+    );
     assert.equal(
       (await readProviderControls(firstSessionId)).parseDisabled,
       false,
@@ -14025,29 +14088,33 @@ test("revokes provider access in every open tab when browser data is cleared", a
 
     await clickTestId(client, firstSessionId, "link-settings");
     await clickTestId(client, secondSessionId, "link-settings");
-    await waitForPageText(client, firstSessionId, profileName);
-    await waitForPageText(client, secondSessionId, profileName);
+    await waitForPageText(client, firstSessionId, firstProfileName);
+    await waitForPageText(client, firstSessionId, secondProfileName);
+    await waitForPageText(client, secondSessionId, firstProfileName);
+    await waitForPageText(client, secondSessionId, secondProfileName);
 
     // Use a short-lived same-origin context to model browser-wide data
     // clearing. The two application tabs must receive the clear event; the
     // clearing context is closed so it cannot retain stale in-memory state.
-    const {
-      sessionId: clearingSessionId,
-      targetId: clearingTargetId,
-    } = await openBrowserTab(client, appUrl);
+    const { sessionId: clearingSessionId, targetId: clearingTargetId } =
+      await openBrowserTab(client, appUrl);
     await waitForTestId(client, clearingSessionId, "textarea-resume");
     await evaluate(client, clearingSessionId, `localStorage.clear(); true`);
     await client.send("Target.closeTarget", { targetId: clearingTargetId });
 
     for (const sessionId of [firstSessionId, secondSessionId]) {
-      await waitForMissingTestId(
-        client,
-        sessionId,
-        `button-select-provider-profile-${firstStorageBeforeClear.profileId}`,
-      );
+      for (const profileId of firstStorageBeforeClear.profileIds) {
+        await waitForMissingTestId(
+          client,
+          sessionId,
+          `button-select-provider-profile-${profileId}`,
+        );
+      }
       await waitForTestId(client, sessionId, "button-new-provider-profile");
       const storageAfterClear = await readProviderStorage(sessionId);
       assert.equal(storageAfterClear.metadata, null);
+      assert.deepEqual(storageAfterClear.profileIds, []);
+      assert.deepEqual(storageAfterClear.profileNames, []);
       assert.equal(storageAfterClear.sessionKeys, null);
     }
 
@@ -14080,7 +14147,13 @@ test("revokes provider access in every open tab when browser data is cleared", a
 
       const exposure = await readBrowserExposure(sessionId);
       const deletedMetadata = new RegExp(
-        `${profileName}|${firstStorageBeforeClear.profileId}|${TEST_API_KEY}`,
+        [
+          firstProfileName,
+          secondProfileName,
+          ...firstStorageBeforeClear.profileIds,
+          TEST_API_KEY,
+          SECOND_TEST_API_KEY,
+        ].join("|"),
       );
       assert.doesNotMatch(
         `${exposure.url}\n${exposure.referrer}\n${exposure.historyState}`,
@@ -14101,7 +14174,13 @@ test("revokes provider access in every open tab when browser data is cleared", a
     assert.equal(
       consoleMessages.some((message) =>
         new RegExp(
-          `${profileName}|${firstStorageBeforeClear.profileId}|${TEST_API_KEY}`,
+          [
+            firstProfileName,
+            secondProfileName,
+            ...firstStorageBeforeClear.profileIds,
+            TEST_API_KEY,
+            SECOND_TEST_API_KEY,
+          ].join("|"),
         ).test(message),
       ),
       false,
