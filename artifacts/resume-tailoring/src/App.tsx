@@ -514,11 +514,12 @@ function Home() {
         ),
       ]);
 
-      const profileId =
-        activeDraft?.profileId &&
-        nextProfiles.some((profile) => profile.id === activeDraft?.profileId)
+      const profileId = activeDraft
+        ? activeDraft.profileId &&
+          nextProfiles.some((profile) => profile.id === activeDraft?.profileId)
           ? activeDraft.profileId
-          : nextProfiles[0]?.id;
+          : undefined
+        : nextProfiles[0]?.id;
       setActiveProfileId((current) => current ?? profileId);
       setSavedResumes(nextResumes);
       clearStorageRecovery('library');
