@@ -8709,6 +8709,179 @@ test("clears the active workspace Persona when its saved resume is unassigned", 
   }
 });
 
+test("clears the Persona in another workspace tab when its saved resume is unassigned", async () => {
+  const appPort = await getFreePort();
+  const appProcess = spawn(
+    "pnpm",
+    ["--filter", "@workspace/resume-tailoring", "run", "dev"],
+    {
+      env: {
+        ...process.env,
+        BASE_PATH: "/",
+        PORT: String(appPort),
+        NODE_ENV: "test",
+      },
+      detached: true,
+      stdio: "ignore",
+    },
+  );
+  const browserProfile = await mkdtemp(
+    join(tmpdir(), "workspace-resume-unassignment-tabs-browser-"),
+  );
+  let browser;
+  let client;
+  let firstSessionId;
+  let secondSessionId;
+
+  try {
+    const appUrl = `http://127.0.0.1:${appPort}/`;
+    await waitForHttp(appUrl);
+    ({ browser, client, sessionId: firstSessionId } = await launchBrowser(
+      appUrl,
+      browserProfile,
+    ));
+
+    const sourceRecords = await evaluate(
+      client,
+      firstSessionId,
+      `import("/src/lib/indexed-db.ts").then(async ({ createLocalStore }) => {
+        const store = createLocalStore();
+        const profile = await store.createProfile({
+          name: "Current Persona",
+          skills: [],
+          workHistory: [],
+          achievements: [],
+          education: [],
+        });
+        const resume = await store.createResume({
+          profileId: profile.id,
+          rawText: "Saved resume source text",
+          source: "paste",
+        });
+        const job = await store.createJobDescription({
+          jdText: "Saved job description text",
+          parsedResult: {
+            requiredKeywords: ["TypeScript"],
+            preferredKeywords: ["React"],
+            industry: "Technology",
+            seniorityLevel: "Senior",
+          },
+        });
+        await store.saveWorkspaceDraft({
+          profileId: profile.id,
+          resumeId: resume.id,
+          jdId: job.id,
+          resumeText: "Workspace resume text that must stay unchanged",
+          jobDescriptionText: "Workspace job description that must stay unchanged",
+        });
+        return { resumeId: resume.id };
+      })`,
+    );
+
+    await reloadPage(client, firstSessionId, {
+      resumeText: "Workspace resume text that must stay unchanged",
+      jobDescriptionText: "Workspace job description that must stay unchanged",
+    });
+    await waitForTestId(client, firstSessionId, "select-active-profile");
+    ({ sessionId: secondSessionId } = await openBrowserTab(client, appUrl));
+    await waitForTestId(client, secondSessionId, "select-active-profile");
+    await waitForTextareas(client, secondSessionId, {
+      resume: "Workspace resume text that must stay unchanged",
+      jobDescription: "Workspace job description that must stay unchanged",
+    });
+    assert.notEqual(
+      await evaluate(
+        client,
+        secondSessionId,
+        `document.querySelector('[data-testid="select-active-profile"]')?.value`,
+      ),
+      "",
+      "both tabs must start with the saved Persona selected",
+    );
+    const initialSecondTabDraft = await readWorkspaceDraft(
+      client,
+      secondSessionId,
+    );
+    assert.deepEqual(
+      {
+        profileId: initialSecondTabDraft?.profileId,
+        resumeId: initialSecondTabDraft?.resumeId,
+      },
+      {
+        profileId: initialSecondTabDraft?.profileId,
+        resumeId: sourceRecords.resumeId,
+      },
+      "both tabs must start with the same saved resume",
+    );
+
+    await clickTestId(client, firstSessionId, "link-library");
+    await waitForTestId(client, firstSessionId, "button-new-profile");
+    await clickTestId(client, firstSessionId, "library-tab-resumes");
+    await clickTestId(
+      client,
+      firstSessionId,
+      `button-edit-resume-${sourceRecords.resumeId}`,
+    );
+    await waitForTestId(client, firstSessionId, "library-dialog");
+    await setSelectValue(
+      client,
+      firstSessionId,
+      `select-edit-resume-profile-${sourceRecords.resumeId}`,
+      "",
+    );
+    await clickTestId(
+      client,
+      firstSessionId,
+      `button-save-resume-${sourceRecords.resumeId}`,
+    );
+    await waitForMissingTestId(client, firstSessionId, "library-dialog");
+    await waitForPageText(client, firstSessionId, "Unassigned Persona resume");
+
+    const deadline = Date.now() + 5_000;
+    let secondTabProfileId;
+    while (Date.now() < deadline) {
+      secondTabProfileId = await evaluate(
+        client,
+        secondSessionId,
+        `document.querySelector('[data-testid="select-active-profile"]')?.value`,
+      );
+      if (secondTabProfileId === "") break;
+      await new Promise((resolve) => setTimeout(resolve, 50));
+    }
+    assert.equal(
+      secondTabProfileId,
+      "",
+      "the other workspace tab must clear only its Persona association",
+    );
+    await waitForTextareas(client, secondSessionId, {
+      resume: "Workspace resume text that must stay unchanged",
+      jobDescription: "Workspace job description that must stay unchanged",
+    });
+    const unassignedDraft = await readWorkspaceDraft(client, secondSessionId);
+    assert.deepEqual(
+      {
+        profileId: unassignedDraft?.profileId,
+        resumeId: unassignedDraft?.resumeId,
+      },
+      {
+        profileId: undefined,
+        resumeId: sourceRecords.resumeId,
+      },
+      "the shared draft must keep the resume while clearing its Persona",
+    );
+  } finally {
+    await client?.close();
+    await stopProcess(browser);
+    await stopProcess(appProcess);
+    await rm(browserProfile, {
+      recursive: true,
+      force: true,
+      maxRetries: 10,
+      retryDelay: 100,
+    });
+  }
+});
+
 test("preserves unsaved workspace edits while deleting a copied generated result", async () => {
   const appPort = await getFreePort();
   const appProcess = spawn(
