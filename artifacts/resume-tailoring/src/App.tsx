@@ -1451,7 +1451,8 @@ function Home() {
     const requestEpoch = providerRequestEpochRef.current;
     const providerRequestStillCurrent = () =>
       requestEpoch === providerRequestEpochRef.current &&
-      providerSettingsStore.hasTransientProviderRequestAccess(profile.id);
+      (Boolean(fixtureSettings) ||
+        providerSettingsStore.hasTransientProviderRequestAccess(profile.id));
     setGenerationFeedback((current) => {
       const next = { ...current };
       delete next[type];
