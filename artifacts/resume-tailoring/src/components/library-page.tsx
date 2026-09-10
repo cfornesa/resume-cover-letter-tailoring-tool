@@ -102,6 +102,8 @@ function deleteTargetMatchesChange(
 const GENERATION_UNDO_TIMEOUT_MS = 10_000;
 const MAX_GENERATION_UNDO_ENTRIES = 5;
 const RESUME_FILTER_STORAGE_KEY = 'draftline-library-resume-filter';
+const RESUME_SEARCH_STORAGE_KEY = 'draftline-library-resume-search';
+const JOB_SEARCH_STORAGE_KEY = 'draftline-library-job-search';
 
 type GenerationUndoEntry = {
   generation: Generation;
@@ -170,6 +172,28 @@ function saveResumeFilter(filter: ResumeFilter) {
     window.localStorage.setItem(RESUME_FILTER_STORAGE_KEY, filter);
   } catch {
     // The selected filter still works for this visit when browser storage is unavailable.
+  }
+}
+
+function readLibrarySearch(storageKey: string) {
+  if (typeof window === 'undefined') return '';
+  try {
+    return window.localStorage.getItem(storageKey) ?? '';
+  } catch {
+    return '';
+  }
+}
+
+function saveLibrarySearch(storageKey: string, search: string) {
+  if (typeof window === 'undefined') return;
+  try {
+    if (search) {
+      window.localStorage.setItem(storageKey, search);
+    } else {
+      window.localStorage.removeItem(storageKey);
+    }
+  } catch {
+    // The search still works for this visit when browser storage is unavailable.
   }
 }
 
@@ -758,8 +782,12 @@ function ConfirmDelete({
 export function LibraryPage() {
   const [tab, setTab] = useState<LibraryTab>('profiles');
   const [resumeFilter, setResumeFilter] = useState<ResumeFilter>(readResumeFilter);
-  const [resumeSearch, setResumeSearch] = useState('');
-  const [jobSearch, setJobSearch] = useState('');
+  const [resumeSearch, setResumeSearch] = useState(() =>
+    readLibrarySearch(RESUME_SEARCH_STORAGE_KEY),
+  );
+  const [jobSearch, setJobSearch] = useState(() =>
+    readLibrarySearch(JOB_SEARCH_STORAGE_KEY),
+  );
   const [profiles, setProfiles] = useState<Profile[]>([]);
   const [resumes, setResumes] = useState<Resume[]>([]);
   const [jobs, setJobs] = useState<JobDescription[]>([]);
@@ -1333,9 +1361,13 @@ export function LibraryPage() {
                   value={activeSourceSearch}
                   onChange={(event) => {
                     if (tab === 'resumes') {
-                      setResumeSearch(event.target.value);
+                      const search = event.target.value;
+                      setResumeSearch(search);
+                      saveLibrarySearch(RESUME_SEARCH_STORAGE_KEY, search);
                     } else {
-                      setJobSearch(event.target.value);
+                      const search = event.target.value;
+                      setJobSearch(search);
+                      saveLibrarySearch(JOB_SEARCH_STORAGE_KEY, search);
                     }
                   }}
                   placeholder={sourceSearchPlaceholder}
@@ -1348,8 +1380,10 @@ export function LibraryPage() {
                     onClick={() => {
                       if (tab === 'resumes') {
                         setResumeSearch('');
+                        saveLibrarySearch(RESUME_SEARCH_STORAGE_KEY, '');
                       } else {
                         setJobSearch('');
+                        saveLibrarySearch(JOB_SEARCH_STORAGE_KEY, '');
                       }
                     }}
                     className="library-button library-button-secondary shrink-0"

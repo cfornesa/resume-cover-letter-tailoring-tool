@@ -8675,6 +8675,115 @@ test("searches mounted saved-library labels, source text, and legacy records", a
       await waitForTestId(client, sessionId, `button-use-job-${jobId}`);
     }
 
+    await clickTestId(client, sessionId, "library-tab-resumes");
+    await waitForTestId(client, sessionId, "input-resumes-search");
+    await setControlValue(
+      client,
+      sessionId,
+      "input-resumes-search",
+      "Platform master resume",
+    );
+    await setSelectValue(
+      client,
+      sessionId,
+      "select-resume-filter",
+      "assigned",
+    );
+    await clickTestId(client, sessionId, "library-tab-jobs");
+    await waitForTestId(client, sessionId, "input-jobs-search");
+    await setControlValue(
+      client,
+      sessionId,
+      "input-jobs-search",
+      "Platform role",
+    );
+    await clickTestId(client, sessionId, "link-back-workspace");
+    await waitForTestId(client, sessionId, "select-active-profile");
+    await clickTestId(client, sessionId, "link-library");
+    await waitForTestId(client, sessionId, "button-new-profile");
+    await clickTestId(client, sessionId, "library-tab-resumes");
+    await waitForTestId(client, sessionId, "input-resumes-search");
+    assert.equal(
+      await evaluate(
+        client,
+        sessionId,
+        `document.querySelector('[data-testid="input-resumes-search"]')?.value`,
+      ),
+      "Platform master resume",
+      "leaving and returning must restore the saved resume search",
+    );
+    assert.equal(
+      await evaluate(
+        client,
+        sessionId,
+        `document.querySelector('[data-testid="select-resume-filter"]')?.value`,
+      ),
+      "assigned",
+      "leaving and returning must preserve the Persona filter",
+    );
+    await clickTestId(client, sessionId, "library-tab-jobs");
+    await waitForTestId(client, sessionId, "input-jobs-search");
+    assert.equal(
+      await evaluate(
+        client,
+        sessionId,
+        `document.querySelector('[data-testid="input-jobs-search"]')?.value`,
+      ),
+      "Platform role",
+      "leaving and returning must restore the saved job-description search",
+    );
+
+    await reloadBrowserPage(client, sessionId);
+    await waitForTestId(client, sessionId, "link-library");
+    await clickTestId(client, sessionId, "link-library");
+    await waitForTestId(client, sessionId, "button-new-profile");
+    await clickTestId(client, sessionId, "library-tab-resumes");
+    await waitForTestId(client, sessionId, "input-resumes-search");
+    assert.equal(
+      await evaluate(
+        client,
+        sessionId,
+        `document.querySelector('[data-testid="input-resumes-search"]')?.value`,
+      ),
+      "Platform master resume",
+      "reloading must restore the saved resume search",
+    );
+    assert.equal(
+      await evaluate(
+        client,
+        sessionId,
+        `document.querySelector('[data-testid="select-resume-filter"]')?.value`,
+      ),
+      "assigned",
+      "reloading must preserve the Persona filter",
+    );
+    await clickTestId(client, sessionId, "button-clear-resumes-search");
+    await waitForMissingTestId(client, sessionId, "button-clear-resumes-search");
+    await clickTestId(client, sessionId, "library-tab-jobs");
+    await waitForTestId(client, sessionId, "input-jobs-search");
+    assert.equal(
+      await evaluate(
+        client,
+        sessionId,
+        `document.querySelector('[data-testid="input-jobs-search"]')?.value`,
+      ),
+      "Platform role",
+      "reloading must restore the saved job-description search",
+    );
+    await clickTestId(client, sessionId, "button-clear-jobs-search");
+    await waitForMissingTestId(client, sessionId, "button-clear-jobs-search");
+    await clickTestId(client, sessionId, "library-tab-resumes");
+    await waitForTestId(client, sessionId, "input-resumes-search");
+    assert.equal(
+      await evaluate(
+        client,
+        sessionId,
+        `document.querySelector('[data-testid="input-resumes-search"]')?.value`,
+      ),
+      "",
+      "clearing the resume search must remove only the resume search",
+    );
+
     await clickTestId(client, sessionId, "library-tab-generations");
     await waitForPageText(client, sessionId, "Nothing saved here yet.");
   } finally {
