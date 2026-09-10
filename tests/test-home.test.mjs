@@ -13945,6 +13945,206 @@ test("refreshes saved provider profiles in an already-open tab without sharing k
   }
 });
 
+test("ignores a late generation response after another tab deletes its provider profile", async () => {
+  const appPort = await getFreePort();
+  const appProcess = spawn(
+    "pnpm",
+    ["--filter", "@workspace/resume-tailoring", "run", "dev"],
+    {
+      env: {
+        ...process.env,
+        BASE_PATH: "/",
+        PORT: String(appPort),
+        NODE_ENV: "test",
+      },
+      detached: true,
+      stdio: "ignore",
+    },
+  );
+  const browserProfile = await mkdtemp(
+    join(tmpdir(), "deleted-provider-request-browser-"),
+  );
+  let browser;
+  let client;
+  let firstSessionId;
+  let secondSessionId;
+
+  try {
+    const appUrl = `http://127.0.0.1:${appPort}/`;
+    await waitForHttp(appUrl);
+    ({ browser, client, sessionId: firstSessionId } = await launchBrowser(
+      appUrl,
+      browserProfile,
+    ));
+    await waitForTestId(client, firstSessionId, "textarea-resume");
+    await waitForMissingTestId(client, firstSessionId, "workspace-restoring");
+    await seedSourceRecords(client, firstSessionId);
+    await reloadPage(client, firstSessionId);
+    await waitForTestId(client, firstSessionId, "select-active-profile");
+    await installProviderMock(client, firstSessionId);
+
+    await clickTestId(client, firstSessionId, "link-settings");
+    await waitForTestId(client, firstSessionId, "input-api-key");
+    await setControlValue(
+      client,
+      firstSessionId,
+      "input-provider-profile-name",
+      "Fallback while generating",
+    );
+    await setControlValue(
+      client,
+      firstSessionId,
+      "input-api-key",
+      TEST_API_KEY,
+    );
+    await clickTestId(client, firstSessionId, "button-save-settings");
+    await waitForPageText(client, firstSessionId, "AI profile saved");
+    await clickTestId(client, firstSessionId, "button-new-provider-profile");
+    await waitForTestId(client, firstSessionId, "input-provider-profile-name");
+    await setControlValue(
+      client,
+      firstSessionId,
+      "input-provider-profile-name",
+      "Deleted while generating",
+    );
+    await setControlValue(
+      client,
+      firstSessionId,
+      "input-api-key",
+      SECOND_TEST_API_KEY,
+    );
+    await clickTestId(client, firstSessionId, "button-save-settings");
+    await waitForPageText(client, firstSessionId, "AI profile saved");
+    await clickTestId(client, firstSessionId, "link-back-workspace");
+    await waitForTestId(client, firstSessionId, "textarea-resume");
+
+    await setTextarea(
+      client,
+      firstSessionId,
+      "textarea-resume",
+      "Alex Candidate\nFrontend Engineer\nTypeScript and React",
+    );
+    await setControlValue(
+      client,
+      firstSessionId,
+      "textarea-job-description",
+      "Senior frontend engineer building reliable products.",
+    );
+    await clickTestId(client, firstSessionId, "button-parse-job-description");
+    await waitForTestId(client, firstSessionId, "parsed-job-description");
+    await waitForTestIdText(
+      client,
+      firstSessionId,
+      "job-description-feedback",
+      "parsed and saved",
+    );
+    await waitForEnabledTestId(
+      client,
+      firstSessionId,
+      "button-generate-resume",
+    );
+    await setProviderMockModes(client, firstSessionId, {
+      generateMode: "loading",
+    });
+    await clickTestId(client, firstSessionId, "button-generate-resume");
+    await waitForTestIdText(
+      client,
+      firstSessionId,
+      "button-generate-resume",
+      "Generating…",
+    );
+
+    ({ sessionId: secondSessionId } = await openBrowserTab(client, appUrl));
+    await waitForTestId(client, secondSessionId, "link-settings");
+    await clickTestId(client, secondSessionId, "link-settings");
+    await waitForPageText(client, secondSessionId, "Deleted while generating");
+    const deleteProfileTestId = await evaluate(
+      client,
+      secondSessionId,
+      `Array.from(document.querySelectorAll('[data-testid^="button-delete-provider-profile-"]'))
+        .find((button) => button.parentElement?.textContent.includes("Deleted while generating"))
+        ?.getAttribute("data-testid")`,
+    );
+    assert.ok(deleteProfileTestId);
+    const deletedProfileId = deleteProfileTestId.replace(
+      "button-delete-provider-profile-",
+      "",
+    );
+
+    await clickTestId(client, secondSessionId, deleteProfileTestId);
+    await waitForPageText(
+      client,
+      secondSessionId,
+      "AI profile removed from this browser",
+    );
+    await waitForTestIdText(
+      client,
+      firstSessionId,
+      "button-generate-resume",
+      "Generate resume",
+    );
+
+    // The mock deliberately does not reject on AbortSignal, so releasing it
+    // proves the application also ignores a response that arrives too late.
+    await releaseDelayedGeneration(client, firstSessionId);
+    const lateState = await evaluate(
+      client,
+      firstSessionId,
+      `new Promise((resolve) => setTimeout(async () => {
+        const { listGenerations } = await import("/src/lib/indexed-db.ts");
+        resolve({
+          generatedText:
+            document.querySelector('[data-testid="textarea-generated-resume"]')?.value ?? null,
+          bodyText: document.body.textContent ?? "",
+          markup: document.documentElement.innerHTML,
+          sessionStorage: Object.values(sessionStorage).join("\\n"),
+          generationCount: (await listGenerations()).length,
+        });
+      }, 100))`,
+    );
+    assert.equal(
+      lateState.generatedText,
+      null,
+      "a response for a deleted provider profile must not render a generated draft",
+    );
+    assert.doesNotMatch(
+      lateState.bodyText,
+      /Tailored resume saved in this browser|Cover letter saved in this browser|Generated resume for Alex|Deleted while generating/,
+      "late provider success and deleted profile state must stay out of the workspace",
+    );
+    assert.doesNotMatch(
+      lateState.markup,
+      new RegExp(deletedProfileId),
+      "the deleted provider profile identifier must not return to the workspace",
+    );
+    assert.doesNotMatch(
+      lateState.sessionStorage,
+      new RegExp(`${SECOND_TEST_API_KEY}|${deletedProfileId}`),
+      "the deleted provider key and profile identifier must not remain in tab storage",
+    );
+    assert.match(
+      lateState.sessionStorage,
+      new RegExp(TEST_API_KEY),
+      "the fallback provider profile must remain available after the active profile is deleted",
+    );
+    assert.equal(
+      lateState.generationCount,
+      0,
+      "a late provider response must not create a saved generated result",
+    );
+  } finally {
+    await client?.close();
+    await stopProcess(browser);
+    await stopProcess(appProcess);
+    await rm(browserProfile, {
+      recursive: true,
+      force: true,
+      maxRetries: 10,
+      retryDelay: 100,
+    });
+  }
+});
+
 test("restores the ATS report belonging to each saved generated draft", async () => {
   const appPort = await getFreePort();
   const appProcess = spawn(

@@ -25,3 +25,16 @@ rather than prove that unrelated history no longer gates the editor.
 **How to apply:** Keep draft, linked source records, and linked generations on
 the fast path; delay or fail only the secondary list reads when testing readiness
 and late-library correctness.
+
+Browser fixtures that seed IndexedDB after opening the app must wait for the
+initial workspace hydration marker to disappear before writing records and
+reloading. Otherwise the app's first empty hydration can overwrite the seeded
+draft.
+
+**Why:** The initial render exposes editable controls before its asynchronous
+snapshot read finishes, so seeding during that window races with the app's
+empty-state persistence.
+
+**How to apply:** On a fresh page, wait for the restoring marker to be absent
+before seeding records; after reload, wait for restored values or a
+state-specific control before continuing.

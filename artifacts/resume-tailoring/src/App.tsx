@@ -257,12 +257,14 @@ function Home() {
   const [fixtureAtsPending, setFixtureAtsPending] = useState<
     Partial<Record<GenerationType, boolean>>
   >({});
-  const [providerAccess, setProviderAccess] = useState(() => ({
-    hasApiKey: Boolean(
-      providerSettingsStore.getTransientProviderRequestSettings(),
-    ),
-    fixtureEnabled: Boolean(getProviderFixtureSettings()),
-  }));
+  const [providerAccess, setProviderAccess] = useState(() => {
+    const settings = providerSettingsStore.load();
+    return {
+      activeProfileId: settings.activeProfileId,
+      hasApiKey: settings.hasApiKey,
+      fixtureEnabled: Boolean(getProviderFixtureSettings()),
+    };
+  });
   const resumeRef = useRef<HTMLTextAreaElement>(null);
   const draftHydratedRef = useRef(false);
   const resumeInteractionRef = useRef(false);
@@ -270,6 +272,7 @@ function Home() {
   const parseAttemptRef = useRef(0);
   const parseAbortControllerRef = useRef<AbortController | undefined>(undefined);
   const providerReadyRef = useRef(false);
+  const providerProfileIdRef = useRef<string | undefined>(undefined);
   const generationAttemptRef = useRef<Record<GenerationType, number>>({
     resume: 0,
     coverLetter: 0,
@@ -336,10 +339,10 @@ function Home() {
 
   useEffect(() => {
     const refreshProviderAccess = () => {
+      const settings = providerSettingsStore.load();
       setProviderAccess({
-        hasApiKey: Boolean(
-          providerSettingsStore.getTransientProviderRequestSettings(),
-        ),
+        activeProfileId: settings.activeProfileId,
+        hasApiKey: settings.hasApiKey,
         fixtureEnabled: Boolean(getProviderFixtureSettings()),
       });
     };
@@ -370,6 +373,9 @@ function Home() {
   const coverLetterAtsMutation = useCheckAts();
 
   useEffect(() => {
+    const providerProfileChanged =
+      providerProfileIdRef.current !== undefined &&
+      providerProfileIdRef.current !== providerAccess.activeProfileId;
     if (providerReadyRef.current && !providerReady) {
       // Provider-backed feedback is only meaningful for the provider session
       // that produced it. Keep local records and resume-save feedback intact,
@@ -402,8 +408,41 @@ function Home() {
       setGenerationFeedback({});
       setAtsFeedback({});
     }
+    if (providerProfileChanged) {
+      // A profile can be deleted in another tab and replaced by a different
+      // profile that still has access in this tab. The request must remain
+      // bound to the profile that started it, not just to the fact that some
+      // provider key is still available.
+      parseAttemptRef.current += 1;
+      parseAbortControllerRef.current?.abort();
+      parseAbortControllerRef.current = undefined;
+      generationAttemptRef.current.resume += 1;
+      generationAttemptRef.current.coverLetter += 1;
+      generationAbortControllerRef.current.resume?.abort();
+      generationAbortControllerRef.current.coverLetter?.abort();
+      delete generationAbortControllerRef.current.resume;
+      delete generationAbortControllerRef.current.coverLetter;
+      atsAttemptRef.current.resume += 1;
+      atsAttemptRef.current.coverLetter += 1;
+      atsAbortControllerRef.current.resume?.abort();
+      atsAbortControllerRef.current.coverLetter?.abort();
+      delete atsAbortControllerRef.current.resume;
+      delete atsAbortControllerRef.current.coverLetter;
+      resumeGenerationMutation.reset();
+      coverLetterGenerationMutation.reset();
+      resumeAtsMutation.reset();
+      coverLetterAtsMutation.reset();
+      setRealParsePending(false);
+      setFixtureParsePending(false);
+      setFixtureGenerationPending({});
+      setFixtureAtsPending({});
+      setJobDescriptionFeedback(undefined);
+      setGenerationFeedback({});
+      setAtsFeedback({});
+    }
     providerReadyRef.current = providerReady;
-  }, [providerReady]);
+    providerProfileIdRef.current = providerAccess.activeProfileId;
+  }, [providerAccess.activeProfileId, providerReady]);
 
   const retainStorageRecovery = (
     error: unknown,
