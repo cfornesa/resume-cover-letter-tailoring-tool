@@ -7633,6 +7633,206 @@ test("removes profile and job-description cascades from every open library tab",
   }
 });
 
+test("keeps an unassigned resume after Persona deletion and lets the library reassign it", async () => {
+  const appPort = await getFreePort();
+  const appProcess = spawn(
+    "pnpm",
+    ["--filter", "@workspace/resume-tailoring", "run", "dev"],
+    {
+      env: {
+        ...process.env,
+        BASE_PATH: "/",
+        PORT: String(appPort),
+        NODE_ENV: "test",
+      },
+      detached: true,
+      stdio: "ignore",
+    },
+  );
+  const browserProfile = await mkdtemp(
+    join(tmpdir(), "unassigned-resume-reassignment-browser-"),
+  );
+  let browser;
+  let client;
+  let sessionId;
+
+  try {
+    const appUrl = `http://127.0.0.1:${appPort}/`;
+    await waitForHttp(appUrl);
+    ({ browser, client, sessionId } = await launchBrowser(
+      appUrl,
+      browserProfile,
+    ));
+
+    const sourceRecords = await evaluate(
+      client,
+      sessionId,
+      `import("/src/lib/indexed-db.ts").then(async ({ createLocalStore }) => {
+        const store = createLocalStore();
+        const deletedProfile = await store.createProfile({
+          name: "Temporary Persona",
+          skills: [],
+          workHistory: [],
+          achievements: [],
+          education: [],
+        });
+        const replacementProfile = await store.createProfile({
+          name: "Replacement Persona",
+          skills: [],
+          workHistory: [],
+          achievements: [],
+          education: [],
+        });
+        const resume = await store.createResume({
+          rawText: "Unassigned candidate\\nProduct Designer",
+          source: "upload",
+        });
+        return {
+          deletedProfileId: deletedProfile.id,
+          replacementProfileId: replacementProfile.id,
+          resumeId: resume.id,
+        };
+      })`,
+    );
+
+    await reloadPage(client, sessionId);
+    await waitForTestId(client, sessionId, "link-library");
+    await clickTestId(client, sessionId, "link-library");
+    await waitForTestId(client, sessionId, "button-new-profile");
+
+    await clickTestId(client, sessionId, "library-tab-resumes");
+    await waitForTestIdText(
+      client,
+      sessionId,
+      "library-tab-resumes",
+      "Resumes (1)",
+    );
+    await waitForTestId(
+      client,
+      sessionId,
+      `button-edit-resume-${sourceRecords.resumeId}`,
+    );
+    assert.deepEqual(
+      await evaluate(
+        client,
+        sessionId,
+        `(() => {
+          const panel = document.querySelector('#library-panel-resumes');
+          return {
+            hasUnassignedLabel: panel?.textContent.includes("Unassigned Persona resume") ?? false,
+            hasImportedSource: panel?.textContent.includes("Imported file") ?? false,
+            hasOriginalText: panel?.textContent.includes("Unassigned candidate Product Designer") ?? false,
+          };
+        })()`,
+      ),
+      {
+        hasUnassignedLabel: true,
+        hasImportedSource: true,
+        hasOriginalText: true,
+      },
+    );
+
+    await clickTestId(client, sessionId, "library-tab-profiles");
+    await waitForTestId(
+      client,
+      sessionId,
+      `button-delete-profile-${sourceRecords.deletedProfileId}`,
+    );
+    await clickTestId(
+      client,
+      sessionId,
+      `button-delete-profile-${sourceRecords.deletedProfileId}`,
+    );
+    await waitForTestId(client, sessionId, "library-dialog");
+    await clickTestId(client, sessionId, "button-confirm-delete");
+    await waitForMissingTestId(client, sessionId, "library-dialog");
+    await waitForTestIdText(
+      client,
+      sessionId,
+      "library-tab-profiles",
+      "Personas (1)",
+    );
+
+    await clickTestId(client, sessionId, "library-tab-resumes");
+    await waitForTestIdText(
+      client,
+      sessionId,
+      "library-tab-resumes",
+      "Resumes (1)",
+    );
+    await clickTestId(
+      client,
+      sessionId,
+      `button-edit-resume-${sourceRecords.resumeId}`,
+    );
+    await waitForTestId(client, sessionId, "library-dialog");
+    assert.deepEqual(
+      await evaluate(
+        client,
+        sessionId,
+        `(() => ({
+          rawText: document.querySelector('[data-testid="textarea-edit-resume-${sourceRecords.resumeId}"]')?.value,
+          source: document.querySelector('[data-testid="select-edit-resume-source-${sourceRecords.resumeId}"]')?.value,
+          profile: document.querySelector('[data-testid="select-edit-resume-profile-${sourceRecords.resumeId}"]')?.value,
+        }))()`,
+      ),
+      {
+        rawText: "Unassigned candidate\nProduct Designer",
+        source: "upload",
+        profile: "",
+      },
+    );
+    await evaluate(
+      client,
+      sessionId,
+      `(() => {
+        const select = document.querySelector('[data-testid="select-edit-resume-profile-${sourceRecords.resumeId}"]');
+        if (!(select instanceof HTMLSelectElement)) throw new Error("Resume Persona selector was not found.");
+        select.value = ${JSON.stringify(sourceRecords.replacementProfileId)};
+        select.dispatchEvent(new Event("change", { bubbles: true }));
+        return select.value;
+      })()`,
+    );
+    await clickTestId(
+      client,
+      sessionId,
+      `button-save-resume-${sourceRecords.resumeId}`,
+    );
+    await waitForMissingTestId(client, sessionId, "library-dialog");
+    await waitForPageText(client, sessionId, "Replacement Persona resume");
+
+    assert.deepEqual(
+      await evaluate(
+        client,
+        sessionId,
+        `import("/src/lib/indexed-db.ts").then(async ({ createLocalStore }) => {
+          const resume = await createLocalStore().getResume(${JSON.stringify(sourceRecords.resumeId)});
+          return {
+            profileId: resume?.profileId,
+            rawText: resume?.rawText,
+            source: resume?.source,
+          };
+        })`,
+      ),
+      {
+        profileId: sourceRecords.replacementProfileId,
+        rawText: "Unassigned candidate\nProduct Designer",
+        source: "upload",
+      },
+    );
+  } finally {
+    await client?.close();
+    await stopProcess(browser);
+    await stopProcess(appProcess);
+    await rm(browserProfile, {
+      recursive: true,
+      force: true,
+      maxRetries: 10,
+      retryDelay: 100,
+    });
+  }
+});
+
 test("preserves unsaved workspace edits while deleting a copied generated result", async () => {
   const appPort = await getFreePort();
   const appProcess = spawn(

@@ -427,16 +427,16 @@ function ResumeForm({
     <form className="grid gap-4" onSubmit={submit}>
       {conflict && <p role="alert" aria-atomic="true" className="rounded-lg border border-amber-500/30 bg-amber-500/10 px-3 py-2 text-sm leading-5 text-amber-800 dark:text-amber-200">{conflict}</p>}
       <Field label="Persona" hint="Optional. You can assign this resume later.">
-        <select value={form.profileId} onChange={(event) => setForm((current) => ({ ...current, profileId: event.target.value }))} className="library-input">
+        <select data-testid={resume ? `select-edit-resume-profile-${resume.id}` : 'select-new-resume-profile'} value={form.profileId} onChange={(event) => setForm((current) => ({ ...current, profileId: event.target.value }))} className="library-input">
           <option value="">No Persona (unassigned)</option>
           {profiles.map((profile) => <option key={profile.id} value={profile.id}>{profile.name}</option>)}
         </select>
       </Field>
       <Field label="Resume text" hint="This stays in this browser and is only sent to the provider when you use a future tailoring action.">
-        <textarea autoFocus={!resume} value={form.rawText} onChange={(event) => setForm((current) => ({ ...current, rawText: event.target.value }))} placeholder="Paste the resume you want to reuse…" className="library-textarea min-h-64" />
+        <textarea data-testid={resume ? `textarea-edit-resume-${resume.id}` : 'textarea-new-resume'} autoFocus={!resume} value={form.rawText} onChange={(event) => setForm((current) => ({ ...current, rawText: event.target.value }))} placeholder="Paste the resume you want to reuse…" className="library-textarea min-h-64" />
       </Field>
       <Field label="Source">
-        <select value={form.source} onChange={(event) => setForm((current) => ({ ...current, source: event.target.value as ResumeFormState['source'] }))} className="library-input">
+        <select data-testid={resume ? `select-edit-resume-source-${resume.id}` : 'select-new-resume-source'} value={form.source} onChange={(event) => setForm((current) => ({ ...current, source: event.target.value as ResumeFormState['source'] }))} className="library-input">
           <option value="paste">Pasted text</option>
           <option value="upload">Imported file</option>
         </select>
@@ -444,7 +444,7 @@ function ResumeForm({
       {error && <p id="resume-form-error" role="alert" aria-atomic="true" className="rounded-lg bg-destructive/10 px-3 py-2 text-sm text-destructive">{error}</p>}
       <div className="flex flex-col-reverse gap-2 pt-2 sm:flex-row sm:justify-end">
         <button type="button" onClick={onClose} className="library-button library-button-secondary">Cancel</button>
-        <button type="submit" disabled={saving} className="library-button">{saving ? 'Saving…' : resume ? 'Save changes' : 'Save resume'}</button>
+        <button type="submit" data-testid={resume ? `button-save-resume-${resume.id}` : 'button-save-resume'} disabled={saving} className="library-button">{saving ? 'Saving…' : resume ? 'Save changes' : 'Save resume'}</button>
       </div>
     </form>
   );
@@ -1082,7 +1082,7 @@ export function LibraryPage() {
               {((tab === 'profiles' && profiles.length === 0) || (tab === 'resumes' && resumes.length === 0) || (tab === 'jobs' && jobs.length === 0) || (tab === 'generations' && generations.length === 0)) && (
                 <div className="rounded-xl border border-dashed border-border p-8 text-center">
                   <p className="font-serif text-xl font-semibold">Nothing saved here yet.</p>
-                  <p className="mx-auto mt-2 max-w-md text-sm leading-6 text-muted-foreground">{tab === 'profiles' ? 'Create a profile once, then reuse its context for every role.' : tab === 'resumes' ? 'Save a resume under a profile to make your source material reusable.' : tab === 'jobs' ? 'Parsed job descriptions will appear here after you save a role from the workspace.' : 'Generated resumes and cover letters will appear here after a successful generation.'}</p>
+                  <p className="mx-auto mt-2 max-w-md text-sm leading-6 text-muted-foreground">{tab === 'profiles' ? 'Create a profile once, then reuse its context for every role.' : tab === 'resumes' ? 'Save source material with or without a Persona so it is ready when you need it.' : tab === 'jobs' ? 'Parsed job descriptions will appear here after you save a role from the workspace.' : 'Generated resumes and cover letters will appear here after a successful generation.'}</p>
                 </div>
               )}
             </div>

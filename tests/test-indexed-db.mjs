@@ -297,6 +297,41 @@ test("supports unassigned resumes and later Persona association", async () => {
   assert.deepEqual(await store.listResumes(), [unassignedAgain]);
 });
 
+test("preserves an unassigned resume through Persona deletion and reassignment", async () => {
+  const store = makeStore();
+  const deletedProfile = await store.createProfile({
+    name: "Temporary Persona",
+    skills: [],
+    workHistory: [],
+    achievements: [],
+    education: [],
+  });
+  const replacementProfile = await store.createProfile({
+    name: "Replacement Persona",
+    skills: [],
+    workHistory: [],
+    achievements: [],
+    education: [],
+  });
+  const resume = await store.createResume({
+    rawText: "Unassigned candidate\nProduct Designer",
+    source: "upload",
+  });
+
+  await store.deleteProfile(deletedProfile.id);
+
+  assert.deepEqual(await store.getResume(resume.id), resume);
+  assert.deepEqual(await store.listResumes(), [resume]);
+
+  const reassigned = await store.updateResume(resume.id, {
+    profileId: replacementProfile.id,
+  });
+  assert.equal(reassigned.profileId, replacementProfile.id);
+  assert.equal(reassigned.rawText, resume.rawText);
+  assert.equal(reassigned.source, resume.source);
+  assert.deepEqual(await store.listResumes(replacementProfile.id), [reassigned]);
+});
+
 test("persists and updates related profiles, resumes, JDs, and generations", async () => {
   const store = makeStore();
   const profile = await store.createProfile({
