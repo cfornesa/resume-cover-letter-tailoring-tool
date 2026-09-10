@@ -41,7 +41,7 @@ test("normalizes blank optional provider settings without persisting empty value
   );
 });
 
-test("persists non-secret settings and keeps the API key transient", () => {
+test("persists multiple provider profiles and restores their keys", () => {
   const storage = new MemoryStorage();
   const store = createProviderSettingsStore(storage);
 
@@ -56,24 +56,15 @@ test("persists non-secret settings and keeps the API key transient", () => {
   assert.equal(saved.hasApiKey, true);
   const raw = storage.getItem(PROVIDER_SETTINGS_STORAGE_KEY);
   assert.ok(raw);
-  assert.doesNotMatch(raw, /sk-ant-private/);
-  assert.deepEqual(JSON.parse(raw), {
-    provider: "anthropic",
-    baseUrl: "https://api.example.test/v1",
-    model: "claude-sonnet",
-    organization: "team-a",
-  });
+  const persisted = JSON.parse(raw) as { profiles: Array<Record<string, unknown>> };
+  assert.equal(persisted.profiles.length, 1);
+  assert.equal(persisted.profiles[0]?.apiKey, "sk-ant-private");
+  assert.equal(persisted.profiles[0]?.provider, "anthropic");
 
   const reloadedStore = createProviderSettingsStore(storage);
-  assert.deepEqual(reloadedStore.load(), {
-    provider: "anthropic",
-    baseUrl: "https://api.example.test/v1",
-    model: "claude-sonnet",
-    organization: "team-a",
-    hasApiKey: false,
-  });
-  assert.equal(reloadedStore.getTransientProviderRequestSettings(), undefined);
-  assert.deepEqual(store.getTransientProviderRequestSettings(), {
+  assert.equal(reloadedStore.load().hasApiKey, true);
+  assert.equal(reloadedStore.load().profiles.length, 1);
+  assert.deepEqual(reloadedStore.getTransientProviderRequestSettings(), {
     provider: "anthropic",
     apiKey: "sk-ant-private",
     baseUrl: "https://api.example.test/v1",
@@ -98,11 +89,47 @@ test("rejects invalid settings before writing and supports reset", () => {
   store.save({ provider: "gemini", apiKey: "secret" });
   assert.equal(store.load().hasApiKey, true);
   assert.deepEqual(store.reset(), {
+    profiles: [],
     provider: "openai",
     hasApiKey: false,
   });
   assert.equal(storage.getItem(PROVIDER_SETTINGS_STORAGE_KEY), null);
   assert.equal(store.getTransientProviderRequestSettings(), undefined);
+});
+
+test("supports independent keys for the same provider and ignores malformed profiles", () => {
+  const storage = new MemoryStorage();
+  const store = createProviderSettingsStore(storage);
+  const first = store.save({
+    name: "Work OpenAI",
+    provider: "openai",
+    apiKey: "work-key",
+  });
+  const second = store.saveProfile({
+    name: "Personal OpenAI",
+    provider: "openai",
+    apiKey: "personal-key",
+  });
+
+  assert.equal(second.profiles.length, 2);
+  assert.notEqual(first.activeProfileId, second.activeProfileId);
+  assert.deepEqual(store.getTransientProviderRequestSettings(), {
+    provider: "openai",
+    apiKey: "personal-key",
+  });
+  store.select(first.activeProfileId!);
+  assert.equal(store.getTransientProviderRequestSettings()?.apiKey, "work-key");
+
+  storage.setItem(
+    PROVIDER_SETTINGS_STORAGE_KEY,
+    JSON.stringify({
+      profiles: [{ id: "broken", name: "Broken", provider: "not-a-provider", apiKey: "x" }],
+      activeProfileId: "broken",
+    }),
+  );
+  const recovered = createProviderSettingsStore(storage);
+  assert.equal(recovered.load().hasApiKey, false);
+  assert.equal(recovered.load().profiles.length, 0);
 });
 
 test("notifies subscribers when transient provider access changes", () => {

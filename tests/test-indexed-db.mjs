@@ -265,6 +265,38 @@ test("normalizes pasted resumes, replaces the linked record, and clears it", asy
   });
 });
 
+test("supports unassigned resumes and later Persona association", async () => {
+  const store = makeStore();
+  const parsed = ResumePasteInputSchema.parse({
+    rawText: "Unassigned candidate\nProduct Designer",
+  });
+  const resume = await store.createResume({
+    ...parsed,
+    source: "paste",
+  });
+  assert.equal(resume.profileId, undefined);
+  assert.deepEqual(await store.listResumes(), [resume]);
+
+  const profile = await store.createProfile({
+    name: "Later Persona",
+    skills: [],
+    workHistory: [],
+    achievements: [],
+    education: [],
+  });
+  const assigned = await store.updateResume(resume.id, {
+    profileId: profile.id,
+  });
+  assert.equal(assigned.profileId, profile.id);
+  assert.deepEqual(await store.listResumes(profile.id), [assigned]);
+
+  const unassignedAgain = await store.updateResume(resume.id, {
+    profileId: null,
+  });
+  assert.equal(unassignedAgain.profileId, undefined);
+  assert.deepEqual(await store.listResumes(), [unassignedAgain]);
+});
+
 test("persists and updates related profiles, resumes, JDs, and generations", async () => {
   const store = makeStore();
   const profile = await store.createProfile({

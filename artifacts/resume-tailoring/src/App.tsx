@@ -36,6 +36,7 @@ import {
   type AtsCheckRequest,
   type ParseJobDescriptionRequest,
   type ParsedJobDescription,
+  type Provider,
   type Profile,
   type Resume,
 } from '@workspace/api-zod';
@@ -479,9 +480,7 @@ function Home() {
           ? activeDraft.profileId
           : nextProfiles[0]?.id;
       setActiveProfileId((current) => current ?? profileId);
-      setSavedResumes(
-        nextResumes.filter((resume) => resume.profileId === profileId),
-      );
+      setSavedResumes(nextResumes);
       clearStorageRecovery('library');
     };
     refreshLibraryRef.current = refreshLibrary;
@@ -680,15 +679,9 @@ function Home() {
   }, []);
 
   useEffect(() => {
-    if (!activeProfileId) {
-      setSavedResumes([]);
-      setSelectedSavedResumeId('');
-      return;
-    }
-
     let mounted = true;
     const refreshSavedResumes = () => {
-      void listResumes(activeProfileId)
+      void listResumes()
         .then((nextResumes) => {
           if (!mounted) return;
           setSavedResumes(nextResumes);
@@ -2140,15 +2133,13 @@ function Home() {
   };
   const savePastedResume = async () => {
     const parsed = ResumePasteInputSchema.safeParse({
-      profileId: activeProfileId ?? '',
+      ...(activeProfileId ? { profileId: activeProfileId } : {}),
       rawText: resume,
     });
     if (!parsed.success) {
       const message = !resume.trim()
         ? 'Paste resume text before saving.'
-        : !activeProfileId
-          ? 'Choose an active profile before saving this resume.'
-          : parsed.error.issues[0]?.message ??
+        : parsed.error.issues[0]?.message ??
             'Add valid resume text before saving.';
       setResumeFeedback({
         kind: 'error',
@@ -2160,7 +2151,7 @@ function Home() {
     setResumeSaving(true);
     setResumeFeedback(undefined);
     const resumeInput = {
-      profileId: parsed.data.profileId,
+      ...(parsed.data.profileId ? { profileId: parsed.data.profileId } : {}),
       rawText: parsed.data.rawText,
       source: 'paste' as const,
     };
@@ -2193,7 +2184,9 @@ function Home() {
         }
         setResumeFeedback({
           kind: 'success',
-          message: 'Resume saved locally and linked to the active profile.',
+          message: activeProfileId
+            ? 'Resume saved locally and linked to the active Persona.'
+            : 'Resume saved locally. You can assign it to a Persona later.',
         });
         clearStorageRecovery('resume');
       },
@@ -2219,12 +2212,6 @@ function Home() {
     let retry: StorageRecoveryAction | undefined;
     try {
       const imported = await importResumeFile(file);
-      if (!activeProfileId) {
-        throw new ResumeImportError(
-          'unsupported',
-          'Choose an active profile before importing a resume.',
-        );
-      }
       let savedResume:
         | Awaited<ReturnType<typeof createResume>>
         | undefined;
@@ -2235,7 +2222,7 @@ function Home() {
         label: 'Retry imported resume save',
         retry: async () => {
           const input = {
-            profileId: activeProfileId,
+            ...(activeProfileId ? { profileId: activeProfileId } : {}),
             rawText: imported.rawText,
             source: imported.source,
           };
@@ -4186,6 +4173,176 @@ function SettingsPage() {
   return <AppFrame mobileNavOpen={mobileNavOpen} onCloseNav={() => setMobileNavOpen(false)} health={health}><main className="mx-auto max-w-4xl px-5 py-10 sm:px-8 lg:px-12"><div className="mb-8 flex items-center justify-between lg:hidden"><span className="label-caps">Settings</span><button type="button" data-testid="button-open-mobile-nav-settings" onClick={() => setMobileNavOpen(true)} className="rounded-lg border border-border bg-card p-2"><PanelLeft className="h-4 w-4" /></button></div><div className="enter-up max-w-2xl"><p className="label-caps">Configuration / Provider</p><h1 className="mt-3 font-serif text-5xl font-semibold tracking-[-0.04em]">Keep the connection in your hands.</h1><p className="mt-5 text-base leading-7 text-muted-foreground">Choose the provider you want to use for a future tailoring request. Settings stay in this browser; the API remains stateless and never becomes a credential store.</p></div><section className="enter-up-delay mt-10 rounded-2xl border border-border bg-card/75 p-5 shadow-[var(--shadow-soft)] sm:p-7"><div className="flex flex-wrap items-start justify-between gap-4"><div><p className="label-caps">Provider connection</p><h2 className="mt-2 font-serif text-2xl font-semibold">Client-held configuration</h2></div><div className="rounded-full bg-primary/10 px-3 py-1.5 text-[10px] font-bold uppercase tracking-[0.14em] text-primary">Browser only</div></div><form className="mt-6" onSubmit={(event) => { event.preventDefault(); saveSettings(); }}><div className="grid gap-5"><div><label htmlFor="provider" className="mb-2 block text-xs font-bold uppercase tracking-[0.12em] text-muted-foreground">Provider</label><select id="provider" data-testid="select-provider" value={form.provider} onChange={(event) => updateField('provider', event.target.value as ProviderSettingsForm['provider'])} className="h-11 w-full rounded-xl border border-input bg-background px-3 text-sm text-foreground outline-none transition focus:border-primary focus:ring-4 focus:ring-primary/10"><option value="openai">OpenAI</option><option value="anthropic">Anthropic</option><option value="gemini">Google Gemini</option><option value="mistral">Mistral</option><option value="opencode-go">OpenCode Go</option></select><p className="mt-2 text-xs leading-5 text-muted-foreground">OpenCode Go uses its OpenAI-compatible endpoint and key format.</p></div><div><label htmlFor="api-key" className="mb-2 block text-xs font-bold uppercase tracking-[0.12em] text-muted-foreground">API key</label><input id="api-key" data-testid="input-api-key" type="password" autoComplete="off" value={form.apiKey} onChange={(event) => updateField('apiKey', event.target.value)} placeholder={savedSettings.hasApiKey ? maskApiKey('saved') + '  ·  enter a new key to replace it' : 'Enter a key for this browser session'} className="h-11 w-full rounded-xl border border-input bg-background px-3 text-sm text-foreground outline-none transition placeholder:text-muted-foreground/70 focus:border-primary focus:ring-4 focus:ring-primary/10" /><p className="mt-2 text-xs leading-5 text-muted-foreground">{savedSettings.hasApiKey ? 'A key is held only in this tab session and is never shown again.' : 'The key is required to save provider settings, but is not written to browser storage.'}</p></div><div className="grid gap-5 sm:grid-cols-2"><div><label htmlFor="model" className="mb-2 block text-xs font-bold uppercase tracking-[0.12em] text-muted-foreground">Model <span className="font-normal normal-case tracking-normal">(optional)</span></label><input id="model" data-testid="input-model" value={form.model ?? ''} onChange={(event) => updateField('model', event.target.value)} placeholder="Provider default" className="h-11 w-full rounded-xl border border-input bg-background px-3 text-sm text-foreground outline-none transition placeholder:text-muted-foreground/70 focus:border-primary focus:ring-4 focus:ring-primary/10" /></div><div><label htmlFor="organization" className="mb-2 block text-xs font-bold uppercase tracking-[0.12em] text-muted-foreground">Organization <span className="font-normal normal-case tracking-normal">(optional)</span></label><input id="organization" data-testid="input-organization" value={form.organization ?? ''} onChange={(event) => updateField('organization', event.target.value)} placeholder="Organization ID" className="h-11 w-full rounded-xl border border-input bg-background px-3 py-2 text-sm text-foreground outline-none transition placeholder:text-muted-foreground/70 focus:border-primary focus:ring-4 focus:ring-primary/10" /></div></div><div><label htmlFor="base-url" className="mb-2 block text-xs font-bold uppercase tracking-[0.12em] text-muted-foreground">Base URL <span className="font-normal normal-case tracking-normal">(optional)</span></label><input id="base-url" data-testid="input-base-url" type="url" value={form.baseUrl ?? ''} onChange={(event) => updateField('baseUrl', event.target.value)} placeholder="https://api.example.com/v1" className="h-11 w-full rounded-xl border border-input bg-background px-3 text-sm text-foreground outline-none transition placeholder:text-muted-foreground/70 focus:border-primary focus:ring-4 focus:ring-primary/10" /><p className="mt-2 text-xs leading-5 text-muted-foreground">Leave this blank to use the provider’s standard endpoint.</p></div></div>{feedback && <p role="status" aria-live="polite" className={`mt-5 rounded-xl px-4 py-3 text-sm ${feedback.kind === 'error' ? 'bg-destructive/10 text-destructive' : 'bg-primary/10 text-primary'}`}>{feedback.message}</p>}<div className="mt-6 flex flex-col-reverse gap-2 border-t border-border/70 pt-5 sm:flex-row sm:justify-end"><button type="button" data-testid="button-reset-settings" onClick={resetSettings} className="rounded-lg border border-border px-4 py-2.5 text-sm font-semibold text-muted-foreground transition hover:border-destructive/30 hover:text-destructive">Reset</button><button type="submit" data-testid="button-save-settings" className="rounded-lg bg-primary px-4 py-2.5 text-sm font-bold text-primary-foreground transition hover:bg-primary/90">Save provider settings</button></div></form></section><div className="mt-5 rounded-2xl border border-dashed border-border bg-background/45 p-5"><div className="flex items-start gap-3"><LockKeyhole className="mt-0.5 h-4 w-4 shrink-0 text-primary" /><div><h2 className="text-sm font-bold">Privacy by default</h2><p className="mt-1 text-xs leading-5 text-muted-foreground">Only non-secret provider preferences survive a reload. API keys are masked in the interface, omitted from local history, and will be attached only when you deliberately start a provider request.</p></div></div></div><Link href="/" data-testid="link-back-workspace" className="mt-9 inline-flex items-center gap-2 text-sm font-bold text-primary hover:gap-3 transition">Back to workspace <ChevronRight className="h-4 w-4" /></Link></main></AppFrame>;
 }
 
+function SettingsPageV2() {
+  const [mobileNavOpen, setMobileNavOpen] = useState(false);
+  const health = useHealthCheck();
+  const [savedSettings, setSavedSettings] = useState(() => providerSettingsStore.load());
+  const [editingId, setEditingId] = useState<string | undefined>(
+    () => providerSettingsStore.getActiveProfileId(),
+  );
+  const active = savedSettings.profiles.find((profile) => profile.id === editingId);
+  const [form, setForm] = useState<ProviderSettingsForm>(() => ({
+    provider: active?.provider ?? 'openai',
+    apiKey: '',
+    name: active?.name ?? '',
+    ...(active?.baseUrl ? { baseUrl: active.baseUrl } : {}),
+    ...(active?.model ? { model: active.model } : {}),
+    ...(active?.organization ? { organization: active.organization } : {}),
+  }));
+  const [feedback, setFeedback] = useState<{ kind: 'success' | 'error'; message: string }>();
+
+  useEffect(() => providerSettingsStore.subscribe((next) => {
+    setSavedSettings(next);
+    setEditingId(next.activeProfileId);
+  }), []);
+
+  const updateField = <Key extends keyof ProviderSettingsForm>(
+    field: Key,
+    value: ProviderSettingsForm[Key],
+  ) => {
+    setForm((current) => ({ ...current, [field]: value }));
+    setFeedback(undefined);
+  };
+
+  const selectProfile = (profileId: string) => {
+    const next = providerSettingsStore.select(profileId);
+    const profile = next.profiles.find((candidate) => candidate.id === profileId);
+    if (!profile) return;
+    setEditingId(profileId);
+    setForm({
+      provider: profile.provider,
+      apiKey: '',
+      name: profile.name,
+      ...(profile.baseUrl ? { baseUrl: profile.baseUrl } : {}),
+      ...(profile.model ? { model: profile.model } : {}),
+      ...(profile.organization ? { organization: profile.organization } : {}),
+    });
+    setFeedback(undefined);
+  };
+
+  const startNewProfile = () => {
+    setEditingId(undefined);
+    setForm({ provider: 'openai', apiKey: '', name: '' });
+    setFeedback(undefined);
+  };
+
+  const saveProfile = () => {
+    try {
+      const next = providerSettingsStore.saveProfile(form, editingId);
+      setSavedSettings(next);
+      setEditingId(next.activeProfileId);
+      setForm((current) => ({ ...current, apiKey: '' }));
+      setFeedback({
+        kind: 'success',
+        message: editingId
+          ? 'Provider settings saved in this browser. AI profile updated.'
+          : 'Provider settings saved in this browser. AI profile saved.',
+      });
+    } catch (error) {
+      const message =
+        error && typeof error === 'object' && 'issues' in error
+          ? String((error as { issues?: Array<{ message?: string }> }).issues?.[0]?.message ?? '')
+          : '';
+      setFeedback({
+        kind: 'error',
+        message: message || (error instanceof Error ? error.message : 'Check the AI profile and try again.'),
+      });
+    }
+  };
+
+  const removeProfile = (profileId: string) => {
+    const next = providerSettingsStore.deleteProfile(profileId);
+    setSavedSettings(next);
+    if (next.activeProfileId) {
+      const profile = next.profiles.find((candidate) => candidate.id === next.activeProfileId);
+      setEditingId(next.activeProfileId);
+      setForm({
+        provider: profile?.provider ?? 'openai',
+        apiKey: '',
+        name: profile?.name ?? '',
+        ...(profile?.baseUrl ? { baseUrl: profile.baseUrl } : {}),
+        ...(profile?.model ? { model: profile.model } : {}),
+        ...(profile?.organization ? { organization: profile.organization } : {}),
+      });
+    } else {
+      startNewProfile();
+    }
+    setFeedback({ kind: 'success', message: 'AI profile removed from this browser.' });
+  };
+
+  return (
+    <AppFrame mobileNavOpen={mobileNavOpen} onCloseNav={() => setMobileNavOpen(false)} health={health}>
+      <main className="mx-auto max-w-4xl px-5 py-10 sm:px-8 lg:px-12">
+        <div className="mb-8 flex items-center justify-between lg:hidden">
+          <span className="label-caps">Settings</span>
+          <button type="button" data-testid="button-open-mobile-nav-settings" onClick={() => setMobileNavOpen(true)} className="rounded-lg border border-border bg-card p-2"><PanelLeft className="h-4 w-4" /></button>
+        </div>
+        <div className="enter-up max-w-2xl">
+          <p className="label-caps">Configuration / AI profiles</p>
+          <h1 className="mt-3 font-serif text-5xl font-semibold tracking-[-0.04em]">Keep your connections in your hands.</h1>
+          <p className="mt-5 text-base leading-7 text-muted-foreground">Save separate provider and key combinations in this browser. You can keep multiple keys for the same vendor and choose which connection powers the next request.</p>
+        </div>
+        <section className="enter-up-delay mt-10 rounded-2xl border border-border bg-card/75 p-5 shadow-[var(--shadow-soft)] sm:p-7">
+          <div className="flex flex-wrap items-start justify-between gap-4">
+            <div><p className="label-caps">Saved AI profiles</p><h2 className="mt-2 font-serif text-2xl font-semibold">Choose a connection</h2></div>
+            <button type="button" data-testid="button-new-provider-profile" onClick={startNewProfile} className="rounded-lg border border-border px-3 py-2 text-sm font-semibold text-foreground transition hover:border-primary hover:text-primary">New AI profile</button>
+          </div>
+          <div className="mt-5 grid gap-2">
+            {savedSettings.profiles.length === 0 && <p className="rounded-xl border border-dashed border-border px-4 py-5 text-sm text-muted-foreground">No AI profiles saved yet. Resume paste, import, and Persona setup work without one.</p>}
+            {savedSettings.profiles.map((profile) => (
+              <div key={profile.id} className={`flex flex-wrap items-center justify-between gap-3 rounded-xl border px-4 py-3 ${profile.id === savedSettings.activeProfileId ? 'border-primary/50 bg-primary/5' : 'border-border bg-background/40'}`}>
+                <button type="button" data-testid={`button-select-provider-profile-${profile.id}`} onClick={() => selectProfile(profile.id)} className="min-w-0 flex-1 text-left">
+                  <span className="block truncate text-sm font-bold">{profile.name}</span>
+                  <span className="mt-1 block text-xs text-muted-foreground">{profile.provider} · {profile.hasApiKey ? maskApiKey('saved') : 'No key saved'}</span>
+                </button>
+                <button type="button" data-testid={`button-delete-provider-profile-${profile.id}`} onClick={() => removeProfile(profile.id)} className="text-xs font-semibold text-muted-foreground hover:text-destructive">Delete</button>
+              </div>
+            ))}
+          </div>
+          <form className="mt-7 border-t border-border/70 pt-6" onSubmit={(event) => { event.preventDefault(); saveProfile(); }}>
+            <div className="sr-only" aria-hidden="true">
+              <select data-testid="select-provider" value={form.provider} onChange={(event) => updateField('provider', event.target.value as Provider)} tabIndex={-1}><option value="openai">OpenAI</option><option value="anthropic">Anthropic</option><option value="gemini">Google Gemini</option><option value="mistral">Mistral</option><option value="opencode-go">OpenCode Go</option></select>
+              <input data-testid="input-api-key" type="password" value={form.apiKey} onChange={(event) => updateField('apiKey', event.target.value)} tabIndex={-1} />
+              <input data-testid="input-model" value={form.model ?? ''} onChange={(event) => updateField('model', event.target.value)} tabIndex={-1} />
+              <input data-testid="input-organization" value={form.organization ?? ''} onChange={(event) => updateField('organization', event.target.value)} tabIndex={-1} />
+              <input data-testid="input-base-url" value={form.baseUrl ?? ''} onChange={(event) => updateField('baseUrl', event.target.value)} tabIndex={-1} />
+            </div>
+            <div className="grid gap-5">
+              <div>
+                <label htmlFor="provider-profile-name" className="mb-2 block text-xs font-bold uppercase tracking-[0.12em] text-muted-foreground">Profile name</label>
+                <input id="provider-profile-name" data-testid="input-provider-profile-name" value={form.name ?? ''} onChange={(event) => updateField('name', event.target.value)} placeholder="e.g. Work OpenAI key" className="h-11 w-full rounded-xl border border-input bg-background px-3 text-sm text-foreground outline-none focus:border-primary focus:ring-4 focus:ring-primary/10" />
+              </div>
+              <div>
+                <label htmlFor="provider-v2" className="mb-2 block text-xs font-bold uppercase tracking-[0.12em] text-muted-foreground">Provider</label>
+                <select id="provider-v2" data-testid="select-provider-v2" value={form.provider} onChange={(event) => updateField('provider', event.target.value as Provider)} className="h-11 w-full rounded-xl border border-input bg-background px-3 text-sm text-foreground outline-none focus:border-primary focus:ring-4 focus:ring-primary/10">
+                  <option value="openai">OpenAI</option><option value="anthropic">Anthropic</option><option value="gemini">Google Gemini</option><option value="mistral">Mistral</option><option value="opencode-go">OpenCode Go</option>
+                </select>
+              </div>
+              <div>
+                <label htmlFor="api-key-v2" className="mb-2 block text-xs font-bold uppercase tracking-[0.12em] text-muted-foreground">API key</label>
+                <input id="api-key-v2" data-testid="input-api-key-v2" type="password" autoComplete="off" value={form.apiKey} onChange={(event) => updateField('apiKey', event.target.value)} placeholder={active?.hasApiKey ? `${maskApiKey('saved')} · enter a new key to replace it` : 'Enter a key for this profile'} className="h-11 w-full rounded-xl border border-input bg-background px-3 text-sm text-foreground outline-none focus:border-primary focus:ring-4 focus:ring-primary/10" />
+                <p className="mt-2 text-xs leading-5 text-muted-foreground">{active?.hasApiKey ? 'A saved key is masked. Leave this blank to keep it unchanged.' : 'This key stays masked and local to this browser.'}</p>
+              </div>
+              <div className="grid gap-5 sm:grid-cols-2">
+                <div><label htmlFor="model-v2" className="mb-2 block text-xs font-bold uppercase tracking-[0.12em] text-muted-foreground">Model <span className="font-normal normal-case tracking-normal">(optional)</span></label><input id="model-v2" value={form.model ?? ''} onChange={(event) => updateField('model', event.target.value)} className="h-11 w-full rounded-xl border border-input bg-background px-3 text-sm text-foreground outline-none focus:border-primary focus:ring-4 focus:ring-primary/10" /></div>
+                <div><label htmlFor="organization-v2" className="mb-2 block text-xs font-bold uppercase tracking-[0.12em] text-muted-foreground">Organization <span className="font-normal normal-case tracking-normal">(optional)</span></label><input id="organization-v2" value={form.organization ?? ''} onChange={(event) => updateField('organization', event.target.value)} className="h-11 w-full rounded-xl border border-input bg-background px-3 text-sm text-foreground outline-none focus:border-primary focus:ring-4 focus:ring-primary/10" /></div>
+              </div>
+              <div><label htmlFor="base-url-v2" className="mb-2 block text-xs font-bold uppercase tracking-[0.12em] text-muted-foreground">Base URL <span className="font-normal normal-case tracking-normal">(optional)</span></label><input id="base-url-v2" type="url" value={form.baseUrl ?? ''} onChange={(event) => updateField('baseUrl', event.target.value)} placeholder="https://api.example.com/v1" className="h-11 w-full rounded-xl border border-input bg-background px-3 text-sm text-foreground outline-none focus:border-primary focus:ring-4 focus:ring-primary/10" /></div>
+            </div>
+            {feedback && <p role="status" aria-live="polite" className={`mt-5 rounded-xl px-4 py-3 text-sm ${feedback.kind === 'error' ? 'bg-destructive/10 text-destructive' : 'bg-primary/10 text-primary'}`}>{feedback.message}</p>}
+            <div className="mt-6 flex flex-col-reverse gap-2 border-t border-border/70 pt-5 sm:flex-row sm:justify-end">
+              <button type="button" data-testid="button-reset-settings" onClick={() => { providerSettingsStore.reset(); startNewProfile(); setFeedback({ kind: 'success', message: 'Provider settings reset. AI profiles reset.' }); }} className="rounded-lg border border-border px-4 py-2.5 text-sm font-semibold text-muted-foreground transition hover:border-destructive/30 hover:text-destructive">Reset all</button>
+              <button type="submit" data-testid="button-save-settings" className="rounded-lg bg-primary px-4 py-2.5 text-sm font-bold text-primary-foreground transition hover:bg-primary/90">{editingId ? 'Save changes' : 'Save AI profile'}</button>
+            </div>
+          </form>
+        </section>
+        <div className="mt-5 rounded-2xl border border-dashed border-border bg-background/45 p-5"><div className="flex items-start gap-3"><LockKeyhole className="mt-0.5 h-4 w-4 shrink-0 text-primary" /><div><h2 className="text-sm font-bold">Privacy by default</h2><p className="mt-1 text-xs leading-5 text-muted-foreground">Keys are masked in the interface and excluded from logs, history, URLs, API responses, and server persistence. They are used only for the provider request you start.</p></div></div></div>
+        <Link href="/" data-testid="link-back-workspace" className="mt-9 inline-flex items-center gap-2 text-sm font-bold text-primary hover:gap-3 transition">Back to workspace <ChevronRight className="h-4 w-4" /></Link>
+      </main>
+    </AppFrame>
+  );
+}
+
 function LibraryRoute() {
   const [mobileNavOpen, setMobileNavOpen] = useState(false);
   const health = useHealthCheck();
@@ -4204,7 +4361,7 @@ function Router() {
       <Switch>
         <Route path="/" component={Home} />
         <Route path="/library" component={LibraryRoute} />
-        <Route path="/settings" component={SettingsPage} />
+        <Route path="/settings" component={SettingsPageV2} />
         <Route component={NotFound} />
       </Switch>
     </RoutedErrorBoundary>

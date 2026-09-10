@@ -63,7 +63,9 @@ export type CreateProfileInput = Omit<Profile, "id" | "createdAt" | "updatedAt">
 export type UpdateProfileInput = Partial<CreateProfileInput>;
 
 export type CreateResumeInput = Omit<Resume, "id" | "createdAt">;
-export type UpdateResumeInput = Partial<Pick<Resume, "profileId" | "rawText" | "source">>;
+export type UpdateResumeInput = Partial<Pick<Resume, "rawText" | "source">> & {
+  profileId?: string | null;
+};
 
 export type CreateJobDescriptionInput = Omit<JobDescription, "id" | "createdAt">;
 export type UpdateJobDescriptionInput = Partial<
@@ -1116,7 +1118,7 @@ export function createLocalStore(options: LocalStoreOptions = {}): LocalStore {
   };
 
   const createResume = async (input: CreateResumeInput): Promise<Resume> => {
-    if (!(await getProfile(input.profileId))) {
+    if (input.profileId && !(await getProfile(input.profileId))) {
       throw new Error(`Profile "${input.profileId}" was not found.`);
     }
     const resume: Resume = {
@@ -1159,12 +1161,20 @@ export function createLocalStore(options: LocalStoreOptions = {}): LocalStore {
       LOCAL_STORE_NAMES.resumes,
       id,
       options,
-      (current) => ({
+      (current) => {
+        const { profileId, ...rest } = input;
+        return {
         ...current,
-        ...input,
+        ...rest,
+        ...(profileId === null
+          ? { profileId: undefined }
+          : profileId
+            ? { profileId }
+            : {}),
         id: current.id,
         createdAt: current.createdAt,
-      }),
+        };
+      },
     );
     publishLibraryChange({
       type: "library-record-changed",

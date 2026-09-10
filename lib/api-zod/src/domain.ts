@@ -45,7 +45,7 @@ export function normalizeResumeText(value: string): string {
 
 export const ResumePasteInputSchema = z
   .object({
-    profileId: RecordIdSchema,
+    profileId: RecordIdSchema.optional(),
     rawText: z.string().transform(normalizeResumeText).pipe(ResumeTextSchema),
   })
   .strict();
@@ -76,7 +76,7 @@ const EducationEntrySchema = z
   .strict();
 export type EducationEntry = z.infer<typeof EducationEntrySchema>;
 
-export const ProfileSchema = z
+export const PersonaSchema = z
   .object({
     id: RecordIdSchema,
     name: NonEmptyTextSchema.max(200),
@@ -88,12 +88,20 @@ export const ProfileSchema = z
     updatedAt: TimestampSchema,
   })
   .strict();
-export type Profile = z.infer<typeof ProfileSchema>;
+export type Persona = z.infer<typeof PersonaSchema>;
+
+/**
+ * Profile is retained as a wire-compatible alias while the product uses
+ * Persona terminology. Existing browser records and provider requests still
+ * carry profileId/profile until their storage migration can be completed.
+ */
+export const ProfileSchema = PersonaSchema;
+export type Profile = Persona;
 
 export const ResumeSchema = z
   .object({
     id: RecordIdSchema,
-    profileId: RecordIdSchema,
+    profileId: RecordIdSchema.optional(),
     rawText: ResumeTextSchema,
     source: ResumeSourceSchema,
     createdAt: TimestampSchema,

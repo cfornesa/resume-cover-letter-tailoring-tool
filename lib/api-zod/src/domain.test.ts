@@ -130,7 +130,7 @@ test("normalizes pasted resume whitespace without flattening its structure", () 
   );
 });
 
-test("rejects empty, oversized, and unlinked pasted resumes", () => {
+test("rejects empty and oversized pasted resumes while allowing unassigned intake", () => {
   assert.throws(() =>
     ResumePasteInputSchema.parse({ profileId: "profile-1", rawText: " \n\t " }),
   );
@@ -140,8 +140,9 @@ test("rejects empty, oversized, and unlinked pasted resumes", () => {
       rawText: "x".repeat(100_001),
     }),
   );
-  assert.throws(() =>
-    ResumePasteInputSchema.parse({ profileId: " ", rawText: "Resume" }),
+  assert.deepEqual(
+    ResumePasteInputSchema.parse({ rawText: "Resume" }),
+    { rawText: "Resume" },
   );
 });
 

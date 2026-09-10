@@ -15,28 +15,119 @@ export interface SettingsStorage {
 
 export type ProviderSettingsForm = Omit<ProviderSettings, "apiKey"> & {
   apiKey: string;
+  name?: string;
 };
 
-export type PersistedProviderSettings = Omit<ProviderSettings, "apiKey">;
+export type ProviderProfile = ProviderSettings & {
+  id: string;
+  name: string;
+};
 
-export interface ProviderSettingsSnapshot extends PersistedProviderSettings {
+export type ProviderProfileInput = Omit<ProviderProfile, "id" | "name"> & {
+  name?: string;
+};
+
+export type ProviderProfileSnapshot = Omit<ProviderProfile, "apiKey"> & {
+  hasApiKey: boolean;
+};
+
+export interface ProviderSettingsSnapshot {
+  activeProfileId?: string;
+  profiles: ProviderProfileSnapshot[];
+  provider: Provider;
+  baseUrl?: string;
+  model?: string;
+  organization?: string;
   hasApiKey: boolean;
 }
 
 export interface ProviderSettingsStore {
   load(): ProviderSettingsSnapshot;
+  listProfiles(): ProviderProfileSnapshot[];
+  getActiveProfileId(): string | undefined;
   save(input: ProviderSettingsForm): ProviderSettingsSnapshot;
+  saveProfile(
+    input: ProviderProfileInput,
+    profileId?: string,
+  ): ProviderSettingsSnapshot;
+  select(profileId: string): ProviderSettingsSnapshot;
+  deleteProfile(profileId: string): ProviderSettingsSnapshot;
   reset(): ProviderSettingsSnapshot;
   getTransientProviderRequestSettings(): ProviderSettings | undefined;
   subscribe(listener: (snapshot: ProviderSettingsSnapshot) => void): () => void;
 }
 
 const DEFAULT_PROVIDER: Provider = "openai";
+const LEGACY_PROFILE_ID = "legacy-provider-profile";
+
+type PersistedProviderProfile = ProviderProfile;
+type PersistedProviderSettings = {
+  profiles: PersistedProviderProfile[];
+  activeProfileId?: string;
+};
 
 function browserStorage(): SettingsStorage | undefined {
   if (typeof window === "undefined") return undefined;
   try {
-    return window.localStorage;
+    const metadataStorage = window.localStorage;
+    const keyStorage = window.sessionStorage;
+    const secretsKey = `${PROVIDER_SETTINGS_STORAGE_KEY}:keys`;
+    return {
+      getItem(key) {
+        const metadata = metadataStorage.getItem(key);
+        if (!metadata) return null;
+        if (key !== PROVIDER_SETTINGS_STORAGE_KEY) return metadata;
+        try {
+          const parsed = JSON.parse(metadata) as {
+            profiles?: Array<Record<string, unknown>>;
+            activeProfileId?: string;
+          };
+          const secrets = JSON.parse(keyStorage.getItem(secretsKey) ?? "{}") as Record<
+            string,
+            unknown
+          >;
+          return JSON.stringify({
+            ...parsed,
+            profiles: (parsed.profiles ?? []).map((profile) => ({
+              ...profile,
+              apiKey:
+                typeof secrets[String(profile.id)] === "string"
+                  ? secrets[String(profile.id)]
+                  : "",
+            })),
+          });
+        } catch {
+          return metadata;
+        }
+      },
+      setItem(key, value) {
+        if (key !== PROVIDER_SETTINGS_STORAGE_KEY) {
+          metadataStorage.setItem(key, value);
+          return;
+        }
+        const parsed = JSON.parse(value) as {
+          profiles?: Array<Record<string, unknown>>;
+          activeProfileId?: string;
+        };
+        const secrets: Record<string, string> = {};
+        const profiles = (parsed.profiles ?? []).map((profile) => {
+          const { apiKey, ...metadata } = profile;
+          if (typeof apiKey === "string" && apiKey) {
+            secrets[String(profile.id)] = apiKey;
+          }
+          return metadata;
+        });
+        metadataStorage.setItem(
+          key,
+          JSON.stringify({ profiles, activeProfileId: parsed.activeProfileId }),
+        );
+        keyStorage.setItem(secretsKey, JSON.stringify(secrets));
+      },
+      removeItem(key) {
+        metadataStorage.removeItem(key);
+        if (key === PROVIDER_SETTINGS_STORAGE_KEY) keyStorage.removeItem(secretsKey);
+      },
+    };
   } catch {
     return undefined;
   }
@@ -53,35 +144,117 @@ export function normalizeProviderSettingsInput(
   const baseUrl = optionalText(input.baseUrl);
   const model = optionalText(input.model);
   const organization = optionalText(input.organization);
+  const name = optionalText(input.name);
   return {
     provider: input.provider,
     apiKey: input.apiKey.trim(),
+    ...(name ? { name } : {}),
     ...(baseUrl ? { baseUrl } : {}),
     ...(model ? { model } : {}),
     ...(organization ? { organization } : {}),
   };
 }
 
-function readPersistedSettings(storage: SettingsStorage | undefined): PersistedProviderSettings {
-  if (!storage) return { provider: DEFAULT_PROVIDER };
-
-  try {
-    const raw = storage.getItem(PROVIDER_SETTINGS_STORAGE_KEY);
-    if (!raw) return { provider: DEFAULT_PROVIDER };
-
-    const parsed: unknown = JSON.parse(raw);
-    const result = ProviderSettingsSchema.omit({ apiKey: true }).safeParse(parsed);
-    return result.success ? result.data : { provider: DEFAULT_PROVIDER };
-  } catch {
-    return { provider: DEFAULT_PROVIDER };
+function createProfileId(): string {
+  if (typeof globalThis.crypto?.randomUUID === "function") {
+    return globalThis.crypto.randomUUID();
   }
+  return `provider-${Date.now()}-${Math.random().toString(36).slice(2)}`;
+}
+
+function profileName(provider: Provider, name?: string): string {
+  return name?.trim() || `${provider[0].toUpperCase()}${provider.slice(1)} connection`;
 }
 
 function toSnapshot(
-  settings: PersistedProviderSettings,
-  apiKey: string,
+  profiles: PersistedProviderProfile[],
+  activeProfileId: string | undefined,
 ): ProviderSettingsSnapshot {
-  return { ...settings, hasApiKey: apiKey.length > 0 };
+  const summaries = profiles.map(({ apiKey, ...profile }) => ({
+    ...profile,
+    hasApiKey: apiKey.length > 0,
+  }));
+  const active = profiles.find((profile) => profile.id === activeProfileId);
+  return {
+    ...(active ? { activeProfileId: active.id } : {}),
+    profiles: summaries,
+    provider: active?.provider ?? DEFAULT_PROVIDER,
+    ...(active?.baseUrl ? { baseUrl: active.baseUrl } : {}),
+    ...(active?.model ? { model: active.model } : {}),
+    ...(active?.organization ? { organization: active.organization } : {}),
+    hasApiKey: Boolean(active?.apiKey),
+  };
+}
+
+function validProfile(value: unknown): value is PersistedProviderProfile {
+  if (typeof value !== "object" || value === null) return false;
+  const candidate = value as Record<string, unknown>;
+  const settingsWithoutKey = {
+    provider: candidate.provider,
+    ...(candidate.baseUrl ? { baseUrl: candidate.baseUrl } : {}),
+    ...(candidate.model ? { model: candidate.model } : {}),
+    ...(candidate.organization ? { organization: candidate.organization } : {}),
+  };
+  const parsed =
+    typeof candidate.apiKey === "string" && candidate.apiKey
+      ? ProviderSettingsSchema.safeParse({
+          ...settingsWithoutKey,
+          apiKey: candidate.apiKey,
+        })
+      : ProviderSettingsSchema.omit({ apiKey: true }).safeParse(settingsWithoutKey);
+  return (
+    parsed.success &&
+    typeof candidate.id === "string" &&
+    Boolean(candidate.id.trim()) &&
+    typeof candidate.name === "string" &&
+    Boolean(candidate.name.trim())
+  );
+}
+
+function readPersistedSettings(
+  storage: SettingsStorage | undefined,
+): PersistedProviderSettings {
+  if (!storage) return { profiles: [] };
+
+  try {
+    const raw = storage.getItem(PROVIDER_SETTINGS_STORAGE_KEY);
+    if (!raw) return { profiles: [] };
+    const parsed: unknown = JSON.parse(raw);
+
+    if (typeof parsed === "object" && parsed !== null) {
+      const candidate = parsed as Record<string, unknown>;
+      if (Array.isArray(candidate.profiles)) {
+        const profiles = candidate.profiles.filter(validProfile);
+        const activeProfileId =
+          typeof candidate.activeProfileId === "string" &&
+          profiles.some((profile) => profile.id === candidate.activeProfileId)
+            ? candidate.activeProfileId
+            : profiles[0]?.id;
+        return { profiles, ...(activeProfileId ? { activeProfileId } : {}) };
+      }
+
+      // The old format persisted only provider preferences. It had no key to
+      // migrate because the key was intentionally held in tab memory.
+      const legacy = ProviderSettingsSchema.omit({ apiKey: true }).safeParse(parsed);
+      if (legacy.success) {
+        const profile: PersistedProviderProfile = {
+          id: LEGACY_PROFILE_ID,
+          name: profileName(legacy.data.provider),
+          provider: legacy.data.provider,
+          apiKey: "",
+          ...(legacy.data.baseUrl ? { baseUrl: legacy.data.baseUrl } : {}),
+          ...(legacy.data.model ? { model: legacy.data.model } : {}),
+          ...(legacy.data.organization
+            ? { organization: legacy.data.organization }
+            : {}),
+        };
+        return { profiles: [profile], activeProfileId: profile.id };
+      }
+    }
+  } catch {
+    // Invalid or inaccessible settings should leave resume intake usable.
+  }
+  return { profiles: [] };
 }
 
 export function maskApiKey(apiKey: string): string {
@@ -92,81 +265,128 @@ export function createProviderSettingsStore(
   storage: SettingsStorage | undefined = browserStorage(),
 ): ProviderSettingsStore {
   let persisted = readPersistedSettings(storage);
-  let transientApiKey = "";
-  let transientProvider: Provider | undefined;
   const listeners = new Set<(snapshot: ProviderSettingsSnapshot) => void>();
 
   const load = (): ProviderSettingsSnapshot =>
-    toSnapshot(persisted, transientApiKey);
+    toSnapshot(persisted.profiles, persisted.activeProfileId);
   const notify = () => {
     const snapshot = load();
     for (const listener of listeners) listener(snapshot);
   };
-
-  const save = (input: ProviderSettingsForm): ProviderSettingsSnapshot => {
-    const normalized = normalizeProviderSettingsInput(input);
-    const existingKey =
-      normalized.apiKey ||
-      (transientProvider === normalized.provider ? transientApiKey : "");
-    const parsed = ProviderSettingsSchema.safeParse({
-      ...normalized,
-      apiKey: existingKey,
-    });
-
-    if (!parsed.success) {
-      throw parsed.error;
-    }
-
-    const { apiKey, ...nonSecretSettings } = parsed.data;
-    persisted = nonSecretSettings;
-    transientApiKey = apiKey;
-    transientProvider = parsed.data.provider;
-
+  const persist = () => {
     try {
       storage?.setItem(
         PROVIDER_SETTINGS_STORAGE_KEY,
-        JSON.stringify(nonSecretSettings),
+        JSON.stringify(persisted),
       );
     } catch {
-      // A browser can reject storage (private mode, quota, or policy). The
-      // current tab still keeps the non-secret settings and transient key.
+      // Keep the in-memory collection usable when browser storage is blocked.
+    }
+  };
+
+  const saveProfile = (
+    input: ProviderProfileInput,
+    profileId?: string,
+  ): ProviderSettingsSnapshot => {
+    const normalized = normalizeProviderSettingsInput(input);
+    const current = profileId
+      ? persisted.profiles.find((profile) => profile.id === profileId)
+      : undefined;
+    const apiKey = normalized.apiKey || current?.apiKey || "";
+    const { name, ...settings } = normalized;
+    const parsed = ProviderSettingsSchema.safeParse({
+      ...settings,
+      apiKey,
+    });
+    if (!parsed.success) throw parsed.error;
+    if (!apiKey) {
+      throw new Error("Enter an API key before saving this AI profile.");
     }
 
-    const snapshot = toSnapshot(persisted, transientApiKey);
+    const profile: PersistedProviderProfile = {
+      id: profileId ?? createProfileId(),
+      name: profileName(parsed.data.provider, name),
+      ...parsed.data,
+    };
+    const profiles = current
+      ? persisted.profiles.map((candidate) =>
+          candidate.id === profile.id ? profile : candidate,
+        )
+      : [...persisted.profiles, profile];
+    persisted = {
+      profiles,
+      activeProfileId: profile.id,
+    };
+    persist();
     notify();
-    return snapshot;
+    return load();
+  };
+
+  const save = (input: ProviderSettingsForm): ProviderSettingsSnapshot =>
+    saveProfile(input, persisted.activeProfileId);
+
+  const select = (profileId: string): ProviderSettingsSnapshot => {
+    if (!persisted.profiles.some((profile) => profile.id === profileId)) {
+      throw new Error("That AI profile is no longer available.");
+    }
+    persisted = { ...persisted, activeProfileId: profileId };
+    persist();
+    notify();
+    return load();
+  };
+
+  const deleteProfile = (profileId: string): ProviderSettingsSnapshot => {
+    const profiles = persisted.profiles.filter(
+      (profile) => profile.id !== profileId,
+    );
+    const activeProfileId =
+      persisted.activeProfileId === profileId
+        ? profiles[0]?.id
+        : persisted.activeProfileId && profiles.some(
+              (profile) => profile.id === persisted.activeProfileId,
+            )
+          ? persisted.activeProfileId
+          : profiles[0]?.id;
+    persisted = { profiles, ...(activeProfileId ? { activeProfileId } : {}) };
+    persist();
+    notify();
+    return load();
   };
 
   const reset = (): ProviderSettingsSnapshot => {
-    persisted = { provider: DEFAULT_PROVIDER };
-    transientApiKey = "";
-    transientProvider = undefined;
+    persisted = { profiles: [] };
     try {
       storage?.removeItem(PROVIDER_SETTINGS_STORAGE_KEY);
     } catch {
-      // Resetting the in-memory state remains useful when storage is blocked.
+      // Resetting in-memory state remains useful when storage is blocked.
     }
-    const snapshot = toSnapshot(persisted, transientApiKey);
+    const snapshot = load();
     notify();
     return snapshot;
   };
 
   const getTransientProviderRequestSettings = () => {
-    if (!transientApiKey || !transientProvider) return undefined;
+    const active = persisted.profiles.find(
+      (profile) => profile.id === persisted.activeProfileId,
+    );
+    if (!active?.apiKey) return undefined;
     return {
-      provider: persisted.provider,
-      apiKey: transientApiKey,
-      ...(persisted.baseUrl ? { baseUrl: persisted.baseUrl } : {}),
-      ...(persisted.model ? { model: persisted.model } : {}),
-      ...(persisted.organization
-        ? { organization: persisted.organization }
-        : {}),
+      provider: active.provider,
+      apiKey: active.apiKey,
+      ...(active.baseUrl ? { baseUrl: active.baseUrl } : {}),
+      ...(active.model ? { model: active.model } : {}),
+      ...(active.organization ? { organization: active.organization } : {}),
     };
   };
 
   return {
     load,
+    listProfiles: () => load().profiles,
+    getActiveProfileId: () => persisted.activeProfileId,
     save,
+    saveProfile,
+    select,
+    deleteProfile,
     reset,
     getTransientProviderRequestSettings,
     subscribe(listener) {

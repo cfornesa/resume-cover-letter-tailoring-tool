@@ -343,7 +343,7 @@ function ProfileForm({
   const submit = async (event: React.FormEvent) => {
     event.preventDefault();
     if (!form.name.trim()) {
-      setError('Add a name so this profile is easy to find later.');
+      setError('Add a name so this Persona is easy to find later.');
       return;
     }
     setSaving(true);
@@ -354,7 +354,7 @@ function ProfileForm({
       else await createProfile(input);
       onSaved();
     } catch (caught) {
-      setError(caught instanceof Error ? caught.message : 'The profile could not be saved.');
+      setError(caught instanceof Error ? caught.message : 'The Persona could not be saved.');
     } finally {
       setSaving(false);
     }
@@ -363,8 +363,8 @@ function ProfileForm({
   return (
     <form className="grid gap-4" onSubmit={submit}>
       {conflict && <p role="alert" aria-atomic="true" className="rounded-lg border border-amber-500/30 bg-amber-500/10 px-3 py-2 text-sm leading-5 text-amber-800 dark:text-amber-200">{conflict}</p>}
-      <Field label="Profile name">
-        <input data-testid="input-profile-name" autoFocus value={form.name} onChange={(event) => update('name', event.target.value)} placeholder="e.g. Product design profile" className="library-input" />
+      <Field label="Persona name">
+        <input data-testid="input-profile-name" autoFocus value={form.name} onChange={(event) => update('name', event.target.value)} placeholder="e.g. Product design Persona" className="library-input" />
       </Field>
       <Field label="Skills" hint="Separate skills with commas.">
         <input value={form.skills} onChange={(event) => update('skills', event.target.value)} placeholder="Research, Figma, facilitation" className="library-input" />
@@ -381,7 +381,7 @@ function ProfileForm({
       {error && <p id="profile-form-error" role="alert" aria-atomic="true" className="rounded-lg bg-destructive/10 px-3 py-2 text-sm text-destructive">{error}</p>}
       <div className="flex flex-col-reverse gap-2 pt-2 sm:flex-row sm:justify-end">
         <button type="button" onClick={onClose} className="library-button library-button-secondary">Cancel</button>
-        <button type="submit" data-testid="button-save-profile" disabled={saving} className="library-button">{saving ? 'Saving…' : profile ? 'Save changes' : 'Create profile'}</button>
+        <button type="submit" data-testid="button-save-profile" disabled={saving} className="library-button">{saving ? 'Saving…' : profile ? 'Save changes' : 'Create Persona'}</button>
       </div>
     </form>
   );
@@ -401,20 +401,20 @@ function ResumeForm({
   conflict?: string;
 }) {
   const [form, setForm] = useState<ResumeFormState>(() =>
-    resume ? { profileId: resume.profileId, rawText: resume.rawText, source: resume.source } : { ...emptyResume, profileId: profiles[0]?.id ?? '' },
+    resume ? { profileId: resume.profileId ?? '', rawText: resume.rawText, source: resume.source } : { ...emptyResume, profileId: profiles[0]?.id ?? '' },
   );
   const [error, setError] = useState('');
   const [saving, setSaving] = useState(false);
 
   const submit = async (event: React.FormEvent) => {
     event.preventDefault();
-    if (!form.profileId) return setError('Choose a profile for this resume.');
     if (!form.rawText.trim()) return setError('Add some resume text before saving.');
     setSaving(true);
     setError('');
     try {
-      if (resume) await updateResume(resume.id, { profileId: form.profileId, rawText: form.rawText.trim(), source: form.source }, { expectedRecord: resume });
-      else await createResume({ profileId: form.profileId, rawText: form.rawText.trim(), source: form.source });
+      const association = form.profileId ? { profileId: form.profileId } : { profileId: null };
+      if (resume) await updateResume(resume.id, { ...association, rawText: form.rawText.trim(), source: form.source }, { expectedRecord: resume });
+      else await createResume({ ...(form.profileId ? { profileId: form.profileId } : {}), rawText: form.rawText.trim(), source: form.source });
       onSaved();
     } catch (caught) {
       setError(caught instanceof Error ? caught.message : 'The resume could not be saved.');
@@ -426,9 +426,9 @@ function ResumeForm({
   return (
     <form className="grid gap-4" onSubmit={submit}>
       {conflict && <p role="alert" aria-atomic="true" className="rounded-lg border border-amber-500/30 bg-amber-500/10 px-3 py-2 text-sm leading-5 text-amber-800 dark:text-amber-200">{conflict}</p>}
-      <Field label="Profile">
+      <Field label="Persona" hint="Optional. You can assign this resume later.">
         <select value={form.profileId} onChange={(event) => setForm((current) => ({ ...current, profileId: event.target.value }))} className="library-input">
-          <option value="">Choose a profile</option>
+          <option value="">No Persona (unassigned)</option>
           {profiles.map((profile) => <option key={profile.id} value={profile.id}>{profile.name}</option>)}
         </select>
       </Field>
@@ -444,7 +444,7 @@ function ResumeForm({
       {error && <p id="resume-form-error" role="alert" aria-atomic="true" className="rounded-lg bg-destructive/10 px-3 py-2 text-sm text-destructive">{error}</p>}
       <div className="flex flex-col-reverse gap-2 pt-2 sm:flex-row sm:justify-end">
         <button type="button" onClick={onClose} className="library-button library-button-secondary">Cancel</button>
-        <button type="submit" disabled={saving || profiles.length === 0} className="library-button">{saving ? 'Saving…' : resume ? 'Save changes' : 'Save resume'}</button>
+        <button type="submit" disabled={saving} className="library-button">{saving ? 'Saving…' : resume ? 'Save changes' : 'Save resume'}</button>
       </div>
     </form>
   );
@@ -651,22 +651,22 @@ function ConfirmDelete({
           : 'this tailored resume'
         : 'this saved resume';
   return (
-    <Modal title={`Delete ${isProfile ? 'profile' : isJob ? 'job description' : isGeneration ? 'generated result' : 'resume'}?`} onClose={onCancel}>
+    <Modal title={`Delete ${isProfile ? 'Persona' : isJob ? 'job description' : isGeneration ? 'generated result' : 'resume'}?`} onClose={onCancel}>
       <div className="grid gap-4">
         <p className="text-sm leading-6 text-muted-foreground">
           You are about to permanently remove <strong className="text-foreground">{itemLabel}</strong> from this browser.
         </p>
         {isGeneration ? (
           <div className="rounded-xl border border-border bg-secondary/50 p-4 text-sm leading-6 text-muted-foreground">
-            This removes only this generated result. Your profile, saved resume, job description, and active workspace content stay available and unchanged.
+            This removes only this generated result. Your Persona, saved resume, job description, and active workspace content stay available and unchanged.
           </div>
         ) : isProfile || isJob ? (
           <div className="rounded-xl border border-destructive/20 bg-destructive/5 p-4 text-sm leading-6 text-destructive">
-            This also removes {relatedLabel}. {isProfile ? 'Other job descriptions stay available.' : 'Your profile, saved resume, other job descriptions, and unrelated generated results stay available.'}
+            This also removes {relatedLabel}. {isProfile ? 'Other job descriptions stay available.' : 'Your Persona, saved resume, other job descriptions, and unrelated generated results stay available.'}
           </div>
         ) : (
           <div className="rounded-xl border border-border bg-secondary/50 p-4 text-sm leading-6 text-muted-foreground">
-            This removes only the saved resume. Your profile, job descriptions, and generated results stay available.
+            This removes only the saved resume. Your Persona, job descriptions, and generated results stay available.
           </div>
         )}
         <div className="flex flex-col-reverse gap-2 sm:flex-row sm:justify-end">
@@ -699,7 +699,11 @@ export function LibraryPage() {
     useState<GenerationSelectionState>();
   const undoTimeoutsRef = useRef(new Map<string, ReturnType<typeof setTimeout>>());
 
-  const profileById = useMemo(() => new Map(profiles.map((profile) => [profile.id, profile])), [profiles]);
+  const profileById = useMemo(() => ({
+    get: (profileId: string | undefined) =>
+      profiles.find((profile) => profile.id === profileId) ??
+      ({ name: 'Unassigned Persona' } as Profile),
+  }), [profiles]);
   const jobById = useMemo(() => new Map(jobs.map((job) => [job.id, job])), [jobs]);
 
   useEffect(() => () => {
@@ -986,7 +990,7 @@ export function LibraryPage() {
       : 0;
 
   const tabItems: Array<{ id: LibraryTab; label: string; count: number }> = [
-    { id: 'profiles', label: 'Profiles', count: profiles.length },
+    { id: 'profiles', label: 'Personas', count: profiles.length },
     { id: 'resumes', label: 'Resumes', count: resumes.length },
     { id: 'jobs', label: 'Job descriptions', count: jobs.length },
     { id: 'generations', label: 'Generated results', count: generations.length },
@@ -1002,7 +1006,7 @@ export function LibraryPage() {
               <span className="h-2 w-2 rounded-full bg-accent" /> Workspace / Library
             </div>
             <h1 className="max-w-2xl font-serif text-4xl font-semibold leading-[1.08] tracking-[-0.03em] sm:text-5xl">Keep the useful parts close.</h1>
-            <p className="mt-4 max-w-xl text-sm leading-6 text-muted-foreground sm:text-base">Profiles, source material, parsed roles, and previous drafts stay in this browser so you can return to them when the next application takes shape.</p>
+            <p className="mt-4 max-w-xl text-sm leading-6 text-muted-foreground sm:text-base">Personas, source material, parsed roles, and previous drafts stay in this browser so you can return to them when the next application takes shape.</p>
           </div>
         </header>
 
@@ -1051,7 +1055,7 @@ export function LibraryPage() {
               <h2 className="mt-1 font-serif text-2xl font-semibold tracking-[-0.02em]">{tabItems.find((item) => item.id === tab)?.label}</h2>
             </div>
             {(tab === 'profiles' || tab === 'resumes') && (
-              <button type="button" data-testid={tab === 'profiles' ? 'button-new-profile' : 'button-new-resume'} onClick={() => tab === 'profiles' ? openProfileForm(null) : openResumeForm(null)} className="library-button self-start"><Plus className="h-4 w-4" aria-hidden="true" /> New {tab === 'profiles' ? 'profile' : 'resume'}</button>
+              <button type="button" data-testid={tab === 'profiles' ? 'button-new-profile' : 'button-new-resume'} onClick={() => tab === 'profiles' ? openProfileForm(null) : openResumeForm(null)} className="library-button self-start"><Plus className="h-4 w-4" aria-hidden="true" /> New {tab === 'profiles' ? 'Persona' : 'resume'}</button>
             )}
           </div>
           {loading ? <p role="status" aria-live="polite" className="py-10 text-center text-sm text-muted-foreground">Loading your saved items…</p> : (
@@ -1059,7 +1063,7 @@ export function LibraryPage() {
               {tab === 'profiles' && profiles.map((profile) => {
                 const resumeCount = resumes.filter((resume) => resume.profileId === profile.id).length;
                 const generationCount = generations.filter((generation) => generation.profileId === profile.id).length;
-                  return <LibraryRow key={profile.id} icon={<UserRound className="h-4 w-4" />} title={profile.name} meta={`Updated ${dateLabel(profile.updatedAt)} · ${profile.skills.length} skills · ${resumeCount} resume${resumeCount === 1 ? '' : 's'} · ${generationCount} result${generationCount === 1 ? '' : 's'}`} description={profile.achievements[0] ? excerpt(profile.achievements[0]) : 'Structured profile ready to reuse across applications.'} actions={<RecordActions itemLabel={`profile ${profile.name}`} onUse={() => void useProfile(profile)} onEdit={() => openProfileForm(profile)} editTestId={`button-edit-profile-${profile.id}`} onDelete={() => setDeleteTarget({ kind: 'profile', record: profile })} deleteTestId={`button-delete-profile-${profile.id}`} />} />;
+                  return <LibraryRow key={profile.id} icon={<UserRound className="h-4 w-4" />} title={profile.name} meta={`Updated ${dateLabel(profile.updatedAt)} · ${profile.skills.length} skills · ${resumeCount} resume${resumeCount === 1 ? '' : 's'} · ${generationCount} result${generationCount === 1 ? '' : 's'}`} description={profile.achievements[0] ? excerpt(profile.achievements[0]) : 'Structured Persona ready to reuse across applications.'} actions={<RecordActions itemLabel={`Persona ${profile.name}`} onUse={() => void useProfile(profile)} onEdit={() => openProfileForm(profile)} editTestId={`button-edit-profile-${profile.id}`} onDelete={() => setDeleteTarget({ kind: 'profile', record: profile })} deleteTestId={`button-delete-profile-${profile.id}`} />} />;
               })}
               {tab === 'resumes' && resumes.map((resume) => <LibraryRow key={resume.id} icon={<FileText className="h-4 w-4" />} title={`${profileById.get(resume.profileId)?.name ?? 'Unlinked profile'} resume`} meta={`Saved ${dateLabel(resume.createdAt)} · ${resume.source === 'paste' ? 'Pasted text' : 'Imported file'} · ${resume.rawText.length.toLocaleString()} characters`} description={excerpt(resume.rawText)} actions={<RecordActions itemLabel={`${profileById.get(resume.profileId)?.name ?? 'unlinked profile'} resume`} onUse={() => void useResume(resume)} onEdit={() => openResumeForm(resume)} editTestId={`button-edit-resume-${resume.id}`} onDelete={() => setDeleteTarget({ kind: 'resume', record: resume })} />} />)}
                {tab === 'jobs' && jobs.map((job) => {
