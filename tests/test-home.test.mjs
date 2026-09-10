@@ -6935,6 +6935,163 @@ test("preserves unsaved edits through the storage fallback when BroadcastChannel
   await runDraftConflictScenario({ disableBroadcastChannel: true });
 });
 
+test("keeps resume filter choices synchronized across open library tabs", async () => {
+  const appPort = await getFreePort();
+  const appProcess = spawn(
+    "pnpm",
+    ["--filter", "@workspace/resume-tailoring", "run", "dev"],
+    {
+      env: {
+        ...process.env,
+        BASE_PATH: "/",
+        PORT: String(appPort),
+        NODE_ENV: "test",
+      },
+      detached: true,
+      stdio: "ignore",
+    },
+  );
+  const browserProfile = await mkdtemp(
+    join(tmpdir(), "library-resume-filter-browser-"),
+  );
+  let browser;
+  let client;
+  let firstSessionId;
+  let secondSessionId;
+
+  try {
+    const appUrl = `http://127.0.0.1:${appPort}/`;
+    await waitForHttp(appUrl);
+    ({
+      browser,
+      client,
+      sessionId: firstSessionId,
+    } = await launchBrowser(appUrl, browserProfile));
+
+    const sourceRecords = await seedSourceRecords(client, firstSessionId);
+    const unassignedResume = await evaluate(
+      client,
+      firstSessionId,
+      `import("/src/lib/indexed-db.ts").then(({ createLocalStore }) =>
+        createLocalStore().createResume({
+          rawText: "Unassigned resume that should follow the filter",
+          source: "paste",
+        })
+      )`,
+    );
+    await reloadPage(client, firstSessionId);
+    await clickTestId(client, firstSessionId, "link-library");
+    await waitForTestId(client, firstSessionId, "button-new-profile");
+    await clickTestId(client, firstSessionId, "library-tab-resumes");
+    await waitForTestId(client, firstSessionId, "select-resume-filter");
+
+    ({ sessionId: secondSessionId } = await openBrowserTab(client, appUrl));
+    await waitForTestId(client, secondSessionId, "link-library");
+    await clickTestId(client, secondSessionId, "link-library");
+    await waitForTestId(client, secondSessionId, "button-new-profile");
+    await clickTestId(client, secondSessionId, "library-tab-resumes");
+    await waitForTestId(client, secondSessionId, "select-resume-filter");
+
+    await evaluate(
+      client,
+      secondSessionId,
+      `(() => {
+        window.__resumeFilterStorageSignal = new Promise((resolve) => {
+          window.addEventListener("storage", (event) => {
+            if (event.key === "draftline-library-resume-filter") {
+              resolve(event.newValue);
+            }
+          }, { once: true });
+        });
+        return true;
+      })()`,
+    );
+    await evaluate(
+      client,
+      firstSessionId,
+      `(() => {
+        const filter = document.querySelector('[data-testid="select-resume-filter"]');
+        if (!(filter instanceof HTMLSelectElement)) {
+          throw new Error("Resume filter control was not found.");
+        }
+        filter.value = "assigned";
+        filter.dispatchEvent(new Event("input", { bubbles: true }));
+        filter.dispatchEvent(new Event("change", { bubbles: true }));
+        return filter.value;
+      })()`,
+    );
+    assert.equal(
+      await evaluate(client, secondSessionId, "window.__resumeFilterStorageSignal"),
+      "assigned",
+      "the second library tab must receive the resume filter storage event",
+    );
+    await evaluate(
+      client,
+      secondSessionId,
+      `new Promise((resolve, reject) => {
+        const deadline = Date.now() + 5_000;
+        const check = () => {
+          const filter = document.querySelector('[data-testid="select-resume-filter"]');
+          if (filter?.value === "assigned") {
+            resolve(true);
+            return;
+          }
+          if (Date.now() >= deadline) {
+            reject(new Error("Timed out waiting for the synchronized resume filter."));
+            return;
+          }
+          setTimeout(check, 20);
+        };
+        check();
+      })`,
+    );
+    assert.equal(
+      await evaluate(
+        client,
+        secondSessionId,
+        `document.querySelector("#library-panel-resumes")?.textContent.includes("Unassigned Persona resume")`,
+      ),
+      false,
+      "the synchronized assigned filter must hide the unassigned resume",
+    );
+
+    await evaluate(
+      client,
+      firstSessionId,
+      `import("/src/lib/indexed-db.ts").then(({ createLocalStore }) =>
+        createLocalStore().updateResume(
+          ${JSON.stringify(unassignedResume.id)},
+          { profileId: ${JSON.stringify(sourceRecords.profileId)} },
+        )
+      )`,
+    );
+    await waitForTestId(
+      client,
+      secondSessionId,
+      `button-use-resume-${unassignedResume.id}`,
+    );
+    assert.equal(
+      await evaluate(
+        client,
+        secondSessionId,
+        `document.querySelector('[data-testid="select-resume-filter"]')?.value`,
+      ),
+      "assigned",
+      "an IndexedDB library refresh must preserve the selected resume filter",
+    );
+  } finally {
+    await client?.close();
+    await stopProcess(browser);
+    await stopProcess(appProcess);
+    await rm(browserProfile, {
+      recursive: true,
+      force: true,
+      maxRetries: 10,
+      retryDelay: 100,
+    });
+  }
+});
+
 test("warns before a stale saved-profile edit can replace another tab's version", async () => {
   const appPort = await getFreePort();
   const appProcess = spawn(

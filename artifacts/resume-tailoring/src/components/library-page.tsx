@@ -148,11 +148,16 @@ function dateLabel(value: string) {
 function readResumeFilter(): ResumeFilter {
   if (typeof window === 'undefined') return 'all';
   try {
-    const saved = window.localStorage.getItem(RESUME_FILTER_STORAGE_KEY);
-    return saved === 'assigned' || saved === 'unassigned' ? saved : 'all';
+    return parseResumeFilter(
+      window.localStorage.getItem(RESUME_FILTER_STORAGE_KEY),
+    );
   } catch {
     return 'all';
   }
+}
+
+function parseResumeFilter(value: string | null): ResumeFilter {
+  return value === 'assigned' || value === 'unassigned' ? value : 'all';
 }
 
 function saveResumeFilter(filter: ResumeFilter) {
@@ -810,6 +815,16 @@ export function LibraryPage() {
   useEffect(() => {
     void refresh();
   }, [refresh]);
+
+  useEffect(() => {
+    const handleStorage = (event: StorageEvent) => {
+      if (event.key !== RESUME_FILTER_STORAGE_KEY) return;
+      setResumeFilter(parseResumeFilter(event.newValue));
+    };
+
+    window.addEventListener('storage', handleStorage);
+    return () => window.removeEventListener('storage', handleStorage);
+  }, []);
 
   useEffect(() => {
     return localStore.subscribeToLibrary((change) => {
