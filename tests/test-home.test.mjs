@@ -5826,6 +5826,70 @@ test("clears a saved cover-letter ATS report when the letter is revised", async 
       "the old report must stay hidden until the revised letter is analyzed",
     );
 
+    await reloadPage(client, sessionId, {
+      resumeText: "Alex Candidate\nFrontend Engineer\nTypeScript and React",
+      jobDescriptionText:
+        "Senior frontend engineer building reliable TypeScript and React products.",
+    });
+    await waitForTestId(client, sessionId, "textarea-generated-coverLetter");
+    await waitForMissingTestId(client, sessionId, "ats-report");
+    assert.deepEqual(
+      await evaluate(
+        client,
+        sessionId,
+        `(() => ({
+          content: document.querySelector(
+            '[data-testid="textarea-generated-coverLetter"]',
+          )?.value ?? null,
+          score: document.querySelector(
+            '[data-testid="ats-panel-coverLetter"] [role="progressbar"]',
+          )?.getAttribute("aria-valuenow") ?? null,
+          containsEarlierGap: document.querySelector(
+            '[data-testid="ats-panel-coverLetter"]',
+          )?.textContent.includes("Kubernetes") ?? false,
+        }))()`,
+      ),
+      {
+        content: revisedContent,
+        score: null,
+        containsEarlierGap: false,
+      },
+      "reload must keep the revised cover letter without the old ATS report",
+    );
+    assert.deepEqual(
+      await evaluate(
+        client,
+        sessionId,
+        `import("/src/lib/indexed-db.ts").then(async ({ createLocalStore }) => {
+          const generation = (await createLocalStore().listGenerations()).find(
+            ({ type }) => type === "coverLetter",
+          );
+          return {
+            content: generation?.content,
+            atsReport: generation?.atsReport ?? null,
+            hasReportProperty: generation ? "atsReport" in generation : false,
+          };
+        })`,
+      ),
+      {
+        content: revisedContent,
+        atsReport: null,
+        hasReportProperty: false,
+      },
+      "reload must restore the revised cover letter without persisted ATS metadata",
+    );
+
+    // Provider settings and the browser mock are intentionally transient, so
+    // restore them before proving that a fresh post-reload analysis uses the
+    // revised cover-letter content.
+    await installProviderMock(client, sessionId);
+    await clickTestId(client, sessionId, "link-settings");
+    await waitForTestId(client, sessionId, "input-api-key");
+    await setControlValue(client, sessionId, "input-api-key", TEST_API_KEY);
+    await clickTestId(client, sessionId, "button-save-settings");
+    await waitForPageText(client, sessionId, "Provider settings saved");
+    await clickTestId(client, sessionId, "link-back-workspace");
+    await waitForTestId(client, sessionId, "button-analyze-ats-coverLetter");
     await clickTestId(client, sessionId, "button-analyze-ats-coverLetter");
     await waitForTestId(client, sessionId, "ats-report");
     await waitForTestIdText(
@@ -5839,7 +5903,7 @@ test("clears a saved cover-letter ATS report when the letter is revised", async 
       sessionId,
       `window.__providerMock.requests.filter(({ operation }) => operation === "ats")`,
     );
-    assert.equal(atsRequests.length, 2);
+    assert.equal(atsRequests.length, 1);
     assert.equal(
       atsRequests.at(-1).body.generatedContent,
       revisedContent,
