@@ -26,3 +26,4 @@
 - [Browser provider fixtures](browser-provider-fixtures.md) — page-reload tests must reinstall page-memory provider mocks and transient settings before retrying provider-backed actions.
 - [In-flight generated results](in-flight-generated-results.md) — cross-tab deletion can clear a saved baseline before a late provider response returns; retain request ownership separately until completion.
 - [Browser AI profile storage](provider-profile-storage.md) — keep provider metadata in localStorage and keys in sessionStorage to survive refresh without sharing credentials across tabs.
+- [Workspace sync partial success](workspace-sync-partial-success.md) — confirm primary local saves separately from retryable active-workspace handoffs.

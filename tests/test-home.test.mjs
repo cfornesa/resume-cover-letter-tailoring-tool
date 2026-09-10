@@ -2802,6 +2802,55 @@ async function seedSourceRecords(client, sessionId, basePath = "/") {
   );
 }
 
+async function seedWorkspaceResumeSyncScenario(client, sessionId) {
+  return evaluate(
+    client,
+    sessionId,
+    `import("/src/lib/indexed-db.ts").then(async ({ createLocalStore }) => {
+      const store = createLocalStore();
+      const profile = await store.createProfile({
+        name: "Alex Candidate",
+        skills: ["TypeScript", "React"],
+        workHistory: [{
+          company: "Example Labs",
+          title: "Frontend Engineer",
+          startDate: "2021",
+          current: true,
+          bullets: ["Built reliable web products"],
+        }],
+        achievements: ["Improved product reliability"],
+        education: [],
+      });
+      const resume = await store.createResume({
+        profileId: profile.id,
+        rawText: "Original saved resume",
+        source: "paste",
+      });
+      const job = await store.createJobDescription({
+        jdText: "Workspace job description that must stay unchanged",
+        parsedResult: {
+          requiredKeywords: ["TypeScript"],
+          preferredKeywords: ["React"],
+          industry: "Technology",
+          seniorityLevel: "Senior",
+        },
+      });
+      await store.saveWorkspaceDraft({
+        profileId: profile.id,
+        resumeId: resume.id,
+        jdId: job.id,
+        resumeText: "Workspace resume text that must stay unchanged",
+        jobDescriptionText: job.jdText,
+      });
+      return {
+        profileId: profile.id,
+        resumeId: resume.id,
+        jobId: job.id,
+      };
+    })`,
+  );
+}
+
 async function seedAtsDeletionScenario(client, sessionId, sourceRecords) {
   const encodedProfileId = JSON.stringify(sourceRecords.profileId);
   const encodedResumeId = JSON.stringify(sourceRecords.resumeId);
@@ -3854,7 +3903,12 @@ const storageRetryControllerDocumentScript = `(() => {
     if (mode !== "readwrite") {
       return realTransaction.apply(this, args);
     }
-    if (window.__storageRetryTest.mode === "fail") {
+    const storeNames = Array.isArray(args[0]) ? args[0] : [args[0]];
+    if (
+      window.__storageRetryTest.mode === "fail" ||
+      (window.__storageRetryTest.mode === "fail-workspace-sync" &&
+        storeNames.includes("drafts"))
+    ) {
       throw new DOMException("Retry test storage failure", "QuotaExceededError");
     }
     const transaction = realTransaction.apply(this, args);
@@ -7994,6 +8048,154 @@ test("filters saved resumes by Persona assignment and remembers the choice", asy
       client,
       sessionId,
       `button-edit-resume-${records.assignedId}`,
+    );
+  } finally {
+    await client?.close();
+    await stopProcess(browser);
+    await stopProcess(appProcess);
+    await rm(browserProfile, {
+      recursive: true,
+      force: true,
+      maxRetries: 10,
+      retryDelay: 100,
+    });
+  }
+});
+
+test("keeps saved resume confirmation separate from workspace Persona sync failures", async () => {
+  const appPort = await getFreePort();
+  const appProcess = spawn(
+    "pnpm",
+    ["--filter", "@workspace/resume-tailoring", "run", "dev"],
+    {
+      env: {
+        ...process.env,
+        BASE_PATH: "/",
+        PORT: String(appPort),
+        NODE_ENV: "test",
+      },
+      detached: true,
+      stdio: "ignore",
+    },
+  );
+  const browserProfile = await mkdtemp(
+    join(tmpdir(), "resume-workspace-sync-browser-"),
+  );
+  let browser;
+  let client;
+  let sessionId;
+
+  try {
+    const appUrl = `http://127.0.0.1:${appPort}/`;
+    await waitForHttp(appUrl);
+    ({ browser, client, sessionId } = await launchBrowser(
+      appUrl,
+      browserProfile,
+      storageRetryControllerDocumentScript,
+    ));
+
+    const sourceRecords = await seedWorkspaceResumeSyncScenario(
+      client,
+      sessionId,
+    );
+    await reloadPage(client, sessionId, {
+      resumeText: "Workspace resume text that must stay unchanged",
+      jobDescriptionText: "Workspace job description that must stay unchanged",
+    });
+    await waitForTestId(client, sessionId, "select-active-profile");
+
+    await clickTestId(client, sessionId, "link-library");
+    await waitForTestId(client, sessionId, "button-new-profile");
+    await clickTestId(client, sessionId, "library-tab-resumes");
+    await clickTestId(
+      client,
+      sessionId,
+      `button-edit-resume-${sourceRecords.resumeId}`,
+    );
+    await waitForTestId(client, sessionId, "library-dialog");
+    await setTextarea(
+      client,
+      sessionId,
+      `textarea-edit-resume-${sourceRecords.resumeId}`,
+      "Updated saved resume",
+    );
+
+    await setStorageRetryMode(client, sessionId, "fail-workspace-sync");
+    await clickTestId(
+      client,
+      sessionId,
+      `button-save-resume-${sourceRecords.resumeId}`,
+    );
+    await waitForMissingTestId(client, sessionId, "library-dialog");
+    await waitForTestId(client, sessionId, "resume-workspace-sync-status");
+    await waitForPageText(client, sessionId, "Resume saved.");
+    assert.equal(
+      await evaluate(
+        client,
+        sessionId,
+        `document.querySelector('[data-testid="resume-workspace-sync-status"]')?.textContent.includes("without saving the resume again")`,
+      ),
+      true,
+      "sync recovery must not ask the user to resubmit the saved resume",
+    );
+
+    const savedAfterSyncFailure = await evaluate(
+      client,
+      sessionId,
+      `import("/src/lib/indexed-db.ts").then(async ({ createLocalStore }) => {
+        const store = createLocalStore();
+        const resume = await store.getResume(${JSON.stringify(sourceRecords.resumeId)});
+        const draft = await store.getWorkspaceDraft();
+        return {
+          resumeText: resume?.rawText,
+          draftResumeText: draft?.resumeText,
+          draftJobDescriptionText: draft?.jobDescriptionText,
+        };
+      })`,
+    );
+    assert.deepEqual(
+      savedAfterSyncFailure,
+      {
+        resumeText: "Updated saved resume",
+        draftResumeText: "Workspace resume text that must stay unchanged",
+        draftJobDescriptionText:
+          "Workspace job description that must stay unchanged",
+      },
+      "the resume must stay saved while the workspace draft remains unchanged",
+    );
+
+    await setStorageRetryMode(client, sessionId, "success");
+    await clickTestId(
+      client,
+      sessionId,
+      "button-retry-resume-workspace-sync",
+    );
+    await waitForMissingTestId(
+      client,
+      sessionId,
+      "resume-workspace-sync-status",
+    );
+    await waitForWorkspaceDraft(client, sessionId, {
+      resumeText: "Workspace resume text that must stay unchanged",
+      jobDescriptionText: "Workspace job description that must stay unchanged",
+    });
+
+    const savedAfterRetry = await readWorkspaceDraft(client, sessionId);
+    assert.deepEqual(
+      {
+        profileId: savedAfterRetry?.profileId,
+        resumeId: savedAfterRetry?.resumeId,
+        resumeText: savedAfterRetry?.resumeText,
+        jobDescriptionText: savedAfterRetry?.jobDescriptionText,
+      },
+      {
+        profileId: sourceRecords.profileId,
+        resumeId: sourceRecords.resumeId,
+        resumeText: "Workspace resume text that must stay unchanged",
+        jobDescriptionText:
+          "Workspace job description that must stay unchanged",
+      },
+      "retrying the Persona sync must preserve both workspace text fields",
     );
   } finally {
     await client?.close();

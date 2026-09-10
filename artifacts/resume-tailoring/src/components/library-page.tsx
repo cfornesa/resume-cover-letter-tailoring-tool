@@ -112,6 +112,12 @@ type JobSelectionState = {
   error?: string;
 };
 
+type ResumeWorkspaceSyncState = {
+  resume: Resume;
+  status: 'retrying' | 'error';
+  error?: string;
+};
+
 type GenerationSelectionState = {
   generationId: string;
   status: 'saving' | 'ready';
@@ -718,6 +724,8 @@ export function LibraryPage() {
   const [undoGenerations, setUndoGenerations] = useState<GenerationUndoEntry[]>([]);
   const [undoingGenerationId, setUndoingGenerationId] = useState<string>();
   const [jobSelection, setJobSelection] = useState<JobSelectionState>();
+  const [resumeWorkspaceSync, setResumeWorkspaceSync] =
+    useState<ResumeWorkspaceSyncState>();
   const [generationSelection, setGenerationSelection] =
     useState<GenerationSelectionState>();
   const undoTimeoutsRef = useRef(new Map<string, ReturnType<typeof setTimeout>>());
@@ -881,6 +889,16 @@ export function LibraryPage() {
     setJobForm(job);
   };
 
+  const syncSavedResumeToWorkspace = async (saved: Resume) => {
+    const draft = await getWorkspaceDraft();
+    if (draft?.resumeId !== saved.id) return false;
+    const savedDraft = await saveWorkspaceDraft({
+      profileId: saved.profileId ?? null,
+    });
+    setActiveDraft(savedDraft);
+    return true;
+  };
+
   const handleSavedJob = async (saved: JobDescription) => {
     const draft = await getWorkspaceDraft();
     if (draft?.jdId === saved.id) {
@@ -896,16 +914,52 @@ export function LibraryPage() {
   };
 
   const handleSavedResume = async (saved: Resume) => {
-    const draft = await getWorkspaceDraft();
-    if (draft?.resumeId === saved.id) {
-      const savedDraft = await saveWorkspaceDraft({
-        profileId: saved.profileId ?? null,
-      });
-      setActiveDraft(savedDraft);
+    if (activeDraft.resumeId === saved.id) {
+      try {
+        await syncSavedResumeToWorkspace(saved);
+        setResumeWorkspaceSync(undefined);
+      } catch (caught) {
+        setResumeWorkspaceSync({
+          resume: saved,
+          status: 'error',
+          error:
+            caught instanceof Error
+              ? caught.message
+              : 'The workspace Persona could not be updated. Try again.',
+        });
+      }
+    } else {
+      setResumeWorkspaceSync(undefined);
     }
     setLibraryConflict('');
     setResumeForm(undefined);
     await refresh();
+  };
+
+  const retryResumeWorkspaceSync = async () => {
+    if (!resumeWorkspaceSync || resumeWorkspaceSync.status === 'retrying') {
+      return;
+    }
+    const pendingSync = resumeWorkspaceSync;
+    setResumeWorkspaceSync({ ...pendingSync, status: 'retrying' });
+    try {
+      const synced = await syncSavedResumeToWorkspace(pendingSync.resume);
+      if (!synced) {
+        setResumeWorkspaceSync(undefined);
+        return;
+      }
+      setResumeWorkspaceSync(undefined);
+      await refresh();
+    } catch (caught) {
+      setResumeWorkspaceSync({
+        ...pendingSync,
+        status: 'error',
+        error:
+          caught instanceof Error
+            ? caught.message
+            : 'The workspace Persona could not be updated. Try again.',
+      });
+    }
   };
 
   const useProfile = async (profile: Profile) => {
@@ -1085,6 +1139,34 @@ export function LibraryPage() {
         </section>
 
         {error && <div data-testid="library-error" role="alert" className="mt-5 rounded-xl border border-destructive/20 bg-destructive/5 px-4 py-3 text-sm text-destructive">{error}</div>}
+        {resumeWorkspaceSync && (
+          <div
+            data-testid="resume-workspace-sync-status"
+            role={resumeWorkspaceSync.status === 'error' ? 'alert' : 'status'}
+            aria-live="polite"
+            className="mt-5 flex flex-col gap-3 rounded-xl border border-amber-500/30 bg-amber-500/10 px-4 py-3 text-sm text-foreground sm:flex-row sm:items-center sm:justify-between"
+          >
+            <div>
+              <p className="font-semibold">Resume saved.</p>
+              <p className="mt-1 leading-5 text-muted-foreground">
+                {resumeWorkspaceSync.status === 'retrying'
+                  ? 'Updating the workspace Persona…'
+                  : `The workspace Persona could not be updated${resumeWorkspaceSync.error ? `: ${resumeWorkspaceSync.error}` : '.'} Your resume edit is safe; retry the workspace sync without saving the resume again.`}
+              </p>
+            </div>
+            <button
+              type="button"
+              data-testid="button-retry-resume-workspace-sync"
+              onClick={() => void retryResumeWorkspaceSync()}
+              disabled={resumeWorkspaceSync.status === 'retrying'}
+              className="library-button library-button-small shrink-0 self-start sm:self-auto"
+            >
+              {resumeWorkspaceSync.status === 'retrying'
+                ? 'Retrying…'
+                : 'Retry workspace sync'}
+            </button>
+          </div>
+        )}
         {generationSelection?.status === 'ready' && <p data-testid="generation-selection-status" role="status" aria-live="polite" className="mt-5 rounded-xl border border-primary/20 bg-primary/5 px-4 py-3 text-sm text-foreground">Generated result restored in the workspace.</p>}
         {undoGenerations.length > 0 && (
           <div role="status" aria-live="polite" className="mt-5 grid gap-3 rounded-xl border border-primary/20 bg-primary/5 px-4 py-3 text-sm text-foreground">
