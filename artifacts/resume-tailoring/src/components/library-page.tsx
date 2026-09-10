@@ -178,6 +178,13 @@ function excerpt(value: string, length = 130) {
   return clean.length > length ? `${clean.slice(0, length).trim()}…` : clean;
 }
 
+function searchableText(...values: Array<string | undefined>) {
+  return values
+    .filter((value): value is string => Boolean(value))
+    .join(' ')
+    .toLocaleLowerCase();
+}
+
 function profileToForm(profile?: Profile): ProfileFormState {
   if (!profile) return emptyProfile;
   return {
@@ -751,6 +758,7 @@ function ConfirmDelete({
 export function LibraryPage() {
   const [tab, setTab] = useState<LibraryTab>('profiles');
   const [resumeFilter, setResumeFilter] = useState<ResumeFilter>(readResumeFilter);
+  const [sourceSearch, setSourceSearch] = useState('');
   const [profiles, setProfiles] = useState<Profile[]>([]);
   const [resumes, setResumes] = useState<Resume[]>([]);
   const [jobs, setJobs] = useState<JobDescription[]>([]);
@@ -778,16 +786,32 @@ export function LibraryPage() {
       ({ name: 'Unassigned Persona' } as Profile),
   }), [profiles]);
   const jobById = useMemo(() => new Map(jobs.map((job) => [job.id, job])), [jobs]);
+  const normalizedSourceSearch = sourceSearch.trim().toLocaleLowerCase();
   const filteredResumes = useMemo(
     () =>
-      resumeFilter === 'all'
-        ? resumes
-        : resumes.filter((resume) =>
-            resumeFilter === 'assigned'
-              ? Boolean(resume.profileId)
-              : !resume.profileId,
-          ),
-    [resumes, resumeFilter],
+      resumes.filter((resume) => {
+        const matchesPersona =
+          resumeFilter === 'all' ||
+          (resumeFilter === 'assigned'
+            ? Boolean(resume.profileId)
+            : !resume.profileId);
+        const matchesSearch =
+          !normalizedSourceSearch ||
+          searchableText(resume.label, resume.rawText).includes(
+            normalizedSourceSearch,
+          );
+        return matchesPersona && matchesSearch;
+      }),
+    [normalizedSourceSearch, resumes, resumeFilter],
+  );
+  const filteredJobs = useMemo(
+    () =>
+      jobs.filter(
+        (job) =>
+          !normalizedSourceSearch ||
+          searchableText(job.label, job.jdText).includes(normalizedSourceSearch),
+      ),
+    [jobs, normalizedSourceSearch],
   );
 
   useEffect(() => () => {
@@ -1167,6 +1191,20 @@ export function LibraryPage() {
     unassigned: resumes.filter((resume) => !resume.profileId).length,
   };
   const jobSelectionSaving = jobSelection?.status === 'saving';
+  const hasSourceSearch = normalizedSourceSearch.length > 0;
+  const visibleRecordCount =
+    tab === 'resumes'
+      ? filteredResumes.length
+      : tab === 'jobs'
+        ? filteredJobs.length
+        : tab === 'profiles'
+          ? profiles.length
+          : generations.length;
+  const sourceSearchLabel = 'Search by label or source text';
+  const sourceSearchPlaceholder =
+    tab === 'resumes'
+      ? 'Search labels or resume text…'
+      : 'Search labels or job description text…';
 
   return (
     <>
@@ -1275,6 +1313,41 @@ export function LibraryPage() {
               <button type="button" data-testid="button-new-profile" onClick={() => openProfileForm(null)} className="library-button self-start"><Plus className="h-4 w-4" aria-hidden="true" /> New Persona</button>
             ) : null}
           </div>
+          {(tab === 'resumes' || tab === 'jobs') && (
+            <div className="mb-5">
+              <label
+                htmlFor="library-source-search"
+                className="mb-2 block text-xs font-bold uppercase tracking-[0.12em] text-muted-foreground"
+              >
+                {sourceSearchLabel}
+              </label>
+              <div className="flex flex-col gap-2 sm:flex-row">
+                <input
+                  id="library-source-search"
+                  data-testid={`input-${tab}-search`}
+                  type="search"
+                  value={sourceSearch}
+                  onChange={(event) => setSourceSearch(event.target.value)}
+                  placeholder={sourceSearchPlaceholder}
+                  className="library-input min-w-0 flex-1"
+                />
+                {hasSourceSearch && (
+                  <button
+                    type="button"
+                    data-testid={`button-clear-${tab}-search`}
+                    onClick={() => setSourceSearch('')}
+                    className="library-button library-button-secondary shrink-0"
+                  >
+                    <X className="h-4 w-4" aria-hidden="true" /> Clear search
+                  </button>
+                )}
+              </div>
+              <p className="mt-2 text-xs leading-5 text-muted-foreground">
+                Matches saved labels and source text. Unlabeled items remain
+                listed when the search is empty.
+              </p>
+            </div>
+          )}
           {loading ? <p role="status" aria-live="polite" className="py-10 text-center text-sm text-muted-foreground">Loading your saved items…</p> : (
             <div className="grid gap-3">
               {tab === 'profiles' && profiles.map((profile) => {
@@ -1283,7 +1356,7 @@ export function LibraryPage() {
                   return <LibraryRow key={profile.id} icon={<UserRound className="h-4 w-4" />} title={profile.name} meta={`Updated ${dateLabel(profile.updatedAt)} · ${profile.skills.length} skills · ${resumeCount} resume${resumeCount === 1 ? '' : 's'} · ${generationCount} result${generationCount === 1 ? '' : 's'}`} description={profile.achievements[0] ? excerpt(profile.achievements[0]) : 'Structured Persona ready to reuse across applications.'} actions={<RecordActions itemLabel={`Persona ${profile.name}`} onUse={() => void useProfile(profile)} onEdit={() => openProfileForm(profile)} editTestId={`button-edit-profile-${profile.id}`} onDelete={() => setDeleteTarget({ kind: 'profile', record: profile })} deleteTestId={`button-delete-profile-${profile.id}`} />} />;
               })}
                 {tab === 'resumes' && filteredResumes.map((resume) => <LibraryRow key={resume.id} icon={<FileText className="h-4 w-4" />} title={`${profileById.get(resume.profileId)?.name ?? 'Unassigned Persona'} resume · ${resume.label?.trim() || 'Unlabeled resume'}`} meta={`Saved ${dateLabel(resume.createdAt)} · ${resume.source === 'paste' ? 'Pasted text' : 'Imported file'} · ${resume.rawText.length.toLocaleString()} characters`} description={excerpt(resume.rawText)} actions={<RecordActions itemLabel={`${resume.label?.trim() || 'unlabeled resume'} for ${profileById.get(resume.profileId)?.name ?? 'unassigned Persona'}`} onUse={() => void useResume(resume)} useTestId={`button-use-resume-${resume.id}`} onEdit={() => openResumeForm(resume)} editTestId={`button-edit-resume-${resume.id}`} onDelete={() => setDeleteTarget({ kind: 'resume', record: resume })} deleteTestId={`button-delete-resume-${resume.id}`} />} />)}
-               {tab === 'jobs' && jobs.map((job) => {
+              {tab === 'jobs' && filteredJobs.map((job) => {
                  const resultCount = generations.filter((generation) => generation.jdId === job.id).length;
                  const selected = jobSelection?.job.id === job.id ? jobSelection : undefined;
                  const selectionStatus = selected?.status === 'saving'
@@ -1296,10 +1369,10 @@ export function LibraryPage() {
                     return <LibraryRow key={job.id} icon={<History className="h-4 w-4" />} title={job.label?.trim() || 'Unlabeled job description'} meta={`${job.parsedResult.industry} · ${job.parsedResult.seniorityLevel} · Saved ${dateLabel(job.createdAt)} · ${job.parsedResult.requiredKeywords.length} required keywords · ${resultCount} result${resultCount === 1 ? '' : 's'}`} description={excerpt(job.jdText)} status={selectionStatus} actions={<RecordActions itemLabel={`${job.label?.trim() || 'unlabeled job description'} for ${job.parsedResult.industry}`} useTestId={`button-use-job-${job.id}`} useDisabled={selected?.status === 'saving'} useLabel={selected?.status === 'saving' ? 'Saving…' : undefined} onUse={() => void useJob(job)} onEdit={() => openJobForm(job)} editTestId={`button-edit-job-${job.id}`} deleteTestId={`button-delete-job-${job.id}`} onDelete={() => setDeleteTarget({ kind: 'job', record: job })} />} />;
               })}
                 {tab === 'generations' && generations.map((generation) => <LibraryRow key={generation.id} icon={<Check className="h-4 w-4" />} title={`${generation.type === 'coverLetter' ? 'Cover letter' : 'Tailored resume'} · ${profileById.get(generation.profileId)?.name ?? 'Unlinked profile'}`} meta={`Generated ${dateLabel(generation.createdAt)} · ${jobById.get(generation.jdId)?.parsedResult.industry ?? 'Saved role'}`} description={excerpt(generation.content)} actions={<RecordActions itemLabel={`${generation.type === 'coverLetter' ? 'cover letter' : 'tailored resume'} for ${profileById.get(generation.profileId)?.name ?? 'unlinked profile'}`} useTestId={`button-use-generation-${generation.id}`} onUse={() => void useGeneration(generation)} onDelete={() => setDeleteTarget({ kind: 'generation', record: generation })} deleteTestId={`button-delete-generation-${generation.id}`} />} />)}
-               {((tab === 'profiles' && profiles.length === 0) || (tab === 'resumes' && filteredResumes.length === 0) || (tab === 'jobs' && jobs.length === 0) || (tab === 'generations' && generations.length === 0)) && (
+               {visibleRecordCount === 0 && (
                 <div className="rounded-xl border border-dashed border-border p-8 text-center">
-                  <p className="font-serif text-xl font-semibold">Nothing saved here yet.</p>
-                   <p className="mx-auto mt-2 max-w-md text-sm leading-6 text-muted-foreground">{tab === 'profiles' ? 'Create a profile once, then reuse its context for every role.' : tab === 'resumes' ? resumeFilter === 'assigned' ? 'No resumes have a Persona yet.' : resumeFilter === 'unassigned' ? 'All saved resumes have a Persona.' : 'Save source material with or without a Persona so it is ready when you need it.' : tab === 'jobs' ? 'Parsed job descriptions will appear here after you save a role from the workspace.' : 'Generated resumes and cover letters will appear here after a successful generation.'}</p>
+                  <p className="font-serif text-xl font-semibold">{hasSourceSearch && (tab === 'resumes' || tab === 'jobs') ? 'No matching sources.' : 'Nothing saved here yet.'}</p>
+                   <p className="mx-auto mt-2 max-w-md text-sm leading-6 text-muted-foreground">{hasSourceSearch && (tab === 'resumes' || tab === 'jobs') ? `No ${tab === 'resumes' ? 'saved resumes' : 'job descriptions'} match “${sourceSearch.trim()}”. Try another label or source-text search.` : tab === 'profiles' ? 'Create a profile once, then reuse its context for every role.' : tab === 'resumes' ? resumeFilter === 'assigned' ? 'No resumes have a Persona yet.' : resumeFilter === 'unassigned' ? 'All saved resumes have a Persona.' : 'Save source material with or without a Persona so it is ready when you need it.' : tab === 'jobs' ? 'Parsed job descriptions will appear here after you save a role from the workspace.' : 'Generated resumes and cover letters will appear here after a successful generation.'}</p>
                 </div>
               )}
             </div>
