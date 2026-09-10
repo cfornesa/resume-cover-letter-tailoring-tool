@@ -4372,6 +4372,41 @@ function SettingsPageV2() {
     setFeedback(undefined);
   };
 
+  const discardProfileDraft = () => {
+    if (profileConflict?.kind === 'deleted') {
+      startNewProfile();
+      setFeedback({
+        kind: 'success',
+        message: 'Local edits discarded. Start a new AI profile.',
+      });
+      return;
+    }
+
+    const replacementId =
+      profileConflict?.kind === 'selection'
+        ? savedSettings.activeProfileId
+        : editingIdRef.current;
+    const replacementExists = replacementId
+      ? savedSettings.profiles.some((profile) => profile.id === replacementId)
+      : false;
+
+    if (replacementExists) {
+      replaceForm(replacementId, savedSettings);
+      setProfileConflict(undefined);
+      setFeedback({
+        kind: 'success',
+        message: 'Local edits discarded. Loaded the latest saved AI profile.',
+      });
+      return;
+    }
+
+    startNewProfile();
+    setFeedback({
+      kind: 'success',
+      message: 'Local edits discarded. Start a new AI profile.',
+    });
+  };
+
   const saveProfile = () => {
     if (
       profileConflict?.kind === 'updated' &&
@@ -4500,7 +4535,7 @@ function SettingsPageV2() {
               </div>
               <div><label htmlFor="base-url-v2" className="mb-2 block text-xs font-bold uppercase tracking-[0.12em] text-muted-foreground">Base URL <span className="font-normal normal-case tracking-normal">(optional)</span></label><input id="base-url-v2" type="url" value={form.baseUrl ?? ''} onChange={(event) => updateField('baseUrl', event.target.value)} placeholder="https://api.example.com/v1" className="h-11 w-full rounded-xl border border-input bg-background px-3 text-sm text-foreground outline-none focus:border-primary focus:ring-4 focus:ring-primary/10" /></div>
             </div>
-            {profileConflict && <div data-testid="provider-profile-conflict" role="status" aria-live="polite" className="mt-5 rounded-xl border border-amber-500/30 bg-amber-500/10 px-4 py-3 text-sm text-amber-950 dark:text-amber-100"><p>{conflictMessage}</p>{profileConflict.kind === 'selection' && savedSettings.activeProfileId && <button type="button" data-testid="button-review-remote-provider-profile" onClick={() => selectProfile(savedSettings.activeProfileId!)} className="mt-3 font-semibold underline underline-offset-2">Review selected profile</button>}</div>}
+            {profileConflict && <div data-testid="provider-profile-conflict" role="status" aria-live="polite" className="mt-5 rounded-xl border border-amber-500/30 bg-amber-500/10 px-4 py-3 text-sm text-amber-950 dark:text-amber-100"><p>{conflictMessage}</p><button type="button" data-testid="button-discard-provider-profile-draft" onClick={discardProfileDraft} className="mt-3 font-semibold underline underline-offset-2">{profileConflict.kind === 'deleted' ? 'Discard local edits and start a fresh profile' : 'Discard local edits and load latest'}</button>{profileConflict.kind === 'selection' && savedSettings.activeProfileId && <button type="button" data-testid="button-review-remote-provider-profile" onClick={() => selectProfile(savedSettings.activeProfileId!)} className="ml-4 mt-3 font-semibold underline underline-offset-2">Review selected profile</button>}</div>}
             {feedback && <p role="status" aria-live="polite" className={`mt-5 rounded-xl px-4 py-3 text-sm ${feedback.kind === 'error' ? 'bg-destructive/10 text-destructive' : 'bg-primary/10 text-primary'}`}>{feedback.message}</p>}
             <div className="mt-6 flex flex-col-reverse gap-2 border-t border-border/70 pt-5 sm:flex-row sm:justify-end">
               <button type="button" data-testid="button-reset-settings" onClick={() => { runLocalStoreChange(() => providerSettingsStore.reset()); const next = providerSettingsStore.load(); savedSettingsRef.current = next; setSavedSettings(next); startNewProfile(); setFeedback({ kind: 'success', message: 'Provider settings reset. AI profiles reset.' }); }} className="rounded-lg border border-border px-4 py-2.5 text-sm font-semibold text-muted-foreground transition hover:border-destructive/30 hover:text-destructive">Reset all</button>

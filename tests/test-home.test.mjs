@@ -14647,11 +14647,34 @@ test("refreshes saved provider profiles in an already-open tab without sharing k
       secondSessionId,
       `window.confirm = () => false; true`,
     );
-    await clickTestId(client, secondSessionId, "button-save-settings");
-    await waitForPageText(
+    const latestProfileId = renamedProfileButton.replace(
+      "button-select-provider-profile-",
+      "",
+    );
+    const sessionKeysBeforeDiscard = await evaluate(
       client,
       secondSessionId,
-      "Save canceled. Your local AI profile edits are still here.",
+      `Object.values(sessionStorage).join("\\n")`,
+    );
+    assert.match(
+      sessionKeysBeforeDiscard,
+      new RegExp(TEST_API_KEY),
+      "the conflict tab should have its own provider key before discarding",
+    );
+    assert.equal(
+      latestProfileId.length > 0,
+      true,
+      "the saved replacement profile must have an identifier",
+    );
+    await clickTestId(
+      client,
+      secondSessionId,
+      "button-discard-provider-profile-draft",
+    );
+    await waitForMissingTestId(
+      client,
+      secondSessionId,
+      "provider-profile-conflict",
     );
     assert.equal(
       await evaluate(
@@ -14659,49 +14682,33 @@ test("refreshes saved provider profiles in an already-open tab without sharing k
         secondSessionId,
         `document.querySelector('[data-testid="input-provider-profile-name"]')?.value`,
       ),
-      localRenameDraft,
-      "canceling the overwrite must keep every local profile field intact",
-    );
-    assert.deepEqual(
-      await evaluate(
-        client,
-        secondSessionId,
-        `({
-          model: document.querySelector('[data-testid="input-model"]')?.value,
-          organization: document.querySelector('[data-testid="input-organization"]')?.value,
-          baseUrl: document.querySelector('[data-testid="input-base-url"]')?.value,
-        })`,
-      ),
-      {
-        model: "local-model",
-        organization: "local-organization",
-        baseUrl: "https://local.example.test/v1",
-      },
-      "canceling the overwrite must keep all local profile fields intact",
+      "Renamed profile",
+      "discarding a stale edit must load the latest saved profile",
     );
     assert.equal(
       await evaluate(
         client,
         secondSessionId,
-        `document.body.textContent.includes("Renamed profile")`,
+        `Object.values(sessionStorage).join("\\n")`,
       ),
-      true,
-      "canceling the overwrite must leave the newer saved metadata in place",
+      sessionKeysBeforeDiscard,
+      "discarding a stale edit must not change or transfer provider keys",
     );
-    await evaluate(
-      client,
-      secondSessionId,
-      `window.confirm = () => true; true`,
+    assert.equal(
+      await evaluate(
+        client,
+        secondSessionId,
+        `document.querySelector('[data-testid="input-api-key-v2"]')?.value`,
+      ),
+      "",
+      "discarding a stale edit must never expose the provider key in the form",
     );
-    await clickTestId(client, secondSessionId, "button-save-settings");
-    await waitForPageText(client, secondSessionId, "AI profile updated");
-    await waitForPageText(client, firstSessionId, localRenameDraft);
 
     const renamedProfileDeleteButton = await evaluate(
       client,
       firstSessionId,
       `Array.from(document.querySelectorAll('[data-testid^="button-delete-provider-profile-"]'))
-        .find((button) => button.parentElement?.textContent.includes(${JSON.stringify(localRenameDraft)}))
+        .find((button) => button.parentElement?.textContent.includes("Renamed profile"))
         ?.getAttribute("data-testid")`,
     );
     assert.ok(renamedProfileDeleteButton);
@@ -14724,7 +14731,7 @@ test("refreshes saved provider profiles in an already-open tab without sharing k
       await evaluate(
         client,
         secondSessionId,
-        `document.body.textContent.includes(${JSON.stringify(localRenameDraft)})`,
+        `document.body.textContent.includes("Renamed profile")`,
       ),
       true,
       "a failed metadata read must leave a deleted profile visible until recovery",
@@ -14773,10 +14780,47 @@ test("refreshes saved provider profiles in an already-open tab without sharing k
       await evaluate(
         client,
         secondSessionId,
-        `document.body.textContent.includes(${JSON.stringify(localRenameDraft)})`,
+        `document.body.textContent.includes("Renamed profile")`,
       ),
       false,
       "the deleted profile must disappear from the already-open tab",
+    );
+    await clickTestId(
+      client,
+      secondSessionId,
+      "button-discard-provider-profile-draft",
+    );
+    await waitForMissingTestId(
+      client,
+      secondSessionId,
+      "provider-profile-conflict",
+    );
+    assert.equal(
+      await evaluate(
+        client,
+        secondSessionId,
+        `document.querySelector('[data-testid="input-provider-profile-name"]')?.value`,
+      ),
+      "",
+      "discarding a deleted profile draft must clear the local form",
+    );
+    assert.equal(
+      await evaluate(
+        client,
+        secondSessionId,
+        `document.querySelector('[data-testid="button-save-settings"]')?.textContent`,
+      ),
+      "Save AI profile",
+      "discarding a deleted profile draft must start a new profile",
+    );
+    assert.equal(
+      await evaluate(
+        client,
+        secondSessionId,
+        `document.body.textContent.includes("Renamed profile")`,
+      ),
+      false,
+      "discarding a deleted profile draft must not resurrect its metadata",
     );
     await clickTestId(client, secondSessionId, "link-back-workspace");
     await waitForTestId(client, secondSessionId, "provider-setup-notice");
