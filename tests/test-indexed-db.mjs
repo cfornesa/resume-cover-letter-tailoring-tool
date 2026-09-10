@@ -297,6 +297,49 @@ test("supports unassigned resumes and later Persona association", async () => {
   assert.deepEqual(await store.listResumes(), [unassignedAgain]);
 });
 
+test("trims optional source labels and preserves unlabeled legacy records", async () => {
+  const store = makeStore();
+  const profile = await store.createProfile({
+    name: "Label Test Persona",
+    skills: [],
+    workHistory: [],
+    achievements: [],
+    education: [],
+  });
+  const resume = await store.createResume({
+    profileId: profile.id,
+    label: "  Product design master  ",
+    rawText: "Candidate resume",
+    source: "paste",
+  });
+  const job = await store.createJobDescription({
+    label: "  Senior product role  ",
+    jdText: "A product role",
+    parsedResult,
+  });
+  assert.equal(resume.label, "Product design master");
+  assert.equal(job.label, "Senior product role");
+
+  const unlabeledResume = await store.createResume({
+    rawText: "Older resume",
+    source: "upload",
+  });
+  const unlabeledJob = await store.createJobDescription({
+    label: "   ",
+    jdText: "Older role",
+    parsedResult,
+  });
+  assert.equal(unlabeledResume.label, undefined);
+  assert.equal(unlabeledJob.label, undefined);
+
+  const clearedResume = await store.updateResume(resume.id, { label: "  " });
+  const clearedJob = await store.updateJobDescription(job.id, { label: "  " });
+  assert.equal(clearedResume.label, undefined);
+  assert.equal(clearedJob.label, undefined);
+  assert.equal((await store.getResume(unlabeledResume.id)).rawText, "Older resume");
+  assert.equal((await store.getJobDescription(unlabeledJob.id)).jdText, "Older role");
+});
+
 test("preserves an unassigned resume through Persona deletion and reassignment", async () => {
   const store = makeStore();
   const deletedProfile = await store.createProfile({

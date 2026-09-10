@@ -194,6 +194,7 @@ function Home() {
   const [resume, setResume] = useState('');
   const [resumeId, setResumeId] = useState<string>();
   const [savedResumeText, setSavedResumeText] = useState('');
+  const [resumeLabel, setResumeLabel] = useState('');
   const [savedResumes, setSavedResumes] = useState<Resume[]>([]);
   const [selectedSavedResumeId, setSelectedSavedResumeId] = useState('');
   const [resumeSelectionConfirmation, setResumeSelectionConfirmation] =
@@ -202,6 +203,8 @@ function Home() {
   const [activeProfileId, setActiveProfileId] = useState<string>();
   const [jobDescription, setJobDescription] = useState('');
   const [jobDescriptionId, setJobDescriptionId] = useState<string>();
+  const [jobDescriptionLabel, setJobDescriptionLabel] = useState('');
+  const [selectedSavedJobId, setSelectedSavedJobId] = useState('');
   const [parsedJobDescription, setParsedJobDescription] =
     useState<ParsedJobDescription>();
   const [jobDescriptionHistory, setJobDescriptionHistory] = useState<
@@ -505,9 +508,38 @@ function Home() {
       const snapshot = await getWorkspaceSnapshot();
       if (!mounted) return;
 
-      activeDraft = snapshot.draft;
-      persistedDraftRef.current = snapshot.draft;
-      if (snapshot.draft && requestedDraftVersionRef.current === 0) {
+      const hydratedProfileId = snapshot.resume
+        ? snapshot.resume.profileId
+        : snapshot.profile?.id;
+      let hydratedDraft = snapshot.draft;
+      if (
+        snapshot.draft &&
+        snapshot.resume &&
+        snapshot.draft.profileId !== hydratedProfileId
+      ) {
+        try {
+          hydratedDraft = await saveWorkspaceDraft(
+            { profileId: hydratedProfileId ?? null },
+            {
+              expectedUpdatedAt: snapshot.draft.updatedAt,
+              expectedRevision: snapshot.draft.revision,
+            },
+          );
+        } catch (error) {
+          hydratedDraft = {
+            ...snapshot.draft,
+            profileId: hydratedProfileId,
+          };
+          retainStorageRecovery(error, {
+            category: 'draft',
+            label: 'Retry draft save',
+            retry: () => retryDraftSaveRef.current(),
+          });
+        }
+      }
+      activeDraft = hydratedDraft;
+      persistedDraftRef.current = hydratedDraft;
+      if (hydratedDraft && requestedDraftVersionRef.current === 0) {
         // The hydrated snapshot is already the committed baseline. Mark it
         // before enabling the save effect so opening a tab cannot turn the
         // initial render into a stale, unsaved write.
@@ -515,7 +547,7 @@ function Home() {
         requestedDraftVersionRef.current = 1;
       }
 
-      setActiveProfileId(snapshot.profile?.id);
+      setActiveProfileId(hydratedProfileId);
       setGenerations(snapshot.generations);
       const restoredAtsRecovery = getPendingAtsRecovery();
       if (restoredAtsRecovery) {
@@ -543,27 +575,31 @@ function Home() {
       }
       setResumeId(snapshot.resume?.id);
       setSavedResumeText(snapshot.resume?.rawText ?? '');
+      setResumeLabel(snapshot.resume?.label ?? '');
+      setSelectedSavedResumeId(snapshot.resume?.id ?? '');
       if (!resumeInteractionRef.current) {
-        setResume(snapshot.draft?.resumeText ?? '');
+        setResume(hydratedDraft?.resumeText ?? '');
       }
       if (!jobDescriptionInteractionRef.current) {
         setJobDescriptionId(snapshot.jobDescription?.id);
-        setJobDescription(snapshot.draft?.jobDescriptionText ?? '');
+        setJobDescription(hydratedDraft?.jobDescriptionText ?? '');
+        setJobDescriptionLabel(snapshot.jobDescription?.label ?? '');
+        setSelectedSavedJobId(snapshot.jobDescription?.id ?? '');
         setParsedJobDescription(snapshot.jobDescription?.parsedResult);
       }
       const restoredResume = generationForDraft(
         snapshot.generations,
         'resume',
-        snapshot.draft?.profileId,
-        snapshot.draft?.jdId,
-        snapshot.draft?.resumeText,
+        hydratedDraft?.profileId,
+        hydratedDraft?.jdId,
+        hydratedDraft?.resumeText,
       );
       const restoredCoverLetter = generationForDraft(
         snapshot.generations,
         'coverLetter',
-        snapshot.draft?.profileId,
-        snapshot.draft?.jdId,
-        snapshot.draft?.resumeText,
+        hydratedDraft?.profileId,
+        hydratedDraft?.jdId,
+        hydratedDraft?.resumeText,
       );
       for (const [type, restored] of [
         ['resume', restoredResume],
@@ -813,32 +849,37 @@ function Home() {
     requestedDraftVersionRef.current = 1;
     resumeInteractionRef.current = false;
     jobDescriptionInteractionRef.current = false;
+    const effectiveProfileId = savedResume?.profileId ?? draft.profileId;
     latestDraftRef.current = {
-      profileId: draft.profileId,
+      profileId: effectiveProfileId,
       resumeId: savedResume?.id,
       jdId: savedJobDescription?.id,
       resumeText: draft.resumeText,
       jobDescriptionText: draft.jobDescriptionText,
     };
-    setActiveProfileId(draft.profileId);
+    setActiveProfileId(effectiveProfileId);
     setResumeId(savedResume?.id);
     setSavedResumeText(savedResume?.rawText ?? '');
+    setResumeLabel(savedResume?.label ?? '');
     setResume(draft.resumeText);
     setJobDescriptionId(savedJobDescription?.id);
     setJobDescription(draft.jobDescriptionText);
+    setJobDescriptionLabel(savedJobDescription?.label ?? '');
+    setSelectedSavedJobId(savedJobDescription?.id ?? '');
+    setSelectedSavedResumeId(savedResume?.id ?? '');
     setParsedJobDescription(savedJobDescription?.parsedResult);
     setGenerations(nextGenerations);
     const restoredResume = generationForDraft(
       nextGenerations,
       'resume',
-      draft.profileId,
+      effectiveProfileId,
       savedJobDescription?.id,
       draft.resumeText,
     );
     const restoredCoverLetter = generationForDraft(
       nextGenerations,
       'coverLetter',
-      draft.profileId,
+      effectiveProfileId,
       savedJobDescription?.id,
       draft.resumeText,
     );
@@ -1097,6 +1138,7 @@ function Home() {
     setActiveProfileId(profileId || undefined);
     setResumeId(undefined);
     setSavedResumeText('');
+    setSelectedSavedResumeId('');
     setResumeFeedback(undefined);
     setGeneratedDrafts({});
     setGenerationConflicts({});
@@ -1200,21 +1242,26 @@ function Home() {
           ? await updateStoredJobDescription(savedJobDescription.id, {
               jdText: parsedRequest.data.jdText,
               parsedResult: normalizedResult,
+                label: jobDescriptionLabel,
             })
           : jobDescriptionId
             ? await updateStoredJobDescription(jobDescriptionId, {
                 jdText: parsedRequest.data.jdText,
                 parsedResult: normalizedResult,
+                label: jobDescriptionLabel,
               })
             : await createJobDescription({
                 jdText: parsedRequest.data.jdText,
                 parsedResult: normalizedResult,
+                label: jobDescriptionLabel,
               });
         savedJobDescription = saved;
 
         if (!providerRequestStillCurrent()) return;
         setJobDescription(saved.jdText);
         setJobDescriptionId(saved.id);
+        setJobDescriptionLabel(saved.label ?? '');
+        setSelectedSavedJobId(saved.id);
         setParsedJobDescription(saved.parsedResult);
         setJobDescriptionHistory((current) => [
           saved,
@@ -1990,6 +2037,8 @@ function Home() {
     setRealParsePending(false);
     setJobDescription('');
     setJobDescriptionId(undefined);
+    setJobDescriptionLabel('');
+    setSelectedSavedJobId('');
     setParsedJobDescription(undefined);
     setJobDescriptionFeedback(undefined);
     setGeneratedDrafts({});
@@ -2055,6 +2104,7 @@ function Home() {
       retry: async () => {
         const saved = await updateStoredJobDescription(jobDescriptionId, {
           parsedResult: parsed.data,
+          label: jobDescriptionLabel,
         });
         setParsedJobDescription(saved.parsedResult);
         setJobDescriptionHistory((current) =>
@@ -2091,6 +2141,8 @@ function Home() {
     jobDescriptionInteractionRef.current = true;
     setJobDescriptionId(savedJobDescription.id);
     setJobDescription(savedJobDescription.jdText);
+    setJobDescriptionLabel(savedJobDescription.label ?? '');
+    setSelectedSavedJobId(savedJobDescription.id);
     setParsedJobDescription(savedJobDescription.parsedResult);
     const restored = generations.filter(
       (generation) =>
@@ -2216,6 +2268,7 @@ function Home() {
   const savePastedResume = async () => {
     const parsed = ResumePasteInputSchema.safeParse({
       ...(activeProfileId ? { profileId: activeProfileId } : {}),
+      label: resumeLabel,
       rawText: resume,
     });
     if (!parsed.success) {
@@ -2234,6 +2287,7 @@ function Home() {
     setResumeFeedback(undefined);
     const resumeInput = {
       ...(parsed.data.profileId ? { profileId: parsed.data.profileId } : {}),
+      label: parsed.data.label,
       rawText: parsed.data.rawText,
       source: 'paste' as const,
     };
@@ -2261,6 +2315,8 @@ function Home() {
         setResume(record.rawText);
         setResumeId(record.id);
         setSavedResumeText(record.rawText);
+        setResumeLabel(record.label ?? '');
+        setActiveProfileId(record.profileId);
         if (sourceResumeChanged) {
           await invalidateAtsForSourceResumeChange();
         }
@@ -2306,6 +2362,7 @@ function Home() {
           const input = {
             ...(activeProfileId ? { profileId: activeProfileId } : {}),
             rawText: imported.rawText,
+            label: resumeLabel,
             source: imported.source,
           };
           const record = savedResume
@@ -2323,6 +2380,8 @@ function Home() {
           setResume(record.rawText);
           setResumeId(record.id);
           setSavedResumeText(record.rawText);
+          setResumeLabel(record.label ?? '');
+          setActiveProfileId(record.profileId);
           if (sourceResumeChanged) {
             await invalidateAtsForSourceResumeChange();
           }
@@ -2366,6 +2425,7 @@ function Home() {
         setResume('');
         setResumeId(undefined);
         setSavedResumeText('');
+        setResumeLabel('');
         setResumeFeedback({
           kind: 'success',
           message: 'Saved resume cleared from this browser.',
@@ -2399,6 +2459,8 @@ function Home() {
     setResume(saved.rawText);
     setResumeId(saved.id);
     setSavedResumeText(saved.rawText);
+    setResumeLabel(saved.label ?? '');
+    setActiveProfileId(saved.profileId);
     setSelectedSavedResumeId(saved.id);
     setResumeFeedback({
       kind: 'success',
@@ -2699,6 +2761,19 @@ function Home() {
                   placeholder="Paste your resume or a short profile here…"
                   className="min-h-36 w-full resize-y rounded-xl border border-dashed border-primary/25 bg-background/65 p-4 text-sm leading-6 text-foreground outline-none transition placeholder:text-muted-foreground/70 focus:border-primary/65 focus:ring-4 focus:ring-primary/10"
                 />
+                <label className="mt-3 block">
+                  <span className="block text-[11px] font-semibold uppercase tracking-[0.14em] text-muted-foreground">
+                    Resume label <span className="font-normal normal-case tracking-normal">(optional)</span>
+                  </span>
+                  <input
+                    value={resumeLabel}
+                    onChange={(event) => setResumeLabel(event.target.value)}
+                    data-testid="input-resume-label"
+                    aria-label="Resume label"
+                    placeholder="e.g. Product design master resume"
+                    className="mt-2 w-full rounded-lg border border-border bg-background px-3 py-2 text-sm text-foreground outline-none focus:border-primary/60 focus:ring-4 focus:ring-primary/10"
+                  />
+                </label>
                 {savedResumes.length > 0 && (
                   <div className="mt-3 rounded-xl border border-primary/15 bg-primary/[0.035] p-3">
                     <div className="flex flex-col gap-3 sm:flex-row sm:items-end">
@@ -2719,9 +2794,10 @@ function Home() {
                           <option value="">Choose a saved resume</option>
                           {savedResumes.map((saved) => (
                             <option key={saved.id} value={saved.id}>
+                              {saved.label?.trim() || 'Unlabeled resume'} ·{' '}
                               {saved.source === 'paste'
-                                ? 'Saved resume'
-                                : 'Imported resume'}{' '}
+                                ? 'Pasted text'
+                                : 'Imported file'}{' '}
                               · {saved.rawText.length.toLocaleString()} characters
                             </option>
                           ))}
@@ -2872,6 +2948,48 @@ function Home() {
                 tone="coral"
                 active={jobDescription.length > 0}
               >
+                {jobDescriptionHistory.length > 0 && (
+                  <div className="mb-3 rounded-xl border border-accent/15 bg-accent/[0.035] p-3">
+                    <div className="flex flex-col gap-3 sm:flex-row sm:items-end">
+                      <label className="min-w-0 flex-1">
+                        <span className="block text-[11px] font-semibold uppercase tracking-[0.14em] text-muted-foreground">
+                          Reuse a saved job description
+                        </span>
+                        <select
+                          value={selectedSavedJobId}
+                          onChange={(event) =>
+                            setSelectedSavedJobId(event.target.value)
+                          }
+                          data-testid="select-saved-job-description"
+                          className="mt-2 w-full rounded-lg border border-border bg-background px-3 py-2 text-sm font-medium text-foreground outline-none focus:border-accent/60 focus:ring-4 focus:ring-accent/10"
+                        >
+                          <option value="">Choose a saved job description</option>
+                          {jobDescriptionHistory.map((saved) => (
+                            <option key={saved.id} value={saved.id}>
+                              {saved.label?.trim() || 'Unlabeled job description'} ·{' '}
+                              {saved.parsedResult.industry} ·{' '}
+                              {saved.parsedResult.seniorityLevel}
+                            </option>
+                          ))}
+                        </select>
+                      </label>
+                      <button
+                        type="button"
+                        data-testid="button-use-saved-job-description"
+                        disabled={!selectedSavedJobId || realParsePending || fixtureParsePending}
+                        onClick={() => {
+                          const saved = jobDescriptionHistory.find(
+                            (item) => item.id === selectedSavedJobId,
+                          );
+                          if (saved) void restoreJobDescription(saved);
+                        }}
+                        className="rounded-lg border border-accent/25 bg-background px-3 py-2 text-xs font-bold text-accent transition hover:border-accent/50 disabled:cursor-not-allowed disabled:opacity-40"
+                      >
+                        Use saved job
+                      </button>
+                    </div>
+                  </div>
+                )}
                 <textarea
                   value={jobDescription}
                   onChange={(event) => updateJobDescription(event.target.value)}
@@ -2880,6 +2998,19 @@ function Home() {
                   placeholder="Paste the job description here…"
                   className="min-h-36 w-full resize-y rounded-xl border border-dashed border-accent/30 bg-background/65 p-4 text-sm leading-6 text-foreground outline-none transition placeholder:text-muted-foreground/70 focus:border-accent/70 focus:ring-4 focus:ring-accent/10"
                 />
+                <label className="mt-3 block">
+                  <span className="block text-[11px] font-semibold uppercase tracking-[0.14em] text-muted-foreground">
+                    Job description label <span className="font-normal normal-case tracking-normal">(optional)</span>
+                  </span>
+                  <input
+                    value={jobDescriptionLabel}
+                    onChange={(event) => setJobDescriptionLabel(event.target.value)}
+                    data-testid="input-job-description-label"
+                    aria-label="Job description label"
+                    placeholder="e.g. Senior product designer role"
+                    className="mt-2 w-full rounded-lg border border-border bg-background px-3 py-2 text-sm text-foreground outline-none focus:border-accent/60 focus:ring-4 focus:ring-accent/10"
+                  />
+                </label>
                 <div className="mt-3 flex items-center justify-between gap-3 text-[11px] text-muted-foreground">
                   <span>{jobDescription.length > 0 ? draftStatus : 'No role added'}</span>
                   <span className="font-mono">
@@ -4076,6 +4207,10 @@ function HistoryCard({
               }`}
             >
               <p className="line-clamp-2 text-xs leading-5 text-foreground">
+                <span className="font-semibold">
+                  {item.label?.trim() || 'Unlabeled job description'}
+                </span>
+                <span className="mx-1 text-muted-foreground">·</span>
                 {item.jdText}
               </p>
               <div className="mt-2 flex flex-wrap items-center justify-between gap-2">

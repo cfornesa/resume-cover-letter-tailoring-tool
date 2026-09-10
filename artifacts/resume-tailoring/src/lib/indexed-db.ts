@@ -12,6 +12,8 @@ import {
   AtsReportSchema,
   GenerationTypeSchema,
   JobDescriptionSchema,
+  RecordLabelSchema,
+  ResumeSchema,
 } from "@workspace/api-zod";
 
 export const LOCAL_DATABASE_NAME = "draftline-local";
@@ -65,11 +67,12 @@ export type UpdateProfileInput = Partial<CreateProfileInput>;
 export type CreateResumeInput = Omit<Resume, "id" | "createdAt">;
 export type UpdateResumeInput = Partial<Pick<Resume, "rawText" | "source">> & {
   profileId?: string | null;
+  label?: string;
 };
 
 export type CreateJobDescriptionInput = Omit<JobDescription, "id" | "createdAt">;
 export type UpdateJobDescriptionInput = Partial<
-  Pick<JobDescription, "jdText" | "parsedResult">
+  Pick<JobDescription, "jdText" | "parsedResult" | "label">
 >;
 
 export type CreateGenerationInput = Omit<Generation, "id" | "createdAt">;
@@ -548,6 +551,11 @@ function sortByUpdatedAt<T extends { updatedAt: string }>(records: T[]): T[] {
 
 function recordsMatch(left: LibraryRecord, right: LibraryRecord): boolean {
   return JSON.stringify(left) === JSON.stringify(right);
+}
+
+function normalizeRecordLabel(label: string | undefined): string | undefined {
+  const normalized = RecordLabelSchema.parse(label);
+  return normalized && normalized.length > 0 ? normalized : undefined;
 }
 
 function normalizeWorkspaceDraft(draft: WorkspaceDraft): WorkspaceDraft {
@@ -1121,11 +1129,15 @@ export function createLocalStore(options: LocalStoreOptions = {}): LocalStore {
     if (input.profileId && !(await getProfile(input.profileId))) {
       throw new Error(`Profile "${input.profileId}" was not found.`);
     }
-    const resume: Resume = {
-      ...input,
+    const { label, ...resumeInput } = input;
+    const resume = ResumeSchema.parse({
+      ...resumeInput,
+      ...(normalizeRecordLabel(label)
+        ? { label: normalizeRecordLabel(label) }
+        : {}),
       id: idFactory(),
       createdAt: now(),
-    };
+    }) as Resume;
     await putRecord(LOCAL_STORE_NAMES.resumes, resume);
     publishLibraryChange({
       type: "library-record-changed",
@@ -1162,18 +1174,30 @@ export function createLocalStore(options: LocalStoreOptions = {}): LocalStore {
       id,
       options,
       (current) => {
-        const { profileId, ...rest } = input;
-        return {
-        ...current,
-        ...rest,
-        ...(profileId === null
-          ? { profileId: undefined }
-          : profileId
-            ? { profileId }
+        const { profileId, label, ...rest } = input;
+        const currentWithoutLabel =
+          label === undefined
+            ? current
+            : Object.fromEntries(
+                Object.entries(current).filter(([key]) => key !== "label"),
+              );
+        const updated = {
+          ...currentWithoutLabel,
+          ...rest,
+          ...(label !== undefined
+            ? normalizeRecordLabel(label)
+              ? { label: normalizeRecordLabel(label) }
+              : { label: undefined }
             : {}),
-        id: current.id,
-        createdAt: current.createdAt,
+          ...(profileId === null
+            ? { profileId: undefined }
+            : profileId
+              ? { profileId }
+              : {}),
+          id: current.id,
+          createdAt: current.createdAt,
         };
+        return ResumeSchema.parse(updated) as Resume;
       },
     );
     publishLibraryChange({
@@ -1211,8 +1235,11 @@ export function createLocalStore(options: LocalStoreOptions = {}): LocalStore {
       id: true,
       createdAt: true,
     }).parse(input);
+    const { label, ...jobInput } = validatedInput;
+    const normalizedLabel = normalizeRecordLabel(label);
     const jobDescription: JobDescription = {
-      ...validatedInput,
+      ...jobInput,
+      ...(normalizedLabel ? { label: normalizedLabel } : {}),
       id: idFactory(),
       createdAt: now(),
     };
@@ -1243,16 +1270,30 @@ export function createLocalStore(options: LocalStoreOptions = {}): LocalStore {
     options?: LibraryRecordSaveOptions,
   ): Promise<JobDescription> => {
     const validatedInput = JobDescriptionSchema.partial()
-      .pick({ jdText: true, parsedResult: true })
+      .pick({ jdText: true, parsedResult: true, label: true })
       .parse(input);
+    const normalizedInput = {
+      ...validatedInput,
+      ...(validatedInput.label !== undefined
+        ? normalizeRecordLabel(validatedInput.label)
+          ? { label: normalizeRecordLabel(validatedInput.label) }
+          : { label: undefined }
+        : {}),
+    };
     const jobDescription = await updateRecord(
       LOCAL_STORE_NAMES.jdHistory,
       id,
       options,
       (existing) => {
+        const currentWithoutLabel =
+          normalizedInput.label === undefined
+            ? existing
+            : (Object.fromEntries(
+                Object.entries(existing).filter(([key]) => key !== "label"),
+              ) as JobDescription);
         const updated: JobDescription = {
-          ...existing,
-          ...validatedInput,
+          ...currentWithoutLabel,
+          ...normalizedInput,
           id: existing.id,
           createdAt: existing.createdAt,
         };

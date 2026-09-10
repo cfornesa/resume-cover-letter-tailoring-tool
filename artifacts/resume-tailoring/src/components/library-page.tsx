@@ -60,10 +60,12 @@ type ProfileFormState = {
 };
 type ResumeFormState = {
   profileId: string;
+  label: string;
   rawText: string;
   source: 'paste' | 'upload';
 };
 type JobFormState = {
+  label: string;
   jdText: string;
 };
 type DeleteTarget =
@@ -134,6 +136,7 @@ const emptyProfile: ProfileFormState = {
 
 const emptyResume: ResumeFormState = {
   profileId: '',
+  label: '',
   rawText: '',
   source: 'paste',
 };
@@ -434,7 +437,14 @@ function ResumeForm({
   conflict?: string;
 }) {
   const [form, setForm] = useState<ResumeFormState>(() =>
-    resume ? { profileId: resume.profileId ?? '', rawText: resume.rawText, source: resume.source } : { ...emptyResume, profileId: profiles[0]?.id ?? '' },
+    resume
+      ? {
+          profileId: resume.profileId ?? '',
+          label: resume.label ?? '',
+          rawText: resume.rawText,
+          source: resume.source,
+        }
+      : { ...emptyResume, profileId: profiles[0]?.id ?? '' },
   );
   const [error, setError] = useState('');
   const [saving, setSaving] = useState(false);
@@ -447,8 +457,8 @@ function ResumeForm({
     try {
       const association = form.profileId ? { profileId: form.profileId } : { profileId: null };
       const saved = resume
-        ? await updateResume(resume.id, { ...association, rawText: form.rawText.trim(), source: form.source }, { expectedRecord: resume })
-        : await createResume({ ...(form.profileId ? { profileId: form.profileId } : {}), rawText: form.rawText.trim(), source: form.source });
+        ? await updateResume(resume.id, { ...association, label: form.label, rawText: form.rawText.trim(), source: form.source }, { expectedRecord: resume })
+        : await createResume({ ...(form.profileId ? { profileId: form.profileId } : {}), label: form.label, rawText: form.rawText.trim(), source: form.source });
       await onSaved(saved);
     } catch (caught) {
       setError(caught instanceof Error ? caught.message : 'The resume could not be saved.');
@@ -465,6 +475,17 @@ function ResumeForm({
           <option value="">No Persona (unassigned)</option>
           {profiles.map((profile) => <option key={profile.id} value={profile.id}>{profile.name}</option>)}
         </select>
+      </Field>
+      <Field label="Label" hint="Optional browser-local text to help you find this source later.">
+        <input
+          data-testid={resume ? `input-edit-resume-label-${resume.id}` : 'input-new-resume-label'}
+          value={form.label}
+          onChange={(event) =>
+            setForm((current) => ({ ...current, label: event.target.value }))
+          }
+          placeholder="e.g. Product design master resume"
+          className="library-input"
+        />
       </Field>
       <Field label="Resume text" hint="This stays in this browser and is only sent to the provider when you use a future tailoring action.">
         <textarea data-testid={resume ? `textarea-edit-resume-${resume.id}` : 'textarea-new-resume'} autoFocus={!resume} value={form.rawText} onChange={(event) => setForm((current) => ({ ...current, rawText: event.target.value }))} placeholder="Paste the resume you want to reuse…" className="library-textarea min-h-64" />
@@ -496,6 +517,7 @@ function JobForm({
   conflict?: string;
 }) {
   const [form, setForm] = useState<JobFormState>(() => ({
+    label: job.label ?? '',
     jdText: job.jdText,
   }));
   const [error, setError] = useState('');
@@ -512,7 +534,7 @@ function JobForm({
     try {
       const saved = await updateJobDescription(
         job.id,
-        { jdText: form.jdText.trim() },
+        { label: form.label, jdText: form.jdText.trim() },
         { expectedRecord: job },
       );
       await onSaved(saved);
@@ -538,6 +560,20 @@ function JobForm({
           {conflict}
         </p>
       )}
+      <Field
+        label="Label"
+        hint="Optional browser-local text to help you find this saved role later."
+      >
+        <input
+          data-testid={`input-edit-job-label-${job.id}`}
+          value={form.label}
+          onChange={(event) =>
+            setForm((current) => ({ ...current, label: event.target.value }))
+          }
+          placeholder="e.g. Senior product designer role"
+          className="library-input"
+        />
+      </Field>
       <Field
         label="Job description"
         hint="This edit keeps the current parsed details paired with the saved record. Reparse it from the workspace when you want to replace those details."
@@ -1246,7 +1282,7 @@ export function LibraryPage() {
                 const generationCount = generations.filter((generation) => generation.profileId === profile.id).length;
                   return <LibraryRow key={profile.id} icon={<UserRound className="h-4 w-4" />} title={profile.name} meta={`Updated ${dateLabel(profile.updatedAt)} · ${profile.skills.length} skills · ${resumeCount} resume${resumeCount === 1 ? '' : 's'} · ${generationCount} result${generationCount === 1 ? '' : 's'}`} description={profile.achievements[0] ? excerpt(profile.achievements[0]) : 'Structured Persona ready to reuse across applications.'} actions={<RecordActions itemLabel={`Persona ${profile.name}`} onUse={() => void useProfile(profile)} onEdit={() => openProfileForm(profile)} editTestId={`button-edit-profile-${profile.id}`} onDelete={() => setDeleteTarget({ kind: 'profile', record: profile })} deleteTestId={`button-delete-profile-${profile.id}`} />} />;
               })}
-               {tab === 'resumes' && filteredResumes.map((resume) => <LibraryRow key={resume.id} icon={<FileText className="h-4 w-4" />} title={`${profileById.get(resume.profileId)?.name ?? 'Unlinked profile'} resume`} meta={`Saved ${dateLabel(resume.createdAt)} · ${resume.source === 'paste' ? 'Pasted text' : 'Imported file'} · ${resume.rawText.length.toLocaleString()} characters`} description={excerpt(resume.rawText)} actions={<RecordActions itemLabel={`${profileById.get(resume.profileId)?.name ?? 'unlinked profile'} resume`} onUse={() => void useResume(resume)} useTestId={`button-use-resume-${resume.id}`} onEdit={() => openResumeForm(resume)} editTestId={`button-edit-resume-${resume.id}`} onDelete={() => setDeleteTarget({ kind: 'resume', record: resume })} deleteTestId={`button-delete-resume-${resume.id}`} />} />)}
+                {tab === 'resumes' && filteredResumes.map((resume) => <LibraryRow key={resume.id} icon={<FileText className="h-4 w-4" />} title={`${profileById.get(resume.profileId)?.name ?? 'Unassigned Persona'} resume · ${resume.label?.trim() || 'Unlabeled resume'}`} meta={`Saved ${dateLabel(resume.createdAt)} · ${resume.source === 'paste' ? 'Pasted text' : 'Imported file'} · ${resume.rawText.length.toLocaleString()} characters`} description={excerpt(resume.rawText)} actions={<RecordActions itemLabel={`${resume.label?.trim() || 'unlabeled resume'} for ${profileById.get(resume.profileId)?.name ?? 'unassigned Persona'}`} onUse={() => void useResume(resume)} useTestId={`button-use-resume-${resume.id}`} onEdit={() => openResumeForm(resume)} editTestId={`button-edit-resume-${resume.id}`} onDelete={() => setDeleteTarget({ kind: 'resume', record: resume })} deleteTestId={`button-delete-resume-${resume.id}`} />} />)}
                {tab === 'jobs' && jobs.map((job) => {
                  const resultCount = generations.filter((generation) => generation.jdId === job.id).length;
                  const selected = jobSelection?.job.id === job.id ? jobSelection : undefined;
@@ -1257,7 +1293,7 @@ export function LibraryPage() {
                      : selected?.status === 'error'
                        ? <div data-testid={`job-selection-status-${job.id}`} role="alert" aria-live="assertive" className="mt-2 flex flex-wrap items-center gap-2 text-xs font-semibold text-destructive"><span>{selected.error ?? 'The job selection could not be saved.'}</span><button type="button" data-testid={`button-retry-job-${job.id}`} onClick={() => void useJob(job)} className="font-bold underline underline-offset-2 hover:no-underline">Retry selection</button></div>
                        : undefined;
-                   return <LibraryRow key={job.id} icon={<History className="h-4 w-4" />} title={`${job.parsedResult.industry} · ${job.parsedResult.seniorityLevel}`} meta={`Saved ${dateLabel(job.createdAt)} · ${job.parsedResult.requiredKeywords.length} required keywords · ${resultCount} result${resultCount === 1 ? '' : 's'}`} description={excerpt(job.jdText)} status={selectionStatus} actions={<RecordActions itemLabel={`job description for ${job.parsedResult.industry}`} useTestId={`button-use-job-${job.id}`} useDisabled={selected?.status === 'saving'} useLabel={selected?.status === 'saving' ? 'Saving…' : undefined} onUse={() => void useJob(job)} onEdit={() => openJobForm(job)} editTestId={`button-edit-job-${job.id}`} onDelete={() => setDeleteTarget({ kind: 'job', record: job })} deleteTestId={`button-delete-job-${job.id}`} />} />;
+                    return <LibraryRow key={job.id} icon={<History className="h-4 w-4" />} title={job.label?.trim() || 'Unlabeled job description'} meta={`${job.parsedResult.industry} · ${job.parsedResult.seniorityLevel} · Saved ${dateLabel(job.createdAt)} · ${job.parsedResult.requiredKeywords.length} required keywords · ${resultCount} result${resultCount === 1 ? '' : 's'}`} description={excerpt(job.jdText)} status={selectionStatus} actions={<RecordActions itemLabel={`${job.label?.trim() || 'unlabeled job description'} for ${job.parsedResult.industry}`} useTestId={`button-use-job-${job.id}`} useDisabled={selected?.status === 'saving'} useLabel={selected?.status === 'saving' ? 'Saving…' : undefined} onUse={() => void useJob(job)} onEdit={() => openJobForm(job)} editTestId={`button-edit-job-${job.id}`} deleteTestId={`button-delete-job-${job.id}`} onDelete={() => setDeleteTarget({ kind: 'job', record: job })} />} />;
               })}
                 {tab === 'generations' && generations.map((generation) => <LibraryRow key={generation.id} icon={<Check className="h-4 w-4" />} title={`${generation.type === 'coverLetter' ? 'Cover letter' : 'Tailored resume'} · ${profileById.get(generation.profileId)?.name ?? 'Unlinked profile'}`} meta={`Generated ${dateLabel(generation.createdAt)} · ${jobById.get(generation.jdId)?.parsedResult.industry ?? 'Saved role'}`} description={excerpt(generation.content)} actions={<RecordActions itemLabel={`${generation.type === 'coverLetter' ? 'cover letter' : 'tailored resume'} for ${profileById.get(generation.profileId)?.name ?? 'unlinked profile'}`} useTestId={`button-use-generation-${generation.id}`} onUse={() => void useGeneration(generation)} onDelete={() => setDeleteTarget({ kind: 'generation', record: generation })} deleteTestId={`button-delete-generation-${generation.id}`} />} />)}
                {((tab === 'profiles' && profiles.length === 0) || (tab === 'resumes' && filteredResumes.length === 0) || (tab === 'jobs' && jobs.length === 0) || (tab === 'generations' && generations.length === 0)) && (

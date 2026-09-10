@@ -27,6 +27,7 @@ export const NonEmptyTextSchema = z.string().trim().min(1);
 export const KeywordSchema = z.string().trim().min(1).max(200);
 export const MAX_RESUME_TEXT_LENGTH = 100_000;
 export const ResumeTextSchema = NonEmptyTextSchema.max(MAX_RESUME_TEXT_LENGTH);
+export const RecordLabelSchema = z.string().trim().max(200).optional();
 
 /**
  * Resume text is kept readable rather than flattened into one paragraph:
@@ -46,6 +47,7 @@ export function normalizeResumeText(value: string): string {
 export const ResumePasteInputSchema = z
   .object({
     profileId: RecordIdSchema.optional(),
+    label: RecordLabelSchema,
     rawText: z.string().transform(normalizeResumeText).pipe(ResumeTextSchema),
   })
   .strict();
@@ -102,6 +104,7 @@ export const ResumeSchema = z
   .object({
     id: RecordIdSchema,
     profileId: RecordIdSchema.optional(),
+    label: RecordLabelSchema,
     rawText: ResumeTextSchema,
     source: ResumeSourceSchema,
     createdAt: TimestampSchema,
@@ -122,6 +125,7 @@ export type ParsedJobDescription = z.infer<typeof ParsedJobDescriptionSchema>;
 export const JobDescriptionSchema = z
   .object({
     id: RecordIdSchema,
+    label: RecordLabelSchema,
     jdText: NonEmptyTextSchema.max(100_000),
     parsedResult: ParsedJobDescriptionSchema,
     createdAt: TimestampSchema,
