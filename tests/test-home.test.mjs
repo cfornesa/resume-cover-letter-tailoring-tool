@@ -13630,6 +13630,14 @@ test("refreshes saved provider profiles in an already-open tab without sharing k
       "an existing tab must not receive another tab's provider key",
     );
 
+    const localSelectionDraft = "Local draft survives remote selection";
+    await setControlValue(
+      client,
+      secondSessionId,
+      "input-provider-profile-name",
+      localSelectionDraft,
+    );
+
     // Add a profile in the first tab. The second tab stays on the settings
     // route and must receive the metadata change through the storage event.
     await clickTestId(client, firstSessionId, "button-new-provider-profile");
@@ -13659,6 +13667,26 @@ test("refreshes saved provider profiles in an already-open tab without sharing k
       await evaluate(
         client,
         secondSessionId,
+        `document.querySelector('[data-testid="input-provider-profile-name"]')?.value`,
+      ),
+      localSelectionDraft,
+      "remote profile selection must not replace unsaved local profile edits",
+    );
+    await waitForTestId(client, secondSessionId, "provider-profile-conflict");
+    await clickTestId(
+      client,
+      secondSessionId,
+      "button-review-remote-provider-profile",
+    );
+    await waitForMissingTestId(
+      client,
+      secondSessionId,
+      "provider-profile-conflict",
+    );
+    assert.equal(
+      await evaluate(
+        client,
+        secondSessionId,
         `document.querySelector('[data-testid="input-api-key-v2"]')?.value`,
       ),
       "",
@@ -13667,6 +13695,13 @@ test("refreshes saved provider profiles in an already-open tab without sharing k
 
     // Rename the selected profile in the first tab. The open second tab must
     // replace the old label without a route navigation or reload.
+    const localRenameDraft = "Local draft survives remote rename";
+    await setControlValue(
+      client,
+      secondSessionId,
+      "input-provider-profile-name",
+      localRenameDraft,
+    );
     await setControlValue(
       client,
       firstSessionId,
@@ -13676,6 +13711,21 @@ test("refreshes saved provider profiles in an already-open tab without sharing k
     await clickTestId(client, firstSessionId, "button-save-settings");
     await waitForPageText(client, firstSessionId, "AI profile updated");
     await waitForPageText(client, secondSessionId, "Renamed profile");
+    assert.equal(
+      await evaluate(
+        client,
+        secondSessionId,
+        `document.querySelector('[data-testid="input-provider-profile-name"]')?.value`,
+      ),
+      localRenameDraft,
+      "remote profile renames must not replace unsaved local profile edits",
+    );
+    await waitForTestIdText(
+      client,
+      secondSessionId,
+      "provider-profile-conflict",
+      "saving will replace the newer saved version",
+    );
     assert.equal(
       await evaluate(
         client,
@@ -13733,6 +13783,14 @@ test("refreshes saved provider profiles in an already-open tab without sharing k
         ?.getAttribute("data-testid")`,
     );
     assert.ok(renamedProfileDeleteButton);
+
+    const localDeletionDraft = "Local draft survives remote deletion";
+    await setControlValue(
+      client,
+      secondSessionId,
+      "input-provider-profile-name",
+      localDeletionDraft,
+    );
     await clickTestId(client, firstSessionId, renamedProfileDeleteButton);
     await waitForMissingTestId(client, firstSessionId, renamedProfileDeleteButton);
     await waitForMissingTestId(
@@ -13741,6 +13799,30 @@ test("refreshes saved provider profiles in an already-open tab without sharing k
       renamedProfileDeleteButton,
     );
     await waitForPageText(client, secondSessionId, "Primary profile");
+    await waitForTestIdText(
+      client,
+      secondSessionId,
+      "provider-profile-conflict",
+      "Your unsaved edits are still here",
+    );
+    assert.equal(
+      await evaluate(
+        client,
+        secondSessionId,
+        `document.querySelector('[data-testid="input-provider-profile-name"]')?.value`,
+      ),
+      localDeletionDraft,
+      "remote profile deletion must preserve the local form draft",
+    );
+    assert.equal(
+      await evaluate(
+        client,
+        secondSessionId,
+        `document.querySelector('[data-testid="button-save-settings"]')?.textContent`,
+      ),
+      "Save AI profile",
+      "a deleted profile draft must be saved as a new profile instead of resurrecting its ID",
+    );
     assert.equal(
       await evaluate(
         client,

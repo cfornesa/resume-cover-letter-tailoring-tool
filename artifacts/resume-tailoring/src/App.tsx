@@ -86,6 +86,7 @@ import {
 } from '@/lib/export';
 import {
   maskApiKey,
+  providerProfileToForm,
   providerSettingsStore,
   type ProviderSettingsForm,
 } from '@/lib/provider-settings';
@@ -4181,74 +4182,135 @@ function SettingsPageV2() {
     () => providerSettingsStore.getActiveProfileId(),
   );
   const active = savedSettings.profiles.find((profile) => profile.id === editingId);
-  const [form, setForm] = useState<ProviderSettingsForm>(() => ({
-    provider: active?.provider ?? 'openai',
-    apiKey: '',
-    name: active?.name ?? '',
-    ...(active?.baseUrl ? { baseUrl: active.baseUrl } : {}),
-    ...(active?.model ? { model: active.model } : {}),
-    ...(active?.organization ? { organization: active.organization } : {}),
-  }));
+  const [form, setForm] = useState<ProviderSettingsForm>(() =>
+    providerProfileToForm(active),
+  );
   const [feedback, setFeedback] = useState<{ kind: 'success' | 'error'; message: string }>();
+  const [profileConflict, setProfileConflict] = useState<{
+    kind: 'selection' | 'updated' | 'deleted';
+    remoteProfileName?: string;
+  }>();
+  const savedSettingsRef = useRef(savedSettings);
+  const editingIdRef = useRef(editingId);
+  const formDirtyRef = useRef(false);
+  const suppressRemoteChangeRef = useRef(false);
+
+  const replaceForm = (profileId: string | undefined, nextSettings: typeof savedSettings) => {
+    const profile = nextSettings.profiles.find((candidate) => candidate.id === profileId);
+    formDirtyRef.current = false;
+    editingIdRef.current = profileId;
+    setEditingId(profileId);
+    setForm(providerProfileToForm(profile));
+  };
 
   useEffect(() => providerSettingsStore.subscribe((next) => {
+    const previous = savedSettingsRef.current;
+    const currentEditingId = editingIdRef.current;
+    const currentProfile = previous.profiles.find(
+      (profile) => profile.id === currentEditingId,
+    );
+    const nextProfile = next.profiles.find(
+      (profile) => profile.id === currentEditingId,
+    );
+    const editingProfileDeleted = Boolean(currentEditingId && !nextProfile);
+    const editingProfileChanged =
+      currentProfile !== undefined &&
+      nextProfile !== undefined &&
+      (currentProfile.name !== nextProfile.name ||
+        currentProfile.provider !== nextProfile.provider ||
+        currentProfile.baseUrl !== nextProfile.baseUrl ||
+        currentProfile.model !== nextProfile.model ||
+        currentProfile.organization !== nextProfile.organization);
+    const activeProfileChanged =
+      previous.activeProfileId !== next.activeProfileId;
+
+    savedSettingsRef.current = next;
     setSavedSettings(next);
-    setEditingId((currentEditingId) => {
-      const nextEditingId = next.activeProfileId;
-      if (currentEditingId !== nextEditingId) {
-        const profile = next.profiles.find((candidate) => candidate.id === nextEditingId);
-        setForm({
-          provider: profile?.provider ?? 'openai',
-          apiKey: '',
-          name: profile?.name ?? '',
-          ...(profile?.baseUrl ? { baseUrl: profile.baseUrl } : {}),
-          ...(profile?.model ? { model: profile.model } : {}),
-          ...(profile?.organization ? { organization: profile.organization } : {}),
-        });
-      }
-      return nextEditingId;
-    });
+    if (suppressRemoteChangeRef.current) return;
+
+    if (
+      !formDirtyRef.current &&
+      (activeProfileChanged || editingProfileDeleted || editingProfileChanged)
+    ) {
+      replaceForm(next.activeProfileId, next);
+      setProfileConflict(undefined);
+      return;
+    }
+
+    if (!formDirtyRef.current) return;
+
+    if (editingProfileDeleted) {
+      // Keep the user's draft, but do not let a later save silently recreate
+      // the profile that another tab intentionally deleted.
+      editingIdRef.current = undefined;
+      setEditingId(undefined);
+      setProfileConflict({ kind: 'deleted' });
+      return;
+    }
+
+    if (activeProfileChanged || editingProfileChanged) {
+      const remoteProfile = next.profiles.find(
+        (profile) => profile.id === next.activeProfileId,
+      );
+      setProfileConflict({
+        kind: activeProfileChanged ? 'selection' : 'updated',
+        ...(remoteProfile?.name ? { remoteProfileName: remoteProfile.name } : {}),
+      });
+    }
   }), []);
+
+  const runLocalStoreChange = <Result,>(change: () => Result): Result => {
+    suppressRemoteChangeRef.current = true;
+    try {
+      return change();
+    } finally {
+      suppressRemoteChangeRef.current = false;
+    }
+  };
 
   const updateField = <Key extends keyof ProviderSettingsForm>(
     field: Key,
     value: ProviderSettingsForm[Key],
   ) => {
+    formDirtyRef.current = true;
     setForm((current) => ({ ...current, [field]: value }));
     setFeedback(undefined);
   };
 
   const selectProfile = (profileId: string) => {
-    const next = providerSettingsStore.select(profileId);
-    const profile = next.profiles.find((candidate) => candidate.id === profileId);
-    if (!profile) return;
-    setEditingId(profileId);
-    setForm({
-      provider: profile.provider,
-      apiKey: '',
-      name: profile.name,
-      ...(profile.baseUrl ? { baseUrl: profile.baseUrl } : {}),
-      ...(profile.model ? { model: profile.model } : {}),
-      ...(profile.organization ? { organization: profile.organization } : {}),
-    });
+    const next = runLocalStoreChange(() => providerSettingsStore.select(profileId));
+    savedSettingsRef.current = next;
+    setSavedSettings(next);
+    replaceForm(profileId, next);
+    setProfileConflict(undefined);
     setFeedback(undefined);
   };
 
   const startNewProfile = () => {
+    formDirtyRef.current = false;
+    editingIdRef.current = undefined;
     setEditingId(undefined);
-    setForm({ provider: 'openai', apiKey: '', name: '' });
+    setForm(providerProfileToForm());
+    setProfileConflict(undefined);
     setFeedback(undefined);
   };
 
   const saveProfile = () => {
     try {
-      const next = providerSettingsStore.saveProfile(form, editingId);
+      const savingEditingId = editingIdRef.current;
+      const next = runLocalStoreChange(() =>
+        providerSettingsStore.saveProfile(form, savingEditingId),
+      );
+      savedSettingsRef.current = next;
       setSavedSettings(next);
       setEditingId(next.activeProfileId);
+      editingIdRef.current = next.activeProfileId;
+      formDirtyRef.current = false;
       setForm((current) => ({ ...current, apiKey: '' }));
+      setProfileConflict(undefined);
       setFeedback({
         kind: 'success',
-        message: editingId
+        message: savingEditingId
           ? 'Provider settings saved in this browser. AI profile updated.'
           : 'Provider settings saved in this browser. AI profile saved.',
       });
@@ -4265,24 +4327,26 @@ function SettingsPageV2() {
   };
 
   const removeProfile = (profileId: string) => {
-    const next = providerSettingsStore.deleteProfile(profileId);
+    const next = runLocalStoreChange(() => providerSettingsStore.deleteProfile(profileId));
+    savedSettingsRef.current = next;
     setSavedSettings(next);
     if (next.activeProfileId) {
-      const profile = next.profiles.find((candidate) => candidate.id === next.activeProfileId);
-      setEditingId(next.activeProfileId);
-      setForm({
-        provider: profile?.provider ?? 'openai',
-        apiKey: '',
-        name: profile?.name ?? '',
-        ...(profile?.baseUrl ? { baseUrl: profile.baseUrl } : {}),
-        ...(profile?.model ? { model: profile.model } : {}),
-        ...(profile?.organization ? { organization: profile.organization } : {}),
-      });
+      replaceForm(next.activeProfileId, next);
     } else {
       startNewProfile();
     }
+    setProfileConflict(undefined);
     setFeedback({ kind: 'success', message: 'AI profile removed from this browser.' });
   };
+
+  const conflictMessage =
+    profileConflict?.kind === 'deleted'
+      ? 'This AI profile was deleted in another browser tab. Your unsaved edits are still here and will be saved as a new profile.'
+      : profileConflict?.kind === 'selection'
+        ? `Another browser tab selected ${profileConflict.remoteProfileName ? `"${profileConflict.remoteProfileName}"` : 'a different AI profile'}. Your unsaved edits are still here.`
+        : profileConflict?.kind === 'updated'
+          ? 'This AI profile changed in another browser tab. Your unsaved edits are still here; saving will replace the newer saved version.'
+          : undefined;
 
   return (
     <AppFrame mobileNavOpen={mobileNavOpen} onCloseNav={() => setMobileNavOpen(false)} health={health}>
@@ -4343,9 +4407,10 @@ function SettingsPageV2() {
               </div>
               <div><label htmlFor="base-url-v2" className="mb-2 block text-xs font-bold uppercase tracking-[0.12em] text-muted-foreground">Base URL <span className="font-normal normal-case tracking-normal">(optional)</span></label><input id="base-url-v2" type="url" value={form.baseUrl ?? ''} onChange={(event) => updateField('baseUrl', event.target.value)} placeholder="https://api.example.com/v1" className="h-11 w-full rounded-xl border border-input bg-background px-3 text-sm text-foreground outline-none focus:border-primary focus:ring-4 focus:ring-primary/10" /></div>
             </div>
+            {profileConflict && <div data-testid="provider-profile-conflict" role="status" aria-live="polite" className="mt-5 rounded-xl border border-amber-500/30 bg-amber-500/10 px-4 py-3 text-sm text-amber-950 dark:text-amber-100"><p>{conflictMessage}</p>{profileConflict.kind === 'selection' && savedSettings.activeProfileId && <button type="button" data-testid="button-review-remote-provider-profile" onClick={() => selectProfile(savedSettings.activeProfileId!)} className="mt-3 font-semibold underline underline-offset-2">Review selected profile</button>}</div>}
             {feedback && <p role="status" aria-live="polite" className={`mt-5 rounded-xl px-4 py-3 text-sm ${feedback.kind === 'error' ? 'bg-destructive/10 text-destructive' : 'bg-primary/10 text-primary'}`}>{feedback.message}</p>}
             <div className="mt-6 flex flex-col-reverse gap-2 border-t border-border/70 pt-5 sm:flex-row sm:justify-end">
-              <button type="button" data-testid="button-reset-settings" onClick={() => { providerSettingsStore.reset(); startNewProfile(); setFeedback({ kind: 'success', message: 'Provider settings reset. AI profiles reset.' }); }} className="rounded-lg border border-border px-4 py-2.5 text-sm font-semibold text-muted-foreground transition hover:border-destructive/30 hover:text-destructive">Reset all</button>
+              <button type="button" data-testid="button-reset-settings" onClick={() => { runLocalStoreChange(() => providerSettingsStore.reset()); const next = providerSettingsStore.load(); savedSettingsRef.current = next; setSavedSettings(next); startNewProfile(); setFeedback({ kind: 'success', message: 'Provider settings reset. AI profiles reset.' }); }} className="rounded-lg border border-border px-4 py-2.5 text-sm font-semibold text-muted-foreground transition hover:border-destructive/30 hover:text-destructive">Reset all</button>
               <button type="submit" data-testid="button-save-settings" className="rounded-lg bg-primary px-4 py-2.5 text-sm font-bold text-primary-foreground transition hover:bg-primary/90">{editingId ? 'Save changes' : 'Save AI profile'}</button>
             </div>
           </form>

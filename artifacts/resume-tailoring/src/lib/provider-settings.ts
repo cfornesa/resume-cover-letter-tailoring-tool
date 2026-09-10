@@ -59,6 +59,20 @@ export interface ProviderSettingsStore {
 }
 
 const DEFAULT_PROVIDER: Provider = "openai";
+
+export function providerProfileToForm(
+  profile?: ProviderProfileSnapshot,
+): ProviderSettingsForm {
+  return {
+    provider: profile?.provider ?? DEFAULT_PROVIDER,
+    apiKey: "",
+    name: profile?.name ?? "",
+    ...(profile?.baseUrl ? { baseUrl: profile.baseUrl } : {}),
+    ...(profile?.model ? { model: profile.model } : {}),
+    ...(profile?.organization ? { organization: profile.organization } : {}),
+  };
+}
+
 const LEGACY_PROFILE_ID = "legacy-provider-profile";
 
 type PersistedProviderProfile = ProviderProfile;
