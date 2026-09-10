@@ -14366,7 +14366,7 @@ test("restores saved provider profiles after reload without sharing tab keys", a
   }
 });
 
-test("refreshes saved provider profiles in an already-open tab without sharing keys", async () => {
+test("rehydrates saved provider profiles when an open tab returns to focus", async () => {
   const appPort = await getFreePort();
   const appProcess = spawn(
     "pnpm",
@@ -14389,6 +14389,44 @@ test("refreshes saved provider profiles in an already-open tab without sharing k
   let client;
   let firstSessionId;
   let secondSessionId;
+
+  const focusTab = async (sessionId) => {
+    await evaluate(
+      client,
+      sessionId,
+      `(() => {
+        window.__providerFocusEvents = 0;
+        window.addEventListener(
+          "focus",
+          () => {
+            window.__providerFocusEvents += 1;
+          },
+          { once: false },
+        );
+        return true;
+      })()`,
+    );
+    await client.send("Page.bringToFront", {}, sessionId);
+    await evaluate(
+      client,
+      sessionId,
+      `new Promise((resolve, reject) => {
+        const deadline = Date.now() + 5_000;
+        const check = () => {
+          if (window.__providerFocusEvents > 0) {
+            resolve(true);
+            return;
+          }
+          if (Date.now() >= deadline) {
+            reject(new Error("Timed out waiting for the settings tab to regain focus."));
+            return;
+          }
+          setTimeout(check, 20);
+        };
+        check();
+      })`,
+    );
+  };
 
   try {
     const appUrl = `http://127.0.0.1:${appPort}/`;
@@ -14459,6 +14497,7 @@ test("refreshes saved provider profiles in an already-open tab without sharing k
 
     // Add a profile in the first tab. The second tab stays on the settings
     // route and must receive the metadata change through the storage event.
+    await focusTab(firstSessionId);
     await clickTestId(client, firstSessionId, "button-new-provider-profile");
     await setControlValue(
       client,
@@ -14494,11 +14533,7 @@ test("refreshes saved provider profiles in an already-open tab without sharing k
       secondSessionId,
       `window.__providerStorageRecovery.blocked = false; true`,
     );
-    await clickTestId(
-      client,
-      secondSessionId,
-      "button-refresh-provider-profiles",
-    );
+    await focusTab(secondSessionId);
     await waitForPageText(client, secondSessionId, "Secondary profile");
     await waitForPageText(client, secondSessionId, "anthropic · No key saved");
     assert.equal(
@@ -14569,6 +14604,7 @@ test("refreshes saved provider profiles in an already-open tab without sharing k
       secondSessionId,
       `window.__providerStorageRecovery.blocked = true; true`,
     );
+    await focusTab(firstSessionId);
     await clickTestId(client, firstSessionId, "button-save-settings");
     await waitForPageText(client, firstSessionId, "AI profile updated");
     assert.equal(
@@ -14585,11 +14621,7 @@ test("refreshes saved provider profiles in an already-open tab without sharing k
       secondSessionId,
       `window.__providerStorageRecovery.blocked = false; true`,
     );
-    await clickTestId(
-      client,
-      secondSessionId,
-      "button-refresh-provider-profiles",
-    );
+    await focusTab(secondSessionId);
     await waitForPageText(client, secondSessionId, "Renamed profile");
     assert.equal(
       await evaluate(
@@ -14725,6 +14757,7 @@ test("refreshes saved provider profiles in an already-open tab without sharing k
       secondSessionId,
       `window.__providerStorageRecovery.blocked = true; true`,
     );
+    await focusTab(firstSessionId);
     await clickTestId(client, firstSessionId, renamedProfileDeleteButton);
     await waitForMissingTestId(client, firstSessionId, renamedProfileDeleteButton);
     assert.equal(
@@ -14741,11 +14774,7 @@ test("refreshes saved provider profiles in an already-open tab without sharing k
       secondSessionId,
       `window.__providerStorageRecovery.blocked = false; true`,
     );
-    await clickTestId(
-      client,
-      secondSessionId,
-      "button-refresh-provider-profiles",
-    );
+    await focusTab(secondSessionId);
     await waitForMissingTestId(
       client,
       secondSessionId,
