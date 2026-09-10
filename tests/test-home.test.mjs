@@ -4315,6 +4315,79 @@ test("restores a cover letter and its ATS report after storage retry", async () 
       },
       "storage retry must restore the cover letter and ATS report with the parsed job association",
     );
+
+    // The recovery fixture fails the next document while the session flag is
+    // present. Clear it before a real reload so this assertion exercises
+    // persisted recovery rather than another storage failure.
+    await evaluate(
+      client,
+      sessionId,
+      `sessionStorage.removeItem("storage-recovery-mode"); true`,
+    );
+    await reloadPage(client, sessionId, {
+      resumeText: `Alex Candidate\nFrontend Engineer\n${PRIVATE_BROWSER_INPUT}`,
+      jobDescriptionText: `Senior platform engineer ${PRIVATE_BROWSER_INPUT}`,
+    });
+    await waitForTestId(client, sessionId, "textarea-generated-coverLetter");
+    await waitForTestId(client, sessionId, "ats-panel-coverLetter");
+    await waitForTestId(client, sessionId, "ats-report");
+
+    assert.deepEqual(
+      await evaluate(
+        client,
+        sessionId,
+        `import("/src/lib/indexed-db.ts").then(async ({ createLocalStore }) => {
+          const coverLetter = (await createLocalStore().listGenerations()).find(
+            ({ type }) => type === "coverLetter",
+          );
+          const panel = document.querySelector('[data-testid="ats-panel-coverLetter"]');
+          return {
+            generatedCoverLetter: document.querySelector(
+              '[data-testid="textarea-generated-coverLetter"]',
+            )?.value ?? "",
+            atsReport: {
+              score: panel?.querySelector('[role="progressbar"]')?.getAttribute(
+                "aria-valuenow",
+              ) ?? null,
+              criticalHasKubernetes: panel?.querySelector(
+                '[data-testid="ats-gap-group-critical"]',
+              )?.textContent.includes("Kubernetes") ?? false,
+              advisoryHasGraphQLAndFintech: (() => {
+                const text = panel?.querySelector(
+                  '[data-testid="ats-gap-group-advisory"]',
+                )?.textContent ?? "";
+                return text.includes("GraphQL") && text.includes("Fintech");
+              })(),
+            },
+            coverLetterRecord: coverLetter
+              ? {
+                  profileId: coverLetter.profileId,
+                  jdId: coverLetter.jdId,
+                  type: coverLetter.type,
+                  content: coverLetter.content,
+                  atsReport: coverLetter.atsReport ?? null,
+                }
+              : null,
+          };
+        })`,
+      ),
+      {
+        generatedCoverLetter: expectedCoverLetter,
+        atsReport: {
+          score: "88",
+          criticalHasKubernetes: true,
+          advisoryHasGraphQLAndFintech: true,
+        },
+        coverLetterRecord: {
+          profileId: sourceRecords.profileId,
+          jdId: sourceRecords.jobId,
+          type: "coverLetter",
+          content: expectedCoverLetter,
+          atsReport: expectedAtsReport,
+        },
+      },
+      "the recovered cover letter and ATS report must remain paired with the parsed job after a full reload",
+    );
   } finally {
     await client?.close();
     await stopProcess(browser);
