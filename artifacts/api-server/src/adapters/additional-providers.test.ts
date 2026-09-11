@@ -298,6 +298,47 @@ for (const providerCase of cases) {
     }
   });
 
+  test(`${providerCase.provider} sends direct cover-letter prompts for null and omitted profiles`, async () => {
+    for (const profileValue of [null, undefined] as const) {
+      const requests: RequestInit[] = [];
+      const adapter = providerCase.createAdapter(
+        () =>
+          providerResponse(
+            providerCase.provider,
+            JSON.stringify({
+              type: "coverLetter",
+              content: "A tailored cover letter",
+            }),
+          ),
+        undefined,
+        requests,
+      );
+      const request = {
+        type: "coverLetter" as const,
+        ...(profileValue === undefined ? {} : { profile: profileValue }),
+        resumeText: "Candidate resume source material.",
+        parsedJD,
+        options: { format: "markdown" as const },
+        provider: providerCase.provider,
+        apiKey: "private-provider-key",
+      };
+
+      assert.deepEqual(await adapter.generate(request), {
+        type: "coverLetter",
+        content: "A tailored cover letter",
+      });
+      assert.equal(requests.length, 1);
+      assert.deepEqual(generationPrompt(providerCase.provider, requests[0]!), {
+        task: "Write a tailored cover letter.",
+        schema: { type: "coverLetter", content: "string" },
+        profile: null,
+        resumeText: "Candidate resume source material.",
+        parsedJobDescription: parsedJD,
+        options: { format: "markdown" },
+      });
+    }
+  });
+
   test(`${providerCase.provider} rejects malformed output and refusal safely`, async () => {
     const malformed = providerCase.createAdapter(() =>
       providerResponse(providerCase.provider, "not-json private response"),

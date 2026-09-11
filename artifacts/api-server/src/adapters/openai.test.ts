@@ -187,6 +187,52 @@ test("normalizes null and omitted profiles in generation prompts", async () => {
   }
 });
 
+test("sends direct cover-letter prompts for null and omitted profiles", async () => {
+  for (const profileValue of [null, undefined] as const) {
+    const requests: RequestInit[] = [];
+    const transport = new OpenAITransport({
+      maxRetries: 0,
+      fetch: fakeFetch(
+        completion(
+          '{"type":"coverLetter","content":"A tailored cover letter"}',
+        ),
+        requests,
+      ),
+      sleep: async () => {},
+    });
+    const adapter = new OpenAIAdapter({ transport });
+    const request = {
+      type: "coverLetter" as const,
+      ...(profileValue === undefined ? {} : { profile: profileValue }),
+      resumeText: "Candidate resume source material.",
+      parsedJD,
+      options: { format: "markdown" as const },
+      provider: "openai" as const,
+      apiKey: "private-provider-key",
+    };
+
+    assert.deepEqual(await adapter.generate(request), {
+      type: "coverLetter",
+      content: "A tailored cover letter",
+    });
+    assert.equal(requests.length, 1);
+    const body = JSON.parse(String(requests[0]?.body)) as {
+      messages: Array<{ content: string }>;
+    };
+    assert.deepEqual(
+      JSON.parse(body.messages[1]?.content ?? "{}"),
+      {
+        task: "Write a tailored cover letter.",
+        schema: { type: "coverLetter", content: "string" },
+        profile: null,
+        resumeText: "Candidate resume source material.",
+        parsedJobDescription: parsedJD,
+        options: { format: "markdown" },
+      },
+    );
+  }
+});
+
 test("rejects malformed structured output without exposing response text", async () => {
   const secret = "private-provider-response";
   const transport = transportFor(completion(`not-json ${secret}`));
