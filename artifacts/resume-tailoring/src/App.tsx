@@ -133,6 +133,15 @@ const providerFixtureOperation = ProviderFixtureOperationSchema.enum;
 
 const queryClient = new QueryClient();
 
+const PUBLIC_PROVIDER_ERROR_MESSAGES = new Set([
+  'Provider configuration is invalid.',
+  'The provider request timed out.',
+  'The provider is rate limited.',
+  'The provider request failed.',
+  'The provider returned an invalid response.',
+  'The provider refused the request.',
+]);
+
 function safeProviderErrorMessage(
   error: unknown,
   fallback = 'The provider request could not be completed. Check your settings and try again.',
@@ -148,7 +157,10 @@ function safeProviderErrorMessage(
       typeof (data as { error: { message?: unknown } }).error.message ===
         'string'
     ) {
-      return (data as { error: { message: string } }).error.message;
+      const message = (data as { error: { message: string } }).error.message;
+      if (PUBLIC_PROVIDER_ERROR_MESSAGES.has(message)) {
+        return message;
+      }
     }
   }
   return fallback;

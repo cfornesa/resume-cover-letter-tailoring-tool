@@ -12906,6 +12906,14 @@ test("runs provider flows through the local fixture route without credentials", 
         message: "The provider request failed.",
       },
       {
+        mode: "timeout",
+        message: "The provider request timed out.",
+      },
+      {
+        mode: "rate-limited",
+        message: "The provider is rate limited.",
+      },
+      {
         mode: "malformed-response",
         message: "The provider returned an invalid response.",
       },
@@ -13466,6 +13474,133 @@ test("runs provider flows through the local fixture route without credentials", 
     await stopProcess(browser);
     await stopProcess(appProcess);
     await stopProcess(apiProcess);
+    await rm(browserProfile, {
+      recursive: true,
+      force: true,
+      maxRetries: 10,
+      retryDelay: 100,
+    });
+  }
+});
+
+test("keeps unsafe real generation provider messages out of browser feedback", async () => {
+  const appPort = await getFreePort();
+  const appProcess = spawn(
+    "pnpm",
+    ["--filter", "@workspace/resume-tailoring", "run", "dev"],
+    {
+      env: {
+        ...process.env,
+        BASE_PATH: "/",
+        PORT: String(appPort),
+        NODE_ENV: "test",
+      },
+      detached: true,
+      stdio: "ignore",
+    },
+  );
+  const browserProfile = await mkdtemp(
+    join(tmpdir(), "unsafe-generation-feedback-browser-"),
+  );
+  let browser;
+  let client;
+  let sessionId;
+
+  try {
+    await waitForHttp(`http://127.0.0.1:${appPort}/`);
+    ({ browser, client, sessionId } = await launchBrowser(
+      `http://127.0.0.1:${appPort}/`,
+      browserProfile,
+    ));
+    await seedSourceRecords(client, sessionId);
+    await reloadPage(client, sessionId);
+    await waitForTestId(client, sessionId, "select-active-profile");
+    await installProviderMock(client, sessionId);
+
+    await clickTestId(client, sessionId, "link-settings");
+    await waitForTestId(client, sessionId, "input-api-key");
+    await setControlValue(client, sessionId, "input-api-key", TEST_API_KEY);
+    await clickTestId(client, sessionId, "button-save-settings");
+    await waitForPageText(client, sessionId, "Provider settings saved");
+    await clickTestId(client, sessionId, "link-back-workspace");
+    await waitForTestId(client, sessionId, "button-parse-job-description");
+
+    const privateJobDescription = `Senior platform engineer ${PRIVATE_BROWSER_INPUT}`;
+    const privateResume = `Alex Candidate\nFrontend Engineer\n${PRIVATE_BROWSER_INPUT}`;
+    await setTextarea(
+      client,
+      sessionId,
+      "textarea-job-description",
+      privateJobDescription,
+    );
+    await setTextarea(client, sessionId, "textarea-resume", privateResume);
+    await clickTestId(client, sessionId, "button-parse-job-description");
+    await waitForTestId(client, sessionId, "parsed-job-description");
+
+    await setProviderMockModes(client, sessionId, {
+      generateMode: "failure",
+    });
+    const expectedMessage =
+      "This draft could not be generated. Your source inputs are still here to retry.";
+
+    for (const type of ["resume", "coverLetter"]) {
+      await clickTestId(client, sessionId, `button-generate-${type}`);
+      await waitForTestIdText(
+        client,
+        sessionId,
+        `generation-feedback-${type}`,
+        expectedMessage,
+      );
+      const state = await evaluate(
+        client,
+        sessionId,
+        `(() => {
+          const feedback = document.querySelector(
+            '[data-testid="generation-feedback-${type}"]',
+          );
+          const action = document.querySelector(
+            '[data-testid="button-generate-${type}"]',
+          );
+          return {
+            feedback: feedback?.textContent ?? "",
+            feedbackMarkup: feedback?.outerHTML ?? "",
+            actionText: action?.textContent ?? "",
+            actionDisabled:
+              action instanceof HTMLButtonElement ? action.disabled : null,
+            resumeText: document.querySelector(
+              '[data-testid="textarea-resume"]',
+            )?.value ?? "",
+            jobDescriptionText: document.querySelector(
+              '[data-testid="textarea-job-description"]',
+            )?.value ?? "",
+          };
+        })()`,
+      );
+      assert.equal(state.feedback, expectedMessage);
+      assert.match(state.actionText, new RegExp(`Retry ${type === "resume" ? "resume" : "cover letter"}`));
+      assert.equal(state.actionDisabled, false);
+      assert.equal(state.resumeText, privateResume);
+      assert.equal(state.jobDescriptionText, privateJobDescription);
+      assert.doesNotMatch(
+        `${state.feedback}\n${state.feedbackMarkup}`,
+        new RegExp(
+          [
+            "Mock generation provider unavailable",
+            RAW_UPSTREAM_PAYLOAD,
+            PRIVATE_BROWSER_INPUT,
+            TEST_API_KEY,
+            "credential",
+            "prompt",
+          ].join("|"),
+          "i",
+        ),
+        `${type} generation feedback must not expose provider details or credentials`,
+      );
+    }
+  } finally {
+    await client?.close();
+    await stopProcess(browser);
+    await stopProcess(appProcess);
     await rm(browserProfile, {
       recursive: true,
       force: true,
