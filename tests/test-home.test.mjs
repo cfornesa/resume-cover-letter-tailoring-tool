@@ -2947,6 +2947,7 @@ async function seedLargeLibrarySearchScenario(client, sessionId, basePath = "/")
         jobCount: archiveJobs.length,
         resumeTargetId: archiveResumes[0].id,
         firstResumeId: sortedArchiveResumes[0].id,
+        resumeSecondPageIds: sortedArchiveResumes.slice(50).map(({ id }) => id),
         jobTargetId: archiveJobs[0].id,
         firstJobId: sortedArchiveJobs[0].id,
         jobSecondPageIds: sortedArchiveJobs.slice(50).map(({ id }) => id),
@@ -9793,11 +9794,29 @@ test("searches mounted saved-library labels, source text, and legacy records", a
       (await visibleRecordIds("resume")).length <= 50,
       "clearing a large archive search must keep resume rendering bounded",
     );
+    await setControlValue(
+      client,
+      sessionId,
+      "input-resumes-search",
+      "Archive",
+    );
+    await waitForTestId(client, sessionId, "select-resumes-page");
     await setSelectValue(
       client,
       sessionId,
       "select-resumes-page",
       "1",
+    );
+    await waitForTestIdText(
+      client,
+      sessionId,
+      "status-resumes-pagination",
+      "Showing 51–100 of 100 resumes",
+    );
+    assert.deepEqual(
+      await visibleRecordIds("resume"),
+      archive.resumeSecondPageIds,
+      "the filtered resume archive must show the expected IDs on its second page",
     );
     assert.ok(
       (await visibleRecordIds("resume")).length <= 50,
@@ -9949,6 +9968,37 @@ test("searches mounted saved-library labels, source text, and legacy records", a
     await waitForTestId(client, sessionId, "select-active-profile");
     await clickTestId(client, sessionId, "link-library");
     await waitForTestId(client, sessionId, "button-new-profile");
+    await clickTestId(client, sessionId, "library-tab-resumes");
+    await waitForTestId(client, sessionId, "input-resumes-search");
+    await waitForTestIdText(
+      client,
+      sessionId,
+      "status-resumes-pagination",
+      "Showing 51–100 of 100 resumes",
+    );
+    assert.equal(
+      await evaluate(
+        client,
+        sessionId,
+        `document.querySelector('[data-testid="input-resumes-search"]')?.value`,
+      ),
+      "Archive",
+      "returning to the library must restore the filtered resume query",
+    );
+    assert.equal(
+      await evaluate(
+        client,
+        sessionId,
+        `document.querySelector('[data-testid="select-resumes-page"]')?.value`,
+      ),
+      "1",
+      "returning to the library must restore the filtered resume page",
+    );
+    assert.deepEqual(
+      await visibleRecordIds("resume"),
+      archive.resumeSecondPageIds,
+      "returning to the library must preserve the filtered second-page resume IDs",
+    );
     await clickTestId(client, sessionId, "library-tab-jobs");
     await waitForTestId(client, sessionId, "input-jobs-search");
     await waitForTestIdText(
@@ -9984,7 +10034,17 @@ test("searches mounted saved-library labels, source text, and legacy records", a
     await reloadBrowserPage(client, sessionId);
     await waitForTestId(client, sessionId, "button-new-profile");
     await clickTestId(client, sessionId, "library-tab-resumes");
+    await waitForTestId(client, sessionId, "input-resumes-search");
     await waitForTestId(client, sessionId, "select-resumes-page");
+    assert.equal(
+      await evaluate(
+        client,
+        sessionId,
+        `document.querySelector('[data-testid="input-resumes-search"]')?.value`,
+      ),
+      "Archive",
+      "reloading must restore the filtered resume query",
+    );
     assert.equal(
       await evaluate(
         client,
@@ -9993,6 +10053,17 @@ test("searches mounted saved-library labels, source text, and legacy records", a
       ),
       "1",
       "reloading must restore the selected resume archive page",
+    );
+    await waitForTestIdText(
+      client,
+      sessionId,
+      "status-resumes-pagination",
+      "Showing 51–100 of 100 resumes",
+    );
+    assert.deepEqual(
+      await visibleRecordIds("resume"),
+      archive.resumeSecondPageIds,
+      "reloading must preserve the filtered second-page resume IDs",
     );
     await clickTestId(client, sessionId, "library-tab-jobs");
     await waitForTestId(client, sessionId, "select-jobs-page");

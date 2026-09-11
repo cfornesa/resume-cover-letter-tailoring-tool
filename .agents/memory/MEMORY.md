@@ -28,3 +28,4 @@
 - [Browser AI profile storage](provider-profile-storage.md) — keep provider metadata in localStorage and keys in sessionStorage to survive refresh without sharing credentials across tabs.
 - [Workspace sync partial success](workspace-sync-partial-success.md) — confirm primary local saves separately from retryable active-workspace handoffs.
 - [Paginated filter fixtures](paginated-filter-fixtures.md) — use a token shared by every seeded record and derive expected page IDs from the same sorted archive.
+- [Browser test baseline comparison](browser-test-baseline-comparison.md) — compare a focused browser failure against HEAD when it stops before changed assertions.
