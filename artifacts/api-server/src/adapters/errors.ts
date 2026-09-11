@@ -39,6 +39,33 @@ export function restrictProviderError(
     };
   }
 
+  // Refusal metadata can come from an upstream provider and must not cross
+  // this boundary. Preserve the refusal classification only when the safe
+  // provider-error fields remain valid; all other malformed errors retain
+  // the generic upstream classification below.
+  if (typeof error === "object" && error !== null && !Array.isArray(error)) {
+    const candidate = error as Record<string, unknown>;
+    if (candidate.code === "refused") {
+      const restricted = ProviderErrorSchema.safeParse({
+        code: candidate.code,
+        message: candidate.message,
+        provider: candidate.provider,
+        retryable: candidate.retryable,
+      });
+
+      if (
+        restricted.success &&
+        restricted.data.provider === provider &&
+        restricted.data.code === "refused"
+      ) {
+        return {
+          ...restricted.data,
+          message: SAFE_PROVIDER_MESSAGES.refused,
+        };
+      }
+    }
+  }
+
   return providerError(provider, "upstream_error", true);
 }
 

@@ -620,6 +620,7 @@ test("keeps malformed and refused cover-letter provider failures safe through th
     credential: "private-cover-letter-provider-credential",
     providerPayload: "private-cover-letter-provider-payload",
     refusalDetails: "private cover-letter refusal details",
+    refusalMetadata: "private cover-letter refusal metadata",
   };
   const parsedJD = {
     requiredKeywords: ["TypeScript"],
@@ -652,6 +653,9 @@ test("keeps malformed and refused cover-letter provider failures safe through th
           message: `${privateValues.refusalDetails} (${privateValues.providerPayload})`,
           provider: "openai",
           retryable: false,
+          metadata: {
+            detail: privateValues.refusalMetadata,
+          },
         };
       },
       checkAts: () => ({
