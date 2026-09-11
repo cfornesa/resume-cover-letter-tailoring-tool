@@ -438,7 +438,7 @@ components:
         createdAt:
           type: string
           format: date-time
-      required: [id, profileId, jdId, type, content, createdAt]
+      required: [id, jdId, type, content, createdAt]
     ParseJobDescriptionRequest:
       type: object
       additionalProperties: false
@@ -475,6 +475,7 @@ components:
           $ref: "#/components/schemas/GenerationType"
         profile:
           $ref: "#/components/schemas/Profile"
+          nullable: true
         resumeText:
           type: string
           minLength: 1
@@ -502,7 +503,7 @@ components:
           type: string
           minLength: 1
           maxLength: 200
-      required: [type, profile, resumeText, parsedJD, provider, apiKey]
+      required: [type, resumeText, parsedJD, provider, apiKey]
     AtsCheckRequest:
       type: object
       additionalProperties: false

@@ -13,7 +13,7 @@ import type { Provider } from './provider';
 
 export interface GenerateRequest {
   type: GenerationType;
-  profile: Profile;
+  profile?: Profile | null;
   /**
      * @minLength 1
      * @maxLength 100000

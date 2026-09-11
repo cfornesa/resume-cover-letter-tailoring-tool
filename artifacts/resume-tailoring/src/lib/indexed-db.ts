@@ -954,11 +954,13 @@ export function createLocalStore(options: LocalStoreOptions = {}): LocalStore {
                 jobDescription = request.result as JobDescription | undefined;
               };
             }
-            if (draft.profileId && draft.jdId) {
-              const request = transaction
-                .objectStore(LOCAL_STORE_NAMES.generations)
-                .index("profileId")
-                .getAll(draft.profileId);
+            if (draft.jdId) {
+              const generationStore = transaction.objectStore(
+                LOCAL_STORE_NAMES.generations,
+              );
+              const request = draft.profileId
+                ? generationStore.index("profileId").getAll(draft.profileId)
+                : generationStore.getAll();
               request.onsuccess = () => {
                 generations = (request.result as Generation[]).filter(
                   (generation) => generation.jdId === draft?.jdId,
@@ -1383,10 +1385,10 @@ export function createLocalStore(options: LocalStoreOptions = {}): LocalStore {
     input: CreateGenerationInput,
   ): Promise<Generation> => {
     const [profile, jobDescription] = await Promise.all([
-      getProfile(input.profileId),
+      input.profileId ? getProfile(input.profileId) : undefined,
       getJobDescription(input.jdId),
     ]);
-    if (!profile) {
+    if (input.profileId && !profile) {
       throw new Error(`Profile "${input.profileId}" was not found.`);
     }
     if (!jobDescription) {
@@ -1394,6 +1396,7 @@ export function createLocalStore(options: LocalStoreOptions = {}): LocalStore {
     }
     const generation: Generation = {
       ...input,
+      ...(input.profileId ? { profileId: input.profileId } : {}),
       id: idFactory(),
       createdAt: now(),
     };
@@ -1542,18 +1545,21 @@ export function createLocalStore(options: LocalStoreOptions = {}): LocalStore {
           LOCAL_STORE_NAMES.jdHistory,
         );
         const generationRequest = generationStore.get(generation.id);
-        const profileRequest = profileStore.get(generation.profileId);
+        const profileRequest = generation.profileId
+          ? profileStore.get(generation.profileId)
+          : undefined;
         const jobDescriptionRequest = jobDescriptionStore.get(generation.jdId);
         let completedRequests = 0;
         let currentProfile: Profile | undefined;
         let currentJobDescription: JobDescription | undefined;
+        const expectedRequests = profileRequest ? 3 : 2;
 
         const finishRestore = () => {
           completedRequests += 1;
-          if (completedRequests !== 3) return;
+          if (completedRequests !== expectedRequests) return;
 
           existing = generationRequest.result as Generation | undefined;
-          currentProfile = profileRequest.result as Profile | undefined;
+          currentProfile = profileRequest?.result as Profile | undefined;
           currentJobDescription =
             jobDescriptionRequest.result as JobDescription | undefined;
 
@@ -1566,7 +1572,9 @@ export function createLocalStore(options: LocalStoreOptions = {}): LocalStore {
           }
 
           const missingSources: GenerationRestoreSource[] = [];
-          if (!currentProfile) missingSources.push("profile");
+          if (generation.profileId && !currentProfile) {
+            missingSources.push("profile");
+          }
           if (!currentJobDescription) missingSources.push("jobDescription");
           if (missingSources.length > 0) {
             failure = new GenerationSourceMissingError(missingSources);
@@ -1578,7 +1586,7 @@ export function createLocalStore(options: LocalStoreOptions = {}): LocalStore {
         };
 
         generationRequest.onsuccess = finishRestore;
-        profileRequest.onsuccess = finishRestore;
+        if (profileRequest) profileRequest.onsuccess = finishRestore;
         jobDescriptionRequest.onsuccess = finishRestore;
       },
     );

@@ -1034,7 +1034,7 @@ export function LibraryPage() {
   const profileById = useMemo(() => ({
     get: (profileId: string | undefined) =>
       profiles.find((profile) => profile.id === profileId) ??
-      ({ name: 'Unassigned Persona' } as Profile),
+      ({ name: 'No Persona' } as Profile),
   }), [profiles]);
   const jobById = useMemo(() => new Map(jobs.map((job) => [job.id, job])), [jobs]);
   const deferredResumeSearch = useDeferredValue(resumeSearch);
@@ -1470,16 +1470,18 @@ export function LibraryPage() {
     setGenerationSelection({ generationId: generation.id, status: 'saving' });
     try {
       const [profile, job] = await Promise.all([
-        localStore.getProfile(generation.profileId),
+        generation.profileId
+          ? localStore.getProfile(generation.profileId)
+          : undefined,
         localStore.getJobDescription(generation.jdId),
       ]);
-      if (!profile || !job) {
+      if (!job) {
         throw new Error(
-          'This generated result is missing its profile or job description and cannot be restored.',
+          'This generated result is missing its job description and cannot be restored.',
         );
       }
       await saveWorkspaceDraft({
-        profileId: profile.id,
+        ...(profile ? { profileId: profile.id } : { profileId: null }),
         resumeId: null,
         jdId: job.id,
         resumeText: generation.content,
@@ -1793,7 +1795,7 @@ export function LibraryPage() {
         </section>
       </main>
       {profileForm !== undefined && <Modal title={profileForm ? 'Edit profile' : 'Create a profile'} description="Keep the structured details you want to reuse across applications." onClose={() => { setLibraryConflict(''); setProfileForm(undefined); }}><ProfileForm profile={profileForm ?? undefined} conflict={profileForm ? libraryConflict : undefined} onClose={() => { setLibraryConflict(''); setProfileForm(undefined); }} onSaved={() => { setLibraryConflict(''); setProfileForm(undefined); void refresh(); }} /></Modal>}
-      {resumeForm !== undefined && <Modal title={resumeForm ? 'Edit saved resume' : 'Save a resume'} description={profiles.length ? 'Attach this source material to a saved profile.' : 'Create a profile first so this resume has a home.'} onClose={() => { setLibraryConflict(''); setResumeForm(undefined); }}><ResumeForm resume={resumeForm ?? undefined} conflict={resumeForm ? libraryConflict : undefined} profiles={profiles} onClose={() => { setLibraryConflict(''); setResumeForm(undefined); }} onSaved={handleSavedResume} /></Modal>}
+      {resumeForm !== undefined && <Modal title={resumeForm ? 'Edit saved resume' : 'Save a resume'} description={profiles.length ? 'Attach this source material to a Persona when useful; it can remain unassigned.' : 'A Persona is optional. You can assign this resume later.'} onClose={() => { setLibraryConflict(''); setResumeForm(undefined); }}><ResumeForm resume={resumeForm ?? undefined} conflict={resumeForm ? libraryConflict : undefined} profiles={profiles} onClose={() => { setLibraryConflict(''); setResumeForm(undefined); }} onSaved={handleSavedResume} /></Modal>}
       {jobForm && <Modal title="Edit saved job description" description="Correct the source text without breaking its saved parsed result." onClose={() => { setLibraryConflict(''); setJobForm(undefined); }}><JobForm job={jobForm} conflict={libraryConflict || undefined} onClose={() => { setLibraryConflict(''); setJobForm(undefined); }} onSaved={handleSavedJob} /></Modal>}
       <ConfirmDelete target={deleteTarget} relatedResumes={relatedResumes} relatedGenerations={relatedGenerations} onCancel={() => setDeleteTarget(undefined)} onConfirm={() => void confirmDelete()} />
     </>

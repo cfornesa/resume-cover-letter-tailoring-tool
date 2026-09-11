@@ -176,7 +176,7 @@ export type GenerationOptions = z.infer<typeof GenerationOptionsSchema>;
 export const GenerationSchema = z
   .object({
     id: RecordIdSchema,
-    profileId: RecordIdSchema,
+    profileId: RecordIdSchema.optional(),
     jdId: RecordIdSchema,
     type: GenerationTypeSchema,
     content: NonEmptyTextSchema.max(100_000),
@@ -201,7 +201,7 @@ export type ParseJobDescriptionRequest = z.infer<
 export const GenerateRequestSchema = z
   .object({
     type: GenerationTypeSchema,
-    profile: ProfileSchema,
+    profile: ProfileSchema.nullable().optional(),
     resumeText: NonEmptyTextSchema.max(100_000),
     parsedJD: ParsedJobDescriptionSchema,
     provider: ProviderSchema,
@@ -264,7 +264,7 @@ export type ProviderFixtureParseRequest = z.infer<
 export const ProviderFixtureGenerateRequestSchema = z
   .object({
     type: GenerationTypeSchema,
-    profile: ProfileSchema,
+    profile: ProfileSchema.nullable().optional(),
     resumeText: NonEmptyTextSchema.max(100_000),
     parsedJD: ParsedJobDescriptionSchema,
     fixtureMode: ProviderFixtureModeSchema,

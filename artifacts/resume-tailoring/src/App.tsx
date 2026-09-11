@@ -1396,13 +1396,13 @@ function Home() {
       }));
       return;
     }
-    if (!profile || !jobDescriptionId || !parsedJobDescription) {
+    if (!jobDescriptionId || !parsedJobDescription) {
       setGenerationFeedback((current) => ({
         ...current,
         [type]: {
           kind: 'error',
           message:
-            'Choose a profile and parse the job description before generating.',
+            'Parse the job description before generating.',
         },
       }));
       return;
@@ -1421,14 +1421,14 @@ function Home() {
     const parsedRequest = fixtureSettings
       ? ProviderFixtureGenerateRequestSchema.safeParse({
           type,
-          profile,
+            profile: profile ?? null,
           resumeText: resume,
           parsedJD: parsedJobDescription,
           ...fixtureSettings,
         })
       : GenerateRequestSchema.safeParse({
           type,
-          profile,
+           profile: profile ?? null,
           resumeText: resume,
           parsedJD: parsedJobDescription,
           ...providerSettings,
@@ -1449,10 +1449,14 @@ function Home() {
     const attempt = generationAttemptRef.current[type] + 1;
     generationAttemptRef.current[type] = attempt;
     const requestEpoch = providerRequestEpochRef.current;
+    const requestProviderProfileId =
+      providerSettingsStore.getActiveProfileId();
     const providerRequestStillCurrent = () =>
       requestEpoch === providerRequestEpochRef.current &&
       (Boolean(fixtureSettings) ||
-        providerSettingsStore.hasTransientProviderRequestAccess(profile.id));
+        providerSettingsStore.hasTransientProviderRequestAccess(
+          requestProviderProfileId,
+        ));
     setGenerationFeedback((current) => {
       const next = { ...current };
       delete next[type];
@@ -1505,7 +1509,7 @@ function Home() {
         const record =
           savedGeneration ??
           (await createGeneration({
-            profileId: profile.id,
+            ...(profile ? { profileId: profile.id } : {}),
             jdId: jobDescriptionId,
             type,
             content: normalized.content,
@@ -2732,8 +2736,8 @@ function Home() {
                       data-testid="select-active-profile"
                       className="mt-2 w-full rounded-lg border border-border bg-background px-3 py-2 text-sm font-medium text-foreground outline-none focus:border-primary/60 focus:ring-4 focus:ring-primary/10"
                     >
-                      <option value="" disabled>
-                        Choose a profile
+                      <option value="">
+                        No Persona (optional)
                       </option>
                       {profiles.map((profile) => (
                         <option key={profile.id} value={profile.id}>
@@ -2743,7 +2747,7 @@ function Home() {
                     </select>
                   ) : (
                     <p className="mt-2 text-xs leading-5 text-muted-foreground">
-                      Create a profile in the{' '}
+                      A Persona is optional. You can create one in the{' '}
                       <Link
                         href="/library"
                         className="font-semibold text-primary underline underline-offset-4"
@@ -3735,7 +3739,7 @@ function OutputCard({
               ? providerReady
                 ? `Use your saved inputs to create a ${type === 'resume' ? 'role-focused resume' : 'role-specific letter'}.`
                 : 'Open Settings to connect a provider before starting this draft.'
-              : 'Add a profile, resume, and parsed job description first.'}
+              : 'Add a resume and parsed job description first. A Persona is optional.'}
           </p>
           <button
             type="button"

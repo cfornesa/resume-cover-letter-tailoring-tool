@@ -164,7 +164,7 @@ export const GenerateContentBody = zod.object({
 })).max(generateContentBodyProfileEducationMax),
   "createdAt": zod.coerce.date(),
   "updatedAt": zod.coerce.date()
-}),
+}).nullish(),
   "resumeText": zod.string().min(1).max(generateContentBodyResumeTextMax),
   "parsedJD": zod.object({
   "requiredKeywords": zod.array(zod.string().min(1).max(generateContentBodyParsedJDRequiredKeywordsItemMax)).max(generateContentBodyParsedJDRequiredKeywordsMax),

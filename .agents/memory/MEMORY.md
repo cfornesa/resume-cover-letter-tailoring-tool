@@ -29,3 +29,4 @@
 - [Workspace sync partial success](workspace-sync-partial-success.md) — confirm primary local saves separately from retryable active-workspace handoffs.
 - [Paginated filter fixtures](paginated-filter-fixtures.md) — use a token shared by every seeded record and derive expected page IDs from the same sorted archive.
 - [Browser test baseline comparison](browser-test-baseline-comparison.md) — compare a focused browser failure against HEAD when it stops before changed assertions.
+- [Persona-free generation snapshots](persona-free-generation-snapshots.md) — workspace hydration must load unassigned generations by job, not only through the Persona index.

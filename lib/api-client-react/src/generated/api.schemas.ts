@@ -251,7 +251,7 @@ export interface Generation {
      * @minLength 1
      * @maxLength 200
      */
-  profileId: string;
+  profileId?: string;
   /**
      * @minLength 1
      * @maxLength 200
@@ -298,7 +298,7 @@ export interface ParseJobDescriptionRequest {
 
 export interface GenerateRequest {
   type: GenerationType;
-  profile: Profile;
+  profile?: Profile | null;
   /**
      * @minLength 1
      * @maxLength 100000

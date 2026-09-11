@@ -18,7 +18,7 @@ export interface Generation {
      * @minLength 1
      * @maxLength 200
      */
-  profileId: string;
+  profileId?: string;
   /**
      * @minLength 1
      * @maxLength 200

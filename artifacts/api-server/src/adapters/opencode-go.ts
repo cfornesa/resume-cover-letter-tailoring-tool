@@ -115,7 +115,7 @@ export class OpenCodeGoAdapter implements ProviderAdapter {
             ? "Write a tailored resume."
             : "Write a tailored cover letter.",
         schema: { type: request.type, content: "string" },
-        profile: request.profile,
+        profile: request.profile ?? null,
         resumeText: request.resumeText,
         parsedJobDescription: request.parsedJD,
         options: request.options,

@@ -12844,6 +12844,16 @@ test("runs provider flows through the local fixture route without credentials", 
       "textarea-resume",
       `Alex Candidate\nFrontend Engineer\n${PRIVATE_BROWSER_INPUT}`,
     );
+    await setSelectValue(client, sessionId, "select-active-profile", "");
+    assert.equal(
+      await evaluate(
+        client,
+        sessionId,
+        `document.querySelector('[data-testid="select-active-profile"]')?.value`,
+      ),
+      "",
+      "generation should allow an explicitly unassigned Persona",
+    );
     const sourceTextareas = await readTextareas(client, sessionId);
     const fixtureFailureModes = [
       {
@@ -12993,6 +13003,23 @@ test("runs provider flows through the local fixture route without credentials", 
         sessionId,
         `generation-feedback-${type}`,
         "saved in this browser",
+      );
+      const generateRequest = fixtureRequests
+        .map((request) => {
+          try {
+            return JSON.parse(request.postData ?? "");
+          } catch {
+            return undefined;
+          }
+        })
+        .find(
+          (request) =>
+            request?.type === type && request?.fixtureMode === "success",
+        );
+      assert.equal(
+        generateRequest?.profile,
+        null,
+        `${type} generation should send an explicit empty Persona context`,
       );
 
       await setSelectValue(
@@ -13179,6 +13206,29 @@ test("runs provider flows through the local fixture route without credentials", 
     assert.equal(
       savedJobsAfterParseRace[0].parsedResult.industry,
       "Technology",
+    );
+    const beforeReloadSnapshot = await evaluate(
+      client,
+      sessionId,
+      `import("/src/lib/indexed-db.ts").then(async ({ createLocalStore }) => {
+        const store = createLocalStore();
+        return {
+          snapshot: await store.getWorkspaceSnapshot(),
+          generations: await store.listGenerations(),
+        };
+      })`,
+    );
+    assert.equal(
+      beforeReloadSnapshot.snapshot.draft?.profileId,
+      undefined,
+      "the Persona-free draft must remain unassigned before reload",
+    );
+    assert.equal(
+      beforeReloadSnapshot.generations.filter(
+        (generation) => generation.profileId === undefined,
+      ).length,
+      2,
+      "both Persona-free generated results must be persisted before reload",
     );
 
     // Generated cover letters and their ATS reports must survive a real page

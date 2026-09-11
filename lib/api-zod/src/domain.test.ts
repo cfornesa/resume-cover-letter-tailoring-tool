@@ -174,6 +174,28 @@ test("rejects malformed requests and unsupported enum values", () => {
   );
 });
 
+test("accepts generation requests with an explicit empty Persona context", () => {
+  assert.doesNotThrow(() =>
+    GenerateRequestSchema.parse({
+      type: "resume",
+      profile: null,
+      resumeText: "A resume without a Persona",
+      parsedJD: parsedJobDescription,
+      provider: "openai",
+      apiKey: "secret",
+    }),
+  );
+  assert.doesNotThrow(() =>
+    GenerateRequestSchema.parse({
+      type: "coverLetter",
+      resumeText: "A resume without a Persona",
+      parsedJD: parsedJobDescription,
+      provider: "openai",
+      apiKey: "secret",
+    }),
+  );
+});
+
 test("rejects scores outside the documented 0 to 100 bounds", () => {
   assert.throws(() =>
     AtsReportSchema.parse({

@@ -443,6 +443,33 @@ test("persists and updates related profiles, resumes, JDs, and generations", asy
   assert.equal(await store.getGeneration(generation.id), undefined);
 });
 
+test("persists and restores generations without a Persona", async () => {
+  const store = makeStore();
+  const job = await store.createJobDescription({
+    jdText: "A saved role without a Persona",
+    parsedResult,
+  });
+  const generation = await store.createGeneration({
+    jdId: job.id,
+    type: "resume",
+    content: "A generated resume without a Persona",
+  });
+
+  assert.equal(generation.profileId, undefined);
+  assert.deepEqual(await store.listGenerations({ jdId: job.id }), [generation]);
+  assert.deepEqual(
+    (await store.getWorkspaceSnapshot()).generations,
+    [],
+    "the workspace snapshot should not include a generation until its draft points at the job",
+  );
+
+  await store.deleteGeneration(generation.id);
+  const restored = await store.restoreGeneration(generation);
+
+  assert.equal(restored.profileId, undefined);
+  assert.deepEqual(await store.listGenerations({ jdId: job.id }), [restored]);
+});
+
 test("rejects stale library edits instead of replacing a newer tab record", async () => {
   const indexedDB = new FakeIndexedDB();
   const options = {
