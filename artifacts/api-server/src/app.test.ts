@@ -614,6 +614,122 @@ test("validates and dispatches tailored generation requests", async () => {
   );
 });
 
+test("keeps malformed and refused cover-letter provider failures safe through the API", async () => {
+  const privateValues = {
+    resume: "Private cover-letter resume source.",
+    credential: "private-cover-letter-provider-credential",
+    providerPayload: "private-cover-letter-provider-payload",
+    refusalDetails: "private cover-letter refusal details",
+  };
+  const parsedJD = {
+    requiredKeywords: ["TypeScript"],
+    preferredKeywords: [],
+    industry: "Technology",
+    seniorityLevel: "Senior",
+  };
+  const request = {
+    type: "coverLetter" as const,
+    resumeText: privateValues.resume,
+    parsedJD,
+    provider: "openai" as const,
+    apiKey: privateValues.credential,
+    options: { format: "markdown" as const },
+  };
+  let failureMode: "malformed" | "refused" = "malformed";
+  const registry = new ProviderAdapterRegistry([
+    {
+      provider: "openai",
+      parseJobDescription: () => parsedJD,
+      generate: () => {
+        if (failureMode === "malformed") {
+          return {
+            invalidResponse: privateValues.providerPayload,
+            providerPayload: privateValues.providerPayload,
+          };
+        }
+        throw {
+          code: "refused",
+          message: `${privateValues.refusalDetails} (${privateValues.providerPayload})`,
+          provider: "openai",
+          retryable: false,
+        };
+      },
+      checkAts: () => ({
+        matchScore: 90,
+        missingCritical: [],
+        missingPreferred: [],
+        inferredIndustryGaps: [],
+      }),
+    },
+  ]);
+  const logOutput = new PassThrough();
+  const logLines: string[] = [];
+  logOutput.on("data", (chunk: Buffer) => {
+    logLines.push(chunk.toString());
+  });
+  const diagnosticLogger = createLogger({
+    production: true,
+    destination: logOutput as unknown as pino.DestinationStream,
+  });
+
+  await withServer(
+    createServer(
+      createApp(createProductRouter(registry), { logger: diagnosticLogger }),
+    ),
+    async (baseUrl) => {
+      for (const failure of [
+        {
+          mode: "malformed" as const,
+          message: "The provider returned an invalid response.",
+        },
+        {
+          mode: "refused" as const,
+          message: "The provider refused the request.",
+        },
+      ]) {
+        failureMode = failure.mode;
+        const requestId = `cover-letter-provider-failure-${failure.mode}`;
+        const response = await post(
+          baseUrl,
+          "/api/generate",
+          JSON.stringify(request),
+          { "x-request-id": requestId },
+        );
+
+        assert.equal(response.status, 502);
+        assert.deepEqual(JSON.parse(response.body), {
+          error: {
+            code: "provider_error",
+            message: failure.message,
+            requestId,
+          },
+        });
+        assert.equal(response.headers["x-request-id"], requestId);
+        for (const privateValue of Object.values(privateValues)) {
+          assert.equal(
+            response.body.includes(privateValue),
+            false,
+            `${failure.mode} cover-letter response must not expose ${privateValue}`,
+          );
+        }
+      }
+    },
+  );
+
+  diagnosticLogger.flush();
+  const serializedLogs = logLines.join("");
+  for (const privateValue of Object.values(privateValues)) {
+    assert.equal(
+      serializedLogs.includes(privateValue),
+      false,
+      `cover-letter diagnostics must not expose ${privateValue}`,
+    );
+  }
+  assert.match(serializedLogs, /"operation":"generate"/);
+  assert.match(serializedLogs, /"classification":"malformed_response"/);
+  assert.match(serializedLogs, /"classification":"refused"/);
+});
+
 test("forwards null and omitted generation profiles as explicit null to every provider", async () => {
   const normalizedPrompts: Array<{
     provider: string;
