@@ -34,6 +34,8 @@ type AdapterFactory = (
   response: () => Response | Promise<Response>,
   timeoutMs?: number,
   requests?: RequestInit[],
+  sleep?: (milliseconds: number) => Promise<void>,
+  maxRetries?: number,
 ) => ProviderAdapter;
 
 function fakeFetch(
@@ -92,15 +94,15 @@ const cases: Array<{
 }> = [
   {
     provider: "anthropic",
-    createAdapter: (response, timeoutMs, requests) =>
+    createAdapter: (response, timeoutMs, requests, sleep, maxRetries) =>
       new AnthropicAdapter({
         transport: new AnthropicTransport({
           baseUrl: "https://configured.example/v1",
           model: "configured-model",
-          maxRetries: 0,
+          maxRetries: maxRetries ?? 0,
           timeoutMs,
           fetch: fakeFetch(response, requests),
-          sleep: async () => {},
+          sleep: sleep ?? (async () => {}),
         }),
       }),
     refusal: jsonResponse({
@@ -110,15 +112,15 @@ const cases: Array<{
   },
   {
     provider: "gemini",
-    createAdapter: (response, timeoutMs, requests) =>
+    createAdapter: (response, timeoutMs, requests, sleep, maxRetries) =>
       new GeminiAdapter({
         transport: new GeminiTransport({
           baseUrl: "https://configured.example/v1beta",
           model: "configured-model",
-          maxRetries: 0,
+          maxRetries: maxRetries ?? 0,
           timeoutMs,
           fetch: fakeFetch(response, requests),
-          sleep: async () => {},
+          sleep: sleep ?? (async () => {}),
         }),
       }),
     refusal: jsonResponse({
@@ -127,15 +129,15 @@ const cases: Array<{
   },
   {
     provider: "mistral",
-    createAdapter: (response, timeoutMs, requests) =>
+    createAdapter: (response, timeoutMs, requests, sleep, maxRetries) =>
       new MistralAdapter({
         transport: new MistralTransport({
           baseUrl: "https://configured.example/v1",
           model: "configured-model",
-          maxRetries: 0,
+          maxRetries: maxRetries ?? 0,
           timeoutMs,
           fetch: fakeFetch(response, requests),
-          sleep: async () => {},
+          sleep: sleep ?? (async () => {}),
         }),
       }),
     refusal: jsonResponse({
@@ -148,15 +150,15 @@ const cases: Array<{
   },
   {
     provider: "opencode-go",
-    createAdapter: (response, timeoutMs, requests) =>
+    createAdapter: (response, timeoutMs, requests, sleep, maxRetries) =>
       new OpenCodeGoAdapter({
         transport: new OpenCodeGoTransport({
           baseUrl: "https://configured.example/v1",
           model: "configured-model",
-          maxRetries: 0,
+          maxRetries: maxRetries ?? 0,
           timeoutMs,
           fetch: fakeFetch(response, requests),
-          sleep: async () => {},
+          sleep: sleep ?? (async () => {}),
         }),
       }),
     refusal: jsonResponse({
@@ -559,6 +561,83 @@ for (const providerCase of cases) {
         },
       );
     }
+  });
+
+  test(`${providerCase.provider} bounds cover-letter retries and preserves recovery`, async () => {
+    const maxRetries = 2;
+
+    for (const [status, code, message] of [
+      [429, "rate_limited", "The provider is rate limited."],
+      [503, "upstream_error", "The provider request failed."],
+    ] as const) {
+      const requests: RequestInit[] = [];
+      const delays: number[] = [];
+      const adapter = providerCase.createAdapter(
+        () =>
+          providerResponse(
+            providerCase.provider,
+            "private transient failure",
+            status,
+          ),
+        undefined,
+        requests,
+        async (milliseconds) => {
+          delays.push(milliseconds);
+        },
+        maxRetries,
+      );
+
+      await assert.rejects(
+        async () => {
+          await adapter.generate(coverLetterRequest(providerCase.provider));
+        },
+        (error: unknown) => {
+          assert.deepEqual(error, {
+            code,
+            message,
+            provider: providerCase.provider,
+            retryable: true,
+          });
+          return true;
+        },
+      );
+      assert.equal(requests.length, maxRetries + 1);
+      assert.deepEqual(delays, [100, 200]);
+    }
+
+    let attempts = 0;
+    const recoveryDelays: number[] = [];
+    const recovered = providerCase.createAdapter(
+      () => {
+        attempts += 1;
+        return attempts === 1
+          ? providerResponse(
+              providerCase.provider,
+              "private upstream outage",
+              503,
+            )
+          : providerResponse(
+              providerCase.provider,
+              JSON.stringify({
+                type: "coverLetter",
+                content: "Recovered cover letter",
+              }),
+            );
+      },
+      undefined,
+      [],
+      async (milliseconds) => {
+        recoveryDelays.push(milliseconds);
+      },
+      maxRetries,
+    );
+
+    assert.deepEqual(
+      await recovered.generate(coverLetterRequest(providerCase.provider)),
+      { type: "coverLetter", content: "Recovered cover letter" },
+    );
+    assert.equal(attempts, 2);
+    assert.deepEqual(recoveryDelays, [100]);
   });
 }
 

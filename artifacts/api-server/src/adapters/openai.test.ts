@@ -500,6 +500,88 @@ test("retries transient failures with bounded backoff", async () => {
   assert.deepEqual(delays, [100, 200]);
 });
 
+test("bounds cover-letter retries and preserves recovery", async () => {
+  const request = {
+    type: "coverLetter" as const,
+    profile,
+    resumeText: "Candidate resume source material.",
+    parsedJD,
+    options: { format: "markdown" as const },
+    provider: "openai" as const,
+    apiKey: "private-provider-key",
+  };
+  const maxRetries = 2;
+
+  for (const [status, code, message] of [
+    [429, "rate_limited", "The provider is rate limited."],
+    [503, "upstream_error", "The provider request failed."],
+  ] as const) {
+    let attempts = 0;
+    const requests: RequestInit[] = [];
+    const delays: number[] = [];
+    const adapter = new OpenAIAdapter({
+      transport: transportFor(
+        () => {
+          attempts += 1;
+          return completion("private transient failure", status);
+        },
+        requests,
+        {
+          maxRetries,
+          sleep: async (milliseconds) => {
+            delays.push(milliseconds);
+          },
+        },
+      ),
+    });
+
+    await assert.rejects(
+      adapter.generate(request),
+      (error: unknown) => {
+        assert.deepEqual(error, {
+          code,
+          message,
+          provider: "openai",
+          retryable: true,
+        });
+        return true;
+      },
+    );
+    assert.equal(attempts, maxRetries + 1);
+    assert.equal(requests.length, maxRetries + 1);
+    assert.deepEqual(delays, [100, 200]);
+  }
+
+  let attempts = 0;
+  const recoveryDelays: number[] = [];
+  const recovered = new OpenAIAdapter({
+    transport: transportFor(
+      () => {
+        attempts += 1;
+        return attempts === 1
+          ? completion("private upstream outage", 503)
+          : completion(
+              '{"type":"coverLetter","content":"Recovered cover letter"}',
+            );
+      },
+      [],
+      {
+        maxRetries,
+        sleep: async (milliseconds) => {
+          recoveryDelays.push(milliseconds);
+        },
+      },
+    ),
+  });
+
+  assert.deepEqual(await recovered.generate(request), {
+    type: "coverLetter",
+    content: "Recovered cover letter",
+  });
+  assert.equal(attempts, 2);
+  assert.deepEqual(recoveryDelays, [100]);
+});
+
 test("rejects unsafe endpoints as configuration errors", async () => {
   const transport = transportFor(completion('{"ok":true}'));
 
