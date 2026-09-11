@@ -613,6 +613,198 @@ test("validates and dispatches tailored generation requests", async () => {
   );
 });
 
+test("forwards null and omitted generation profiles as explicit null to every provider", async () => {
+  const normalizedPrompts: Array<{
+    provider: string;
+    prompt: Record<string, unknown>;
+  }> = [];
+  const upstreamServer = createServer((request, response) => {
+    const chunks: Buffer[] = [];
+    request.on("data", (chunk: Buffer) => chunks.push(chunk));
+    request.on("end", () => {
+      const provider = new URL(
+        request.url ?? "/",
+        "http://provider-fixture",
+      ).pathname.split("/")[1];
+      const body = JSON.parse(
+        Buffer.concat(chunks).toString("utf8"),
+      ) as Record<string, any>;
+      let promptText: string;
+
+      if (provider === "anthropic") {
+        promptText = String(
+          (body.messages as Array<{ content: string }>)[0]?.content,
+        );
+      } else if (provider === "gemini") {
+        const rawPrompt = String(
+          (
+            (body.contents as Array<{
+              parts: Array<{ text: string }>;
+            }>)[0]?.parts ?? []
+          )[0]?.text,
+        );
+        promptText = rawPrompt.slice(rawPrompt.indexOf("\n") + 1);
+      } else {
+        promptText = String(
+          (body.messages as Array<{ content: string }>)[1]?.content,
+        );
+      }
+
+      normalizedPrompts.push({
+        provider: provider ?? "unknown",
+        prompt: JSON.parse(promptText) as Record<string, unknown>,
+      });
+
+      const content = JSON.stringify({
+        type: "resume",
+        content: "Fixture tailored resume.",
+      });
+      response.statusCode = 200;
+      response.setHeader("content-type", "application/json");
+      if (provider === "anthropic") {
+        response.end(
+          JSON.stringify({
+            content: [{ type: "text", text: content }],
+            stop_reason: "end_turn",
+          }),
+        );
+      } else if (provider === "gemini") {
+        response.end(
+          JSON.stringify({
+            candidates: [
+              {
+                content: { parts: [{ text: content }] },
+                finishReason: "STOP",
+              },
+            ],
+          }),
+        );
+      } else {
+        response.end(
+          JSON.stringify({
+            choices: [{ message: { role: "assistant", content } }],
+          }),
+        );
+      }
+    });
+  });
+
+  await withServer(upstreamServer, async (upstreamBaseUrl) => {
+    const providers = [
+      {
+        name: "openai",
+        adapter: createOpenAIAdapter({
+          baseUrl: `${upstreamBaseUrl}/openai/v1`,
+          model: "fixture-openai",
+          timeoutMs: 1_000,
+          maxRetries: 0,
+        }),
+      },
+      {
+        name: "anthropic",
+        adapter: createAnthropicAdapter({
+          baseUrl: `${upstreamBaseUrl}/anthropic/v1`,
+          model: "fixture-anthropic",
+          timeoutMs: 1_000,
+          maxRetries: 0,
+        }),
+      },
+      {
+        name: "gemini",
+        adapter: createGeminiAdapter({
+          baseUrl: `${upstreamBaseUrl}/gemini/v1`,
+          model: "fixture-gemini",
+          timeoutMs: 1_000,
+          maxRetries: 0,
+        }),
+      },
+      {
+        name: "mistral",
+        adapter: createMistralAdapter({
+          baseUrl: `${upstreamBaseUrl}/mistral/v1`,
+          model: "fixture-mistral",
+          timeoutMs: 1_000,
+          maxRetries: 0,
+        }),
+      },
+      {
+        name: "opencode-go",
+        adapter: createOpenCodeGoAdapter({
+          baseUrl: `${upstreamBaseUrl}/opencode-go/v1`,
+          model: "fixture-opencode-go",
+          timeoutMs: 1_000,
+          maxRetries: 0,
+        }),
+      },
+    ] as const;
+    const adapters = new ProviderAdapterRegistry(
+      providers.map(({ adapter }) => adapter),
+    );
+    const parsedJD = {
+      requiredKeywords: ["TypeScript"],
+      preferredKeywords: [],
+      industry: "Technology",
+      seniorityLevel: "Senior",
+    };
+
+    await withServer(
+      createServer(createApp(createProductRouter(adapters))),
+      async (productBaseUrl) => {
+        for (const provider of providers) {
+          for (const profileField of ["null", "omitted"] as const) {
+            const body = {
+              type: "resume",
+              ...(profileField === "null" ? { profile: null } : {}),
+              resumeText: "Candidate resume source material.",
+              parsedJD,
+              provider: provider.name,
+              apiKey: "private-provider-key",
+            };
+            const response = await post(
+              productBaseUrl,
+              "/api/generate",
+              JSON.stringify(body),
+            );
+
+            assert.equal(
+              response.status,
+              200,
+              `${provider.name} should accept a ${profileField} profile`,
+            );
+            assert.deepEqual(JSON.parse(response.body), {
+              type: "resume",
+              content: "Fixture tailored resume.",
+            });
+
+            const prompt = normalizedPrompts.at(-1);
+            assert.equal(prompt?.provider, provider.name);
+            assert.equal(prompt?.prompt.profile, null);
+          }
+        }
+      },
+    );
+  });
+
+  assert.deepEqual(
+    normalizedPrompts.map(({ provider, prompt }) => ({
+      provider,
+      profile: prompt.profile,
+    })),
+    [
+      { provider: "openai", profile: null },
+      { provider: "openai", profile: null },
+      { provider: "anthropic", profile: null },
+      { provider: "anthropic", profile: null },
+      { provider: "gemini", profile: null },
+      { provider: "gemini", profile: null },
+      { provider: "mistral", profile: null },
+      { provider: "mistral", profile: null },
+      { provider: "opencode-go", profile: null },
+      { provider: "opencode-go", profile: null },
+    ],
+  );
+});
+
 test("maps generation provider failures to safe retryable statuses", async () => {
   const baseAdapter = createDeterministicTestAdapter("openai");
   const registry = new ProviderAdapterRegistry([
