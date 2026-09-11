@@ -7510,7 +7510,7 @@ test("keeps filtered job results current when another tab edits a saved job", as
     ({ sessionId: secondSessionId } = await openBrowserTab(client, appUrl));
     await waitForTestId(client, secondSessionId, "link-library");
     await clickTestId(client, secondSessionId, "link-library");
-    await waitForTestId(client, secondSessionId, "button-new-profile");
+    await waitForTestId(client, secondSessionId, "input-jobs-search");
     await clickTestId(client, secondSessionId, "library-tab-jobs");
     await waitForTestId(client, secondSessionId, "input-jobs-search");
     assert.equal(
@@ -7776,6 +7776,160 @@ test("keeps saved library searches synchronized across open tabs and reloads", a
       client,
       firstSessionId,
       `button-use-job-${records.labeledJobId}`,
+    );
+  } finally {
+    await client?.close();
+    await stopProcess(browser);
+    await stopProcess(appProcess);
+    await rm(browserProfile, {
+      recursive: true,
+      force: true,
+      maxRetries: 10,
+      retryDelay: 100,
+    });
+  }
+});
+
+test("keeps the active paginated job results current when another tab edits a saved job", async () => {
+  const appPort = await getFreePort();
+  const appProcess = spawn(
+    "pnpm",
+    ["--filter", "@workspace/resume-tailoring", "run", "dev"],
+    {
+      env: {
+        ...process.env,
+        BASE_PATH: "/",
+        PORT: String(appPort),
+        NODE_ENV: "test",
+      },
+      detached: true,
+      stdio: "ignore",
+    },
+  );
+  const browserProfile = await mkdtemp(
+    join(tmpdir(), "library-job-pagination-cross-tab-browser-"),
+  );
+  let browser;
+  let client;
+  let firstSessionId;
+  let secondSessionId;
+
+  try {
+    const appUrl = `http://127.0.0.1:${appPort}/`;
+    await waitForHttp(appUrl);
+    ({ browser, client, sessionId: firstSessionId } = await launchBrowser(
+      appUrl,
+      browserProfile,
+    ));
+
+    await waitForTestId(client, firstSessionId, "link-library");
+    await clickTestId(client, firstSessionId, "link-library");
+    await waitForTestId(client, firstSessionId, "button-new-profile");
+    const archive = await seedLargeLibrarySearchScenario(client, firstSessionId);
+    await reloadBrowserPage(client, firstSessionId);
+    await waitForTestId(client, firstSessionId, "button-new-profile");
+    await clickTestId(client, firstSessionId, "library-tab-jobs");
+    await waitForTestId(client, firstSessionId, "input-jobs-search");
+    await setControlValue(
+      client,
+      firstSessionId,
+      "input-jobs-search",
+      "Archive",
+    );
+    await waitForTestId(client, firstSessionId, "select-jobs-page");
+    await setSelectValue(
+      client,
+      firstSessionId,
+      "select-jobs-page",
+      "1",
+    );
+    await waitForTestIdText(
+      client,
+      firstSessionId,
+      "status-jobs-pagination",
+      "Showing 51–100 of 100 job descriptions",
+    );
+
+    const visibleJobIds = (sessionId) =>
+      evaluate(
+        client,
+        sessionId,
+        `Array.from(document.querySelectorAll('[data-testid^="button-use-job-"]')).map((element) => element.getAttribute("data-testid")?.replace("button-use-job-", ""))`,
+      );
+    assert.deepEqual(
+      await visibleJobIds(firstSessionId),
+      archive.jobSecondPageIds,
+      "the first tab must show the expected filtered second-page job IDs",
+    );
+
+    ({ sessionId: secondSessionId } = await openBrowserTab(client, appUrl));
+    await waitForTestId(client, secondSessionId, "link-library");
+    await clickTestId(client, secondSessionId, "link-library");
+    await waitForTestId(client, secondSessionId, "input-jobs-search");
+    await waitForTestId(client, secondSessionId, "select-jobs-page");
+    assert.deepEqual(
+      {
+        search: await evaluate(
+          client,
+          secondSessionId,
+          `document.querySelector('[data-testid="input-jobs-search"]')?.value`,
+        ),
+        page: await evaluate(
+          client,
+          secondSessionId,
+          `document.querySelector('[data-testid="select-jobs-page"]')?.value`,
+        ),
+        ids: await visibleJobIds(secondSessionId),
+      },
+      {
+        search: "Archive",
+        page: "1",
+        ids: archive.jobSecondPageIds,
+      },
+      "the second tab must open on the same filtered job page",
+    );
+
+    const editedJobId = archive.jobSecondPageIds[0];
+    await evaluate(
+      client,
+      secondSessionId,
+      `import("/src/lib/indexed-db.ts").then(({ createLocalStore }) =>
+        createLocalStore().updateJobDescription(
+          ${JSON.stringify(editedJobId)},
+          {
+            label: "Updated page-two job",
+            jdText: "Archive page-two distributed systems role",
+          },
+        )
+      )`,
+    );
+    await waitForPageText(client, firstSessionId, "Updated page-two job");
+    assert.deepEqual(
+      {
+        search: await evaluate(
+          client,
+          firstSessionId,
+          `document.querySelector('[data-testid="input-jobs-search"]')?.value`,
+        ),
+        page: await evaluate(
+          client,
+          firstSessionId,
+          `document.querySelector('[data-testid="select-jobs-page"]')?.value`,
+        ),
+        pagination: await evaluate(
+          client,
+          firstSessionId,
+          `document.querySelector('[data-testid="status-jobs-pagination"]')?.textContent ?? ""`,
+        ),
+        ids: await visibleJobIds(firstSessionId),
+      },
+      {
+        search: "Archive",
+        page: "1",
+        pagination: "Showing 51–100 of 100 job descriptions",
+        ids: archive.jobSecondPageIds,
+      },
+      "a cross-tab edit must preserve the filtered query, active page, page indicator, and visible job IDs",
     );
   } finally {
     await client?.close();
