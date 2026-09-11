@@ -91,6 +91,7 @@ test("constructs an OpenAI-compatible request from configured settings", async (
 });
 
 test("normalizes parse, generation, and ATS operations", async () => {
+  const requests: RequestInit[] = [];
   const responses = [
     '{"requiredKeywords":["TypeScript"],"preferredKeywords":["React"],"industry":"Technology","seniorityLevel":"Senior"}',
     '{"type":"resume","content":"A tailored resume"}',
@@ -98,8 +99,10 @@ test("normalizes parse, generation, and ATS operations", async () => {
   ];
   const transport = new OpenAITransport({
     maxRetries: 0,
-    fetch: async () =>
-      completion(responses.shift() ?? "{}"),
+    fetch: fakeFetch(
+      () => completion(responses.shift() ?? "{}"),
+      requests,
+    ),
     sleep: async () => {},
   });
   const adapter = new OpenAIAdapter({ transport });
@@ -123,6 +126,13 @@ test("normalizes parse, generation, and ATS operations", async () => {
     }),
     { type: "resume", content: "A tailored resume" },
   );
+  const generationBody = JSON.parse(String(requests[1]?.body)) as {
+    messages: Array<{ content: string }>;
+  };
+  assert.deepEqual(
+    JSON.parse(generationBody.messages[1]?.content ?? "{}").profile,
+    profile,
+  );
   assert.deepEqual(
     await adapter.checkAts({
       generatedContent: "A tailored resume",
@@ -137,6 +147,44 @@ test("normalizes parse, generation, and ATS operations", async () => {
       inferredIndustryGaps: [],
     },
   );
+});
+
+test("normalizes null and omitted profiles in generation prompts", async () => {
+  for (const profileValue of [null, undefined] as const) {
+    const requests: RequestInit[] = [];
+    const transport = new OpenAITransport({
+      maxRetries: 0,
+      fetch: fakeFetch(
+        completion('{"type":"resume","content":"A tailored resume"}'),
+        requests,
+      ),
+      sleep: async () => {},
+    });
+    const adapter = new OpenAIAdapter({ transport });
+    const request = {
+      type: "resume" as const,
+      ...(profileValue === undefined ? {} : { profile: profileValue }),
+      resumeText: "Candidate resume source material.",
+      parsedJD,
+      provider: "openai" as const,
+      apiKey: "private-provider-key",
+    };
+
+    assert.deepEqual(await adapter.generate(request), {
+      type: "resume",
+      content: "A tailored resume",
+    });
+    const body = JSON.parse(String(requests[0]?.body)) as {
+      messages: Array<{ content: string }>;
+    };
+    const prompt = JSON.parse(body.messages[1]?.content ?? "{}") as {
+      profile?: unknown;
+      apiKey?: unknown;
+    };
+    assert.equal(prompt.profile, null);
+    assert.equal("apiKey" in prompt, false);
+    assert.doesNotMatch(JSON.stringify(prompt), /private-provider-key/);
+  }
 });
 
 test("rejects malformed structured output without exposing response text", async () => {

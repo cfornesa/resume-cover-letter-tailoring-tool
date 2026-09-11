@@ -33,12 +33,17 @@ const profile = {
 type AdapterFactory = (
   response: () => Response | Promise<Response>,
   timeoutMs?: number,
+  requests?: RequestInit[],
 ) => ProviderAdapter;
 
 function fakeFetch(
   response: () => Response | Promise<Response>,
+  requests: RequestInit[] = [],
 ): typeof fetch {
-  return async () => response();
+  return async (_input, init) => {
+    requests.push(init ?? {});
+    return response();
+  };
 }
 
 function jsonResponse(body: unknown, status = 200): Response {
@@ -87,14 +92,14 @@ const cases: Array<{
 }> = [
   {
     provider: "anthropic",
-    createAdapter: (response, timeoutMs) =>
+    createAdapter: (response, timeoutMs, requests) =>
       new AnthropicAdapter({
         transport: new AnthropicTransport({
           baseUrl: "https://configured.example/v1",
           model: "configured-model",
           maxRetries: 0,
           timeoutMs,
-          fetch: fakeFetch(response),
+          fetch: fakeFetch(response, requests),
           sleep: async () => {},
         }),
       }),
@@ -105,14 +110,14 @@ const cases: Array<{
   },
   {
     provider: "gemini",
-    createAdapter: (response, timeoutMs) =>
+    createAdapter: (response, timeoutMs, requests) =>
       new GeminiAdapter({
         transport: new GeminiTransport({
           baseUrl: "https://configured.example/v1beta",
           model: "configured-model",
           maxRetries: 0,
           timeoutMs,
-          fetch: fakeFetch(response),
+          fetch: fakeFetch(response, requests),
           sleep: async () => {},
         }),
       }),
@@ -122,14 +127,14 @@ const cases: Array<{
   },
   {
     provider: "mistral",
-    createAdapter: (response, timeoutMs) =>
+    createAdapter: (response, timeoutMs, requests) =>
       new MistralAdapter({
         transport: new MistralTransport({
           baseUrl: "https://configured.example/v1",
           model: "configured-model",
           maxRetries: 0,
           timeoutMs,
-          fetch: fakeFetch(response),
+          fetch: fakeFetch(response, requests),
           sleep: async () => {},
         }),
       }),
@@ -143,14 +148,14 @@ const cases: Array<{
   },
   {
     provider: "opencode-go",
-    createAdapter: (response, timeoutMs) =>
+    createAdapter: (response, timeoutMs, requests) =>
       new OpenCodeGoAdapter({
         transport: new OpenCodeGoTransport({
           baseUrl: "https://configured.example/v1",
           model: "configured-model",
           maxRetries: 0,
           timeoutMs,
-          fetch: fakeFetch(response),
+          fetch: fakeFetch(response, requests),
           sleep: async () => {},
         }),
       }),
@@ -192,6 +197,28 @@ function atsRequest(provider: (typeof cases)[number]["provider"]) {
   };
 }
 
+function generationPrompt(
+  provider: (typeof cases)[number]["provider"],
+  request: RequestInit,
+): Record<string, unknown> {
+  const body = JSON.parse(String(request.body)) as Record<string, unknown>;
+  let prompt = "";
+  if (provider === "anthropic") {
+    const messages = body.messages as Array<{ content: string }>;
+    prompt = messages[0]?.content ?? "";
+  } else if (provider === "gemini") {
+    const contents = body.contents as Array<{
+      parts: Array<{ text: string }>;
+    }>;
+    prompt = contents[0]?.parts[0]?.text ?? "";
+    prompt = prompt.slice(prompt.indexOf("\n") + 1);
+  } else {
+    const messages = body.messages as Array<{ content: string }>;
+    prompt = messages[1]?.content ?? "";
+  }
+  return JSON.parse(prompt) as Record<string, unknown>;
+}
+
 for (const providerCase of cases) {
   test(`${providerCase.provider} normalizes parse, generation, and ATS results`, async () => {
     const content = [
@@ -204,8 +231,11 @@ for (const providerCase of cases) {
         inferredIndustryGaps: [],
       }),
     ];
-    const adapter = providerCase.createAdapter(() =>
-      providerResponse(providerCase.provider, content.shift() ?? "{}"),
+    const requests: RequestInit[] = [];
+    const adapter = providerCase.createAdapter(
+      () => providerResponse(providerCase.provider, content.shift() ?? "{}"),
+      undefined,
+      requests,
     );
 
     assert.deepEqual(
@@ -216,6 +246,13 @@ for (const providerCase of cases) {
       await adapter.generate(generateRequest(providerCase.provider)),
       { type: "resume", content: "A tailored resume" },
     );
+    assert.deepEqual(generationPrompt(providerCase.provider, requests[1]!), {
+      task: "Write a tailored resume.",
+      schema: { type: "resume", content: "string" },
+      profile,
+      resumeText: "Candidate resume source material.",
+      parsedJobDescription: parsedJD,
+    });
     assert.deepEqual(
       await adapter.checkAts(atsRequest(providerCase.provider)),
       {
@@ -225,6 +262,40 @@ for (const providerCase of cases) {
         inferredIndustryGaps: [],
       },
     );
+  });
+
+  test(`${providerCase.provider} normalizes null and omitted profiles in generation prompts`, async () => {
+    for (const profileValue of [null, undefined] as const) {
+      const requests: RequestInit[] = [];
+      const adapter = providerCase.createAdapter(
+        () =>
+          providerResponse(
+            providerCase.provider,
+            JSON.stringify({ type: "resume", content: "A tailored resume" }),
+          ),
+        undefined,
+        requests,
+      );
+      const request = {
+        type: "resume" as const,
+        ...(profileValue === undefined ? {} : { profile: profileValue }),
+        resumeText: "Candidate resume source material.",
+        parsedJD,
+        provider: providerCase.provider,
+        apiKey: "private-provider-key",
+      };
+
+      assert.deepEqual(await adapter.generate(request), {
+        type: "resume",
+        content: "A tailored resume",
+      });
+      assert.equal(requests.length, 1);
+
+      const parsedPrompt = generationPrompt(providerCase.provider, requests[0]!);
+      assert.equal(parsedPrompt.profile, null);
+      assert.equal("apiKey" in parsedPrompt, false);
+      assert.doesNotMatch(JSON.stringify(parsedPrompt), /private-provider-key/);
+    }
   });
 
   test(`${providerCase.provider} rejects malformed output and refusal safely`, async () => {
