@@ -10230,6 +10230,15 @@ test("keeps malformed and unavailable saved-library pages usable", async () => {
     );
     await reloadBrowserPage(client, sessionId);
     await waitForTestId(client, sessionId, "button-new-profile");
+    assert.equal(
+      await evaluate(
+        client,
+        sessionId,
+        `document.querySelector('[role="tab"][aria-selected="true"]')?.id`,
+      ),
+      "library-tab-profiles",
+      "an unavailable section preference must fall back to Personas",
+    );
 
     await evaluate(
       client,
@@ -10237,13 +10246,42 @@ test("keeps malformed and unavailable saved-library pages usable", async () => {
       `(() => {
         window.__libraryPageStorageState.blocked = false;
         sessionStorage.setItem("__libraryPageStorageBlocked", "false");
+        localStorage.setItem("draftline-library-tab", "not-a-section");
         localStorage.setItem("draftline-library-resume-page", "not-a-page");
         localStorage.setItem("draftline-library-job-page", "-1");
         return true;
       })()`,
     );
     await reloadBrowserPage(client, sessionId);
-    await waitForTestId(client, sessionId, "button-new-profile");
+    await waitForTestId(client, sessionId, "library-tab-profiles");
+    assert.equal(
+      await evaluate(
+        client,
+        sessionId,
+        `document.querySelector('[role="tab"][aria-selected="true"]')?.id`,
+      ),
+      "library-tab-profiles",
+      "an invalid section preference must fall back to Personas",
+    );
+    for (const tabId of [
+      "profiles",
+      "resumes",
+      "jobs",
+      "generations",
+    ]) {
+      await clickTestId(client, sessionId, `library-tab-${tabId}`);
+      await reloadBrowserPage(client, sessionId);
+      await waitForTestId(client, sessionId, "library-tab-profiles");
+      assert.equal(
+        await evaluate(
+          client,
+          sessionId,
+          `document.querySelector('[role="tab"][aria-selected="true"]')?.id`,
+        ),
+        `library-tab-${tabId}`,
+        `${tabId} section preference must restore after reload`,
+      );
+    }
     await clickTestId(client, sessionId, "library-tab-resumes");
     await waitForTestId(client, sessionId, "select-resumes-page");
     assert.equal(
@@ -10294,7 +10332,7 @@ test("keeps malformed and unavailable saved-library pages usable", async () => {
       })()`,
     );
     await reloadBrowserPage(client, sessionId);
-    await waitForTestId(client, sessionId, "button-new-profile");
+    await waitForTestId(client, sessionId, "library-tab-profiles");
     await clickTestId(client, sessionId, "library-tab-resumes");
     await waitForTestId(client, sessionId, "select-resumes-page");
     await setSelectValue(client, sessionId, "select-resumes-page", "1");
@@ -10317,7 +10355,7 @@ test("keeps malformed and unavailable saved-library pages usable", async () => {
       })()`,
     );
     await reloadBrowserPage(client, sessionId);
-    await waitForTestId(client, sessionId, "button-new-profile");
+    await waitForTestId(client, sessionId, "library-tab-profiles");
     await clickTestId(client, sessionId, "library-tab-resumes");
     await waitForTestId(client, sessionId, "select-resumes-page");
     assert.equal(

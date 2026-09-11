@@ -108,6 +108,7 @@ const RESUME_SEARCH_STORAGE_KEY = 'draftline-library-resume-search';
 const JOB_SEARCH_STORAGE_KEY = 'draftline-library-job-search';
 const RESUME_PAGE_STORAGE_KEY = 'draftline-library-resume-page';
 const JOB_PAGE_STORAGE_KEY = 'draftline-library-job-page';
+const LIBRARY_TAB_STORAGE_KEY = 'draftline-library-tab';
 const LIBRARY_SESSION_FALLBACK_SUFFIX = ':session-fallback';
 
 type GenerationUndoEntry = {
@@ -177,6 +178,32 @@ function saveResumeFilter(filter: ResumeFilter) {
     window.localStorage.setItem(RESUME_FILTER_STORAGE_KEY, filter);
   } catch {
     // The selected filter still works for this visit when browser storage is unavailable.
+  }
+}
+
+function parseLibraryTab(value: string | null): LibraryTab {
+  return value === 'resumes' ||
+    value === 'jobs' ||
+    value === 'generations'
+    ? value
+    : 'profiles';
+}
+
+function readLibraryTab(): LibraryTab {
+  if (typeof window === 'undefined') return 'profiles';
+  try {
+    return parseLibraryTab(window.localStorage.getItem(LIBRARY_TAB_STORAGE_KEY));
+  } catch {
+    return 'profiles';
+  }
+}
+
+function saveLibraryTab(tab: LibraryTab) {
+  if (typeof window === 'undefined') return;
+  try {
+    window.localStorage.setItem(LIBRARY_TAB_STORAGE_KEY, tab);
+  } catch {
+    // The selected section still works for this visit when browser storage is unavailable.
   }
 }
 
@@ -963,7 +990,7 @@ function ConfirmDelete({
 }
 
 export function LibraryPage() {
-  const [tab, setTab] = useState<LibraryTab>('profiles');
+  const [tab, setTab] = useState<LibraryTab>(readLibraryTab);
   const [resumeFilter, setResumeFilter] = useState<ResumeFilter>(readResumeFilter);
   const [resumeSearch, setResumeSearch] = useState(() =>
     readLibrarySearch(RESUME_SEARCH_STORAGE_KEY),
@@ -1541,7 +1568,7 @@ export function LibraryPage() {
           </div>
           <div role="tablist" aria-label="Saved library sections" className="mt-4 grid grid-cols-2 gap-2 sm:flex sm:flex-wrap">
             {tabItems.map((item) => (
-              <button key={item.id} id={`library-tab-${item.id}`} data-testid={`library-tab-${item.id}`} type="button" role="tab" aria-selected={tab === item.id} aria-controls={`library-panel-${item.id}`} onClick={() => setTab(item.id)} className={`rounded-lg px-3 py-2 text-left text-xs font-bold transition sm:text-sm ${tab === item.id ? 'bg-primary text-primary-foreground' : 'bg-secondary/65 text-muted-foreground hover:bg-secondary hover:text-foreground'}`}>
+              <button key={item.id} id={`library-tab-${item.id}`} data-testid={`library-tab-${item.id}`} type="button" role="tab" aria-selected={tab === item.id} aria-controls={`library-panel-${item.id}`} onClick={() => { setTab(item.id); saveLibraryTab(item.id); }} className={`rounded-lg px-3 py-2 text-left text-xs font-bold transition sm:text-sm ${tab === item.id ? 'bg-primary text-primary-foreground' : 'bg-secondary/65 text-muted-foreground hover:bg-secondary hover:text-foreground'}`}>
                 {item.label} <span className={tab === item.id ? 'text-primary-foreground/70' : 'text-muted-foreground/70'}>({item.count})</span>
               </button>
             ))}
