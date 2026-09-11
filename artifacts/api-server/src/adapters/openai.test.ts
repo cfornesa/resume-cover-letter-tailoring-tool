@@ -233,6 +233,72 @@ test("sends direct cover-letter prompts for null and omitted profiles", async ()
   }
 });
 
+test("keeps direct cover-letter failures safe and actionable", async () => {
+  const request = {
+    type: "coverLetter" as const,
+    profile,
+    resumeText: "Candidate resume source material.",
+    parsedJD,
+    options: { format: "markdown" as const },
+    provider: "openai" as const,
+    apiKey: "private-provider-key",
+  };
+
+  const malformed = new OpenAIAdapter({
+    transport: transportFor(completion("not-json private response")),
+  });
+  await assert.rejects(
+    malformed.generate(request),
+    (error: unknown) => {
+      assert.deepEqual(error, {
+        code: "malformed_response",
+        message: "The provider returned an invalid response.",
+        provider: "openai",
+        retryable: false,
+      });
+      assert.doesNotMatch(
+        JSON.stringify(error),
+        /private-provider-key|private response/,
+      );
+      return true;
+    },
+  );
+
+  const refused = new OpenAIAdapter({
+    transport: transportFor(
+      new Response(
+        JSON.stringify({
+          choices: [
+            {
+              message: {
+                refusal: "private refusal details",
+                content: null,
+              },
+            },
+          ],
+        }),
+        { status: 200, headers: { "content-type": "application/json" } },
+      ),
+    ),
+  });
+  await assert.rejects(
+    refused.generate(request),
+    (error: unknown) => {
+      assert.deepEqual(error, {
+        code: "refused",
+        message: "The provider refused the request.",
+        provider: "openai",
+        retryable: false,
+      });
+      assert.doesNotMatch(
+        JSON.stringify(error),
+        /private-provider-key|private refusal details/,
+      );
+      return true;
+    },
+  );
+});
+
 test("rejects malformed structured output without exposing response text", async () => {
   const secret = "private-provider-response";
   const transport = transportFor(completion(`not-json ${secret}`));

@@ -188,6 +188,18 @@ function generateRequest(provider: (typeof cases)[number]["provider"]) {
   };
 }
 
+function coverLetterRequest(provider: (typeof cases)[number]["provider"]) {
+  return {
+    type: "coverLetter" as const,
+    profile,
+    resumeText: "Candidate resume source material.",
+    parsedJD,
+    options: { format: "markdown" as const },
+    provider,
+    apiKey: "private-provider-key",
+  };
+}
+
 function atsRequest(provider: (typeof cases)[number]["provider"]) {
   return {
     generatedContent: "A tailored resume",
@@ -357,6 +369,31 @@ for (const providerCase of cases) {
       },
     );
 
+    const malformedCoverLetter = providerCase.createAdapter(() =>
+      providerResponse(providerCase.provider, "not-json private response"),
+    );
+    await assert.rejects(
+      async () => {
+        await malformedCoverLetter.generate(
+          coverLetterRequest(providerCase.provider),
+        );
+      },
+      (error: unknown) => {
+        assert.deepEqual(error, {
+          code: "malformed_response",
+          message: "The provider returned an invalid response.",
+          provider: providerCase.provider,
+          retryable: false,
+        });
+        assert.doesNotMatch(
+          JSON.stringify(error),
+          /private-provider-key|private response/,
+        );
+        return true;
+      },
+    );
+
+    const coverLetterRefusal = providerCase.refusal.clone();
     const refused = providerCase.createAdapter(() => providerCase.refusal);
     await assert.rejects(
       async () => {
@@ -369,6 +406,30 @@ for (const providerCase of cases) {
           provider: providerCase.provider,
           retryable: false,
         });
+        return true;
+      },
+    );
+
+    const refusedCoverLetter = providerCase.createAdapter(
+      () => coverLetterRefusal,
+    );
+    await assert.rejects(
+      async () => {
+        await refusedCoverLetter.generate(
+          coverLetterRequest(providerCase.provider),
+        );
+      },
+      (error: unknown) => {
+        assert.deepEqual(error, {
+          code: "refused",
+          message: "The provider refused the request.",
+          provider: providerCase.provider,
+          retryable: false,
+        });
+        assert.doesNotMatch(
+          JSON.stringify(error),
+          /private-provider-key|private refusal/,
+        );
         return true;
       },
     );
