@@ -7244,6 +7244,205 @@ test("keeps resume filter choices synchronized across open library tabs", async 
   }
 });
 
+test("keeps combined Persona and resume search results correct after another tab changes a resume", async () => {
+  const appPort = await getFreePort();
+  const appProcess = spawn(
+    "pnpm",
+    ["--filter", "@workspace/resume-tailoring", "run", "dev"],
+    {
+      env: {
+        ...process.env,
+        BASE_PATH: "/",
+        PORT: String(appPort),
+        NODE_ENV: "test",
+      },
+      detached: true,
+      stdio: "ignore",
+    },
+  );
+  const browserProfile = await mkdtemp(
+    join(tmpdir(), "library-combined-filter-browser-"),
+  );
+  let browser;
+  let client;
+  let firstSessionId;
+  let secondSessionId;
+
+  try {
+    const appUrl = `http://127.0.0.1:${appPort}/`;
+    await waitForHttp(appUrl);
+    ({
+      browser,
+      client,
+      sessionId: firstSessionId,
+    } = await launchBrowser(appUrl, browserProfile));
+
+    const records = await evaluate(
+      client,
+      firstSessionId,
+      `import("/src/lib/indexed-db.ts").then(async ({ createLocalStore }) => {
+        const store = createLocalStore();
+        const profile = await store.createProfile({
+          name: "Combined filter Persona",
+          skills: [],
+          workHistory: [],
+          achievements: [],
+          education: [],
+        });
+        const assignedMatch = await store.createResume({
+          profileId: profile.id,
+          label: "Assigned platform candidate",
+          rawText: "Resume with the platform match",
+          source: "paste",
+        });
+        const assignedNonMatch = await store.createResume({
+          profileId: profile.id,
+          label: "Assigned design candidate",
+          rawText: "Resume with a design-only focus",
+          source: "paste",
+        });
+        const unassignedMatch = await store.createResume({
+          label: "Unassigned platform candidate",
+          rawText: "Resume with the platform match",
+          source: "upload",
+        });
+        return {
+          profileId: profile.id,
+          assignedMatchId: assignedMatch.id,
+          assignedNonMatchId: assignedNonMatch.id,
+          unassignedMatchId: unassignedMatch.id,
+        };
+      })`,
+    );
+
+    await reloadPage(client, firstSessionId);
+    await clickTestId(client, firstSessionId, "link-library");
+    await waitForTestId(client, firstSessionId, "button-new-profile");
+    await clickTestId(client, firstSessionId, "library-tab-resumes");
+    await waitForTestId(client, firstSessionId, "select-resume-filter");
+    await waitForTestId(client, firstSessionId, "input-resumes-search");
+
+    await setSelectValue(
+      client,
+      firstSessionId,
+      "select-resume-filter",
+      "assigned",
+    );
+    await setControlValue(
+      client,
+      firstSessionId,
+      "input-resumes-search",
+      "platform match",
+    );
+    await waitForTestId(
+      client,
+      firstSessionId,
+      `button-use-resume-${records.assignedMatchId}`,
+    );
+    await waitForMissingTestId(
+      client,
+      firstSessionId,
+      `button-use-resume-${records.assignedNonMatchId}`,
+    );
+    await waitForMissingTestId(
+      client,
+      firstSessionId,
+      `button-use-resume-${records.unassignedMatchId}`,
+    );
+
+    ({ sessionId: secondSessionId } = await openBrowserTab(client, appUrl));
+    await waitForTestId(client, secondSessionId, "link-library");
+    await clickTestId(client, secondSessionId, "link-library");
+    await waitForTestId(client, secondSessionId, "button-new-profile");
+
+    await evaluate(
+      client,
+      secondSessionId,
+      `import("/src/lib/indexed-db.ts").then(({ createLocalStore }) =>
+        createLocalStore().updateResume(
+          ${JSON.stringify(records.unassignedMatchId)},
+          { profileId: ${JSON.stringify(records.profileId)} },
+        )
+      )`,
+    );
+    await waitForTestId(
+      client,
+      firstSessionId,
+      `button-use-resume-${records.unassignedMatchId}`,
+    );
+    assert.deepEqual(
+      await evaluate(
+        client,
+        firstSessionId,
+        `({
+          filter: document.querySelector('[data-testid="select-resume-filter"]')?.value,
+          search: document.querySelector('[data-testid="input-resumes-search"]')?.value,
+        })`,
+      ),
+      { filter: "assigned", search: "platform match" },
+      "assigning a matching resume in another tab must preserve both active controls",
+    );
+    await waitForTestId(
+      client,
+      firstSessionId,
+      `button-use-resume-${records.assignedMatchId}`,
+    );
+    await waitForMissingTestId(
+      client,
+      firstSessionId,
+      `button-use-resume-${records.assignedNonMatchId}`,
+    );
+
+    await evaluate(
+      client,
+      secondSessionId,
+      `import("/src/lib/indexed-db.ts").then(({ createLocalStore }) =>
+        createLocalStore().updateResume(
+          ${JSON.stringify(records.assignedMatchId)},
+          { profileId: null },
+        )
+      )`,
+    );
+    await waitForMissingTestId(
+      client,
+      firstSessionId,
+      `button-use-resume-${records.assignedMatchId}`,
+    );
+    await waitForTestId(
+      client,
+      firstSessionId,
+      `button-use-resume-${records.unassignedMatchId}`,
+    );
+    assert.deepEqual(
+      await evaluate(
+        client,
+        firstSessionId,
+        `({
+          filter: document.querySelector('[data-testid="select-resume-filter"]')?.value,
+          search: document.querySelector('[data-testid="input-resumes-search"]')?.value,
+        })`,
+      ),
+      { filter: "assigned", search: "platform match" },
+      "unassigning a matching resume in another tab must not reset the combined filter",
+    );
+    await waitForMissingTestId(
+      client,
+      firstSessionId,
+      `button-use-resume-${records.assignedNonMatchId}`,
+    );
+  } finally {
+    await client?.close();
+    await stopProcess(browser);
+    await stopProcess(appProcess);
+    await rm(browserProfile, {
+      recursive: true,
+      force: true,
+      maxRetries: 10,
+      retryDelay: 100,
+    });
+  }
+});
+
 test("warns before a stale saved-profile edit can replace another tab's version", async () => {
   const appPort = await getFreePort();
   const appProcess = spawn(
