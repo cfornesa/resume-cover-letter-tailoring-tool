@@ -304,6 +304,23 @@ export const ProviderErrorCodeSchema = z.enum([
 export type ProviderErrorCode = z.infer<typeof ProviderErrorCodeSchema>;
 
 /**
+ * These messages are the only provider failure details safe to expose across
+ * the API boundary. Keep this map canonical so server responses and browser
+ * feedback accept the same public wording.
+ */
+export const PROVIDER_ERROR_MESSAGES = {
+  configuration_error: "Provider configuration is invalid.",
+  timeout: "The provider request timed out.",
+  rate_limited: "The provider is rate limited.",
+  upstream_error: "The provider request failed.",
+  malformed_response: "The provider returned an invalid response.",
+  refused: "The provider refused the request.",
+} as const satisfies Record<ProviderErrorCode, string>;
+
+export type ProviderErrorMessage =
+  (typeof PROVIDER_ERROR_MESSAGES)[ProviderErrorCode];
+
+/**
  * Provider errors intentionally contain no raw upstream body, prompt,
  * response, stack, or credential. This is the adapter-to-route boundary.
  */

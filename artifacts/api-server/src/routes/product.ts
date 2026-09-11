@@ -6,6 +6,7 @@ import {
   GenerateResponseSchema,
   ParseJobDescriptionRequestSchema,
   ParseJobDescriptionResponseSchema,
+  PROVIDER_ERROR_MESSAGES,
   ProviderErrorSchema,
   type AtsCheckRequest,
   type GenerateRequest,
@@ -36,7 +37,7 @@ function providerErrorResponse(error: unknown): {
     return {
       status: 502,
       code: "provider_error",
-      message: SAFE_MESSAGES.providerRequestFailed,
+      message: PROVIDER_ERROR_MESSAGES.upstream_error,
       classification: "unknown",
     };
   }
@@ -46,49 +47,49 @@ function providerErrorResponse(error: unknown): {
       return {
         status: 400,
         code: "configuration_error",
-        message: SAFE_MESSAGES.providerConfiguration,
+        message: PROVIDER_ERROR_MESSAGES.configuration_error,
         classification: "configuration_error",
       };
     case "timeout":
       return {
         status: 504,
         code: "provider_error",
-        message: SAFE_MESSAGES.providerTimeout,
+        message: PROVIDER_ERROR_MESSAGES.timeout,
         classification: "timeout",
       };
     case "rate_limited":
       return {
         status: 429,
         code: "provider_error",
-        message: SAFE_MESSAGES.providerRateLimited,
+        message: PROVIDER_ERROR_MESSAGES.rate_limited,
         classification: "rate_limited",
       };
     case "malformed_response":
       return {
         status: 502,
         code: "provider_error",
-        message: SAFE_MESSAGES.invalidProviderResponse,
+        message: PROVIDER_ERROR_MESSAGES.malformed_response,
         classification: "malformed_response",
       };
     case "refused":
       return {
         status: 502,
         code: "provider_error",
-        message: SAFE_MESSAGES.providerRefused,
+        message: PROVIDER_ERROR_MESSAGES.refused,
         classification: "refused",
       };
     case "upstream_error":
       return {
         status: 502,
         code: "provider_error",
-        message: SAFE_MESSAGES.providerUpstreamFailure,
+        message: PROVIDER_ERROR_MESSAGES.upstream_error,
         classification: "upstream_error",
       };
     default:
       return {
         status: 502,
         code: "provider_error",
-        message: SAFE_MESSAGES.providerRequestFailed,
+        message: PROVIDER_ERROR_MESSAGES.upstream_error,
         classification: "unknown",
       };
   }
@@ -133,7 +134,7 @@ function sendInvalidProviderResponse(
     response,
     502,
     "provider_error",
-    SAFE_MESSAGES.invalidProviderResponse,
+    PROVIDER_ERROR_MESSAGES.malformed_response,
     requestId,
   );
 }

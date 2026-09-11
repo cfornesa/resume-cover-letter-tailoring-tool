@@ -45,12 +45,5 @@ export const SAFE_MESSAGES = {
   invalidRequest: "The request was invalid.",
   requestTooLarge: "The request body is too large.",
   unsupportedEncoding: "The request encoding is not supported.",
-  invalidProviderResponse: "The provider returned an invalid response.",
-  providerRequestFailed: "The provider request failed.",
-  providerConfiguration: "Provider configuration is invalid.",
-  providerTimeout: "The provider request timed out.",
-  providerRateLimited: "The provider is rate limited.",
-  providerUpstreamFailure: "The provider request failed.",
-  providerRefused: "The provider refused the request.",
   internal: "An internal error occurred.",
 } as const;

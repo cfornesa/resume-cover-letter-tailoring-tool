@@ -4,6 +4,7 @@ import {
   ProviderFixtureModeSchema,
   ProviderFixtureOperationSchema,
   ProviderFixtureParseRequestSchema,
+  PROVIDER_ERROR_MESSAGES,
   SafeErrorResponseSchema,
   type ProviderFixtureOperation,
   type ProviderFixtureMode,
@@ -84,7 +85,7 @@ export async function requestProviderFixture(
         data: SafeErrorResponseSchema.parse({
           error: {
             code: "provider_error",
-            message: "The provider returned an invalid response.",
+            message: PROVIDER_ERROR_MESSAGES.malformed_response,
           },
         }),
       };

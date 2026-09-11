@@ -28,6 +28,7 @@ import {
   ProviderFixtureParseRequestSchema,
   ProviderFixtureOperationSchema,
   ParseJobDescriptionRequestSchema,
+  PROVIDER_ERROR_MESSAGES,
   ResumePasteInputSchema,
   type AtsReport,
   type Generation,
@@ -133,14 +134,9 @@ const providerFixtureOperation = ProviderFixtureOperationSchema.enum;
 
 const queryClient = new QueryClient();
 
-const PUBLIC_PROVIDER_ERROR_MESSAGES = new Set([
-  'Provider configuration is invalid.',
-  'The provider request timed out.',
-  'The provider is rate limited.',
-  'The provider request failed.',
-  'The provider returned an invalid response.',
-  'The provider refused the request.',
-]);
+const PUBLIC_PROVIDER_ERROR_MESSAGES = new Set<string>(
+  Object.values(PROVIDER_ERROR_MESSAGES),
+);
 
 function safeProviderErrorMessage(
   error: unknown,

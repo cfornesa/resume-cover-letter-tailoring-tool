@@ -6,6 +6,7 @@ import {
   ProviderFixtureParseRequestSchema,
   GenerateResponseSchema,
   ParseJobDescriptionResponseSchema,
+  PROVIDER_ERROR_MESSAGES,
   ProviderErrorSchema,
   type ProviderFixtureOperation,
 } from "@workspace/api-zod";
@@ -26,7 +27,7 @@ function sendFixtureError(
       response,
       502,
       "provider_error",
-      SAFE_MESSAGES.providerRequestFailed,
+      PROVIDER_ERROR_MESSAGES.upstream_error,
       requestId,
     );
     return;
@@ -42,12 +43,12 @@ function sendFixtureError(
           : 502;
   const message =
     parsed.data.code === "timeout"
-      ? SAFE_MESSAGES.providerTimeout
+      ? PROVIDER_ERROR_MESSAGES.timeout
       : parsed.data.code === "rate_limited"
-        ? SAFE_MESSAGES.providerRateLimited
+        ? PROVIDER_ERROR_MESSAGES.rate_limited
         : parsed.data.code === "malformed_response"
-          ? SAFE_MESSAGES.invalidProviderResponse
-          : SAFE_MESSAGES.providerRequestFailed;
+          ? PROVIDER_ERROR_MESSAGES.malformed_response
+          : PROVIDER_ERROR_MESSAGES.upstream_error;
   sendSafeError(response, status, "provider_error", message, requestId);
 }
 
@@ -84,7 +85,7 @@ function sendFixtureResponse<T>(
       response,
       502,
       "provider_error",
-      SAFE_MESSAGES.invalidProviderResponse,
+      PROVIDER_ERROR_MESSAGES.malformed_response,
       requestId,
     );
     return;
