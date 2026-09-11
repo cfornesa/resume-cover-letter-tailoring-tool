@@ -1160,6 +1160,19 @@ export function LibraryPage() {
         }
         return;
       }
+      if (
+        change.operation === 'updated' &&
+        change.recordType === 'jobDescription' &&
+        change.record &&
+        'jdText' in change.record &&
+        'parsedResult' in change.record
+      ) {
+        const updatedJob = change.record as JobDescription;
+        setJobs((current) =>
+          current.map((job) => (job.id === updatedJob.id ? updatedJob : job)),
+        );
+        return;
+      }
       void refresh();
     });
   }, [deleteTarget, jobForm?.id, profileForm?.id, refresh, resumeForm?.id]);

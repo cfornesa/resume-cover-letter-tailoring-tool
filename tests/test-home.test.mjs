@@ -7444,6 +7444,166 @@ test("keeps combined Persona and resume search results correct after another tab
   }
 });
 
+test("keeps filtered job results current when another tab edits a saved job", async () => {
+  const appPort = await getFreePort();
+  const appProcess = spawn(
+    "pnpm",
+    ["--filter", "@workspace/resume-tailoring", "run", "dev"],
+    {
+      env: {
+        ...process.env,
+        BASE_PATH: "/",
+        PORT: String(appPort),
+        NODE_ENV: "test",
+      },
+      detached: true,
+      stdio: "ignore",
+    },
+  );
+  const browserProfile = await mkdtemp(
+    join(tmpdir(), "library-job-cross-tab-browser-"),
+  );
+  let browser;
+  let client;
+  let firstSessionId;
+  let secondSessionId;
+
+  try {
+    const appUrl = `http://127.0.0.1:${appPort}/`;
+    await waitForHttp(appUrl);
+    ({ browser, client, sessionId: firstSessionId } = await launchBrowser(
+      appUrl,
+      browserProfile,
+    ));
+
+    await waitForTestId(client, firstSessionId, "link-library");
+    await clickTestId(client, firstSessionId, "link-library");
+    await waitForTestId(client, firstSessionId, "button-new-profile");
+    const records = await seedLibrarySearchScenario(client, firstSessionId);
+    await reloadBrowserPage(client, firstSessionId);
+    await waitForTestId(client, firstSessionId, "button-new-profile");
+    await clickTestId(client, firstSessionId, "library-tab-jobs");
+    await waitForTestId(client, firstSessionId, "input-jobs-search");
+    await setControlValue(
+      client,
+      firstSessionId,
+      "input-jobs-search",
+      "distributed systems",
+    );
+    await waitForTestId(
+      client,
+      firstSessionId,
+      `button-use-job-${records.labeledJobId}`,
+    );
+    await waitForMissingTestId(
+      client,
+      firstSessionId,
+      `button-use-job-${records.unlabeledJobId}`,
+    );
+    await waitForMissingTestId(
+      client,
+      firstSessionId,
+      `button-use-job-${records.legacyJobId}`,
+    );
+
+    ({ sessionId: secondSessionId } = await openBrowserTab(client, appUrl));
+    await waitForTestId(client, secondSessionId, "link-library");
+    await clickTestId(client, secondSessionId, "link-library");
+    await waitForTestId(client, secondSessionId, "button-new-profile");
+    await clickTestId(client, secondSessionId, "library-tab-jobs");
+    await waitForTestId(client, secondSessionId, "input-jobs-search");
+    assert.equal(
+      await evaluate(
+        client,
+        secondSessionId,
+        `document.querySelector('[data-testid="input-jobs-search"]')?.value`,
+      ),
+      "distributed systems",
+      "the second library tab must start with the same saved job search",
+    );
+    await waitForTestId(
+      client,
+      secondSessionId,
+      `button-use-job-${records.labeledJobId}`,
+    );
+
+    const visibleJobIds = (sessionId) =>
+      evaluate(
+        client,
+        sessionId,
+        `Array.from(document.querySelectorAll('[data-testid^="button-use-job-"]')).map((element) => element.getAttribute("data-testid")?.replace("button-use-job-", ""))`,
+      );
+
+    await evaluate(
+      client,
+      secondSessionId,
+      `import("/src/lib/indexed-db.ts").then(({ createLocalStore }) =>
+        createLocalStore().updateJobDescription(
+          ${JSON.stringify(records.labeledJobId)},
+          { label: "Renamed platform role" },
+        )
+      )`,
+    );
+    await waitForPageText(client, firstSessionId, "Renamed platform role");
+    assert.deepEqual(
+      {
+        search: await evaluate(
+          client,
+          firstSessionId,
+          `document.querySelector('[data-testid="input-jobs-search"]')?.value`,
+        ),
+        ids: await visibleJobIds(firstSessionId),
+      },
+      {
+        search: "distributed systems",
+        ids: [records.labeledJobId],
+      },
+      "a cross-tab label edit must preserve the job search and visible result IDs",
+    );
+
+    await evaluate(
+      client,
+      secondSessionId,
+      `import("/src/lib/indexed-db.ts").then(({ createLocalStore }) =>
+        createLocalStore().updateJobDescription(
+          ${JSON.stringify(records.labeledJobId)},
+          { jdText: "Updated distributed systems and observability role" },
+        )
+      )`,
+    );
+    await waitForPageText(
+      client,
+      firstSessionId,
+      "Updated distributed systems and observability role",
+    );
+    assert.deepEqual(
+      {
+        search: await evaluate(
+          client,
+          firstSessionId,
+          `document.querySelector('[data-testid="input-jobs-search"]')?.value`,
+        ),
+        ids: await visibleJobIds(firstSessionId),
+      },
+      {
+        search: "distributed systems",
+        ids: [records.labeledJobId],
+      },
+      "a cross-tab source edit must preserve the job search and visible result IDs",
+    );
+  } finally {
+    await client?.close();
+    await stopProcess(browser);
+    await stopProcess(appProcess);
+    await rm(browserProfile, {
+      recursive: true,
+      force: true,
+      maxRetries: 10,
+      retryDelay: 100,
+    });
+  }
+});
+
 test("warns before a stale saved-profile edit can replace another tab's version", async () => {
   const appPort = await getFreePort();
   const appProcess = spawn(
