@@ -10171,6 +10171,177 @@ test("keeps mounted saved-library searches usable when localStorage fails", asyn
   }
 });
 
+test("keeps malformed and unavailable saved-library pages usable", async () => {
+  const appPort = await getFreePort();
+  const documentScript = `(() => {
+    const storage = window.localStorage;
+    const prototype = Object.getPrototypeOf(storage);
+    const state = {
+      blocked: window.sessionStorage.getItem("__libraryPageStorageBlocked") !== "false",
+    };
+    for (const method of ["getItem", "setItem", "removeItem"]) {
+      const original = prototype[method];
+      prototype[method] = function (...args) {
+        if (this === storage && state.blocked) {
+          throw new DOMException("Temporary localStorage failure", "SecurityError");
+        }
+        return original.apply(this, args);
+      };
+    }
+    window.__libraryPageStorageState = state;
+  })();`;
+  const appProcess = spawn(
+    "pnpm",
+    ["--filter", "@workspace/resume-tailoring", "run", "dev"],
+    {
+      env: {
+        ...process.env,
+        BASE_PATH: "/",
+        PORT: String(appPort),
+        NODE_ENV: "test",
+      },
+      detached: true,
+      stdio: "ignore",
+    },
+  );
+  const browserProfile = await mkdtemp(
+    join(tmpdir(), "resume-library-page-storage-browser-"),
+  );
+  let browser;
+  let client;
+  let sessionId;
+
+  try {
+    const appUrl = `http://127.0.0.1:${appPort}/`;
+    await waitForHttp(appUrl);
+    ({ browser, client, sessionId } = await launchBrowser(
+      appUrl,
+      browserProfile,
+      documentScript,
+    ));
+
+    await waitForTestId(client, sessionId, "link-library");
+    await clickTestId(client, sessionId, "link-library");
+    await waitForTestId(client, sessionId, "button-new-profile");
+    const archive = await seedLargeLibrarySearchScenario(
+      client,
+      sessionId,
+      "/",
+    );
+    await reloadBrowserPage(client, sessionId);
+    await waitForTestId(client, sessionId, "button-new-profile");
+
+    await evaluate(
+      client,
+      sessionId,
+      `(() => {
+        window.__libraryPageStorageState.blocked = false;
+        sessionStorage.setItem("__libraryPageStorageBlocked", "false");
+        localStorage.setItem("draftline-library-resume-page", "not-a-page");
+        localStorage.setItem("draftline-library-job-page", "-1");
+        return true;
+      })()`,
+    );
+    await reloadBrowserPage(client, sessionId);
+    await waitForTestId(client, sessionId, "button-new-profile");
+    await clickTestId(client, sessionId, "library-tab-resumes");
+    await waitForTestId(client, sessionId, "select-resumes-page");
+    assert.equal(
+      await evaluate(
+        client,
+        sessionId,
+        `document.querySelector('[data-testid="select-resumes-page"]')?.value`,
+      ),
+      "0",
+      "malformed resume page preferences must fall back to page one",
+    );
+    assert.ok(
+      await evaluate(
+        client,
+        sessionId,
+        `document.querySelector('[data-testid="button-use-resume-${archive.firstResumeId}"]') !== null`,
+      ),
+      "the first resume page must remain visible after a malformed preference",
+    );
+
+    await clickTestId(client, sessionId, "library-tab-jobs");
+    await waitForTestId(client, sessionId, "select-jobs-page");
+    assert.equal(
+      await evaluate(
+        client,
+        sessionId,
+        `document.querySelector('[data-testid="select-jobs-page"]')?.value`,
+      ),
+      "0",
+      "negative job page preferences must fall back to page one",
+    );
+    assert.ok(
+      await evaluate(
+        client,
+        sessionId,
+        `document.querySelector('[data-testid="button-use-job-${archive.firstJobId}"]') !== null`,
+      ),
+      "the first job page must remain visible after an invalid preference",
+    );
+
+    await evaluate(
+      client,
+      sessionId,
+      `(() => {
+        window.__libraryPageStorageState.blocked = true;
+        sessionStorage.removeItem("__libraryPageStorageBlocked");
+        return true;
+      })()`,
+    );
+    await reloadBrowserPage(client, sessionId);
+    await waitForTestId(client, sessionId, "button-new-profile");
+    await clickTestId(client, sessionId, "library-tab-resumes");
+    await waitForTestId(client, sessionId, "select-resumes-page");
+    await setSelectValue(client, sessionId, "select-resumes-page", "1");
+    assert.equal(
+      await evaluate(
+        client,
+        sessionId,
+        `document.querySelector('[data-testid="select-resumes-page"]')?.value`,
+      ),
+      "1",
+      "pagination must remain usable while localStorage is unavailable",
+    );
+    await evaluate(
+      client,
+      sessionId,
+      `(() => {
+        window.__libraryPageStorageState.blocked = false;
+        sessionStorage.setItem("__libraryPageStorageBlocked", "false");
+        return true;
+      })()`,
+    );
+    await reloadBrowserPage(client, sessionId);
+    await waitForTestId(client, sessionId, "button-new-profile");
+    await clickTestId(client, sessionId, "library-tab-resumes");
+    await waitForTestId(client, sessionId, "select-resumes-page");
+    assert.equal(
+      await evaluate(
+        client,
+        sessionId,
+        `document.querySelector('[data-testid="select-resumes-page"]')?.value`,
+      ),
+      "1",
+      "a valid page preference must restore after storage recovers",
+    );
+  } finally {
+    await client?.close();
+    await stopProcess(browser);
+    await stopProcess(appProcess);
+    await rm(browserProfile, {
+      recursive: true,
+      force: true,
+      maxRetries: 10,
+      retryDelay: 100,
+    });
+  }
+});
+
 test("keeps saved resume confirmation separate from workspace Persona sync failures", async () => {
   const appPort = await getFreePort();
   const appProcess = spawn(
