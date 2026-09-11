@@ -1,16 +1,14 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import {
-  AnthropicAdapter,
-  AnthropicTransport,
-} from "./anthropic";
+import { AnthropicAdapter, AnthropicTransport } from "./anthropic";
 import { GeminiAdapter, GeminiTransport } from "./gemini";
 import { MistralAdapter, MistralTransport } from "./mistral";
+import { OpenCodeGoAdapter, OpenCodeGoTransport } from "./opencode-go";
 import {
-  OpenCodeGoAdapter,
-  OpenCodeGoTransport,
-} from "./opencode-go";
-import type { ProviderAdapter } from "./index";
+  CONFIGURED_PROVIDERS,
+  type ConfiguredProvider,
+  type ProviderAdapter,
+} from "./index";
 
 const timestamp = "2026-09-05T12:00:00.000Z";
 const parsedJD = {
@@ -56,7 +54,7 @@ function jsonResponse(body: unknown, status = 200): Response {
 }
 
 function providerResponse(
-  provider: "anthropic" | "gemini" | "mistral" | "opencode-go",
+  provider: Exclude<ConfiguredProvider, "openai">,
   content: string,
   status = 200,
 ): Response {
@@ -88,7 +86,7 @@ function providerResponse(
 }
 
 const cases: Array<{
-  provider: "anthropic" | "gemini" | "mistral" | "opencode-go";
+  provider: Exclude<ConfiguredProvider, "openai">;
   createAdapter: AdapterFactory;
   refusal: Response;
 }> = [
@@ -170,6 +168,13 @@ const cases: Array<{
     }),
   },
 ];
+
+test("covers every configured non-OpenAI provider with an adapter fixture", () => {
+  assert.deepEqual(
+    new Set(cases.map(({ provider }) => provider)),
+    new Set(CONFIGURED_PROVIDERS.filter((provider) => provider !== "openai")),
+  );
+});
 
 function parseRequest(provider: (typeof cases)[number]["provider"]) {
   return {

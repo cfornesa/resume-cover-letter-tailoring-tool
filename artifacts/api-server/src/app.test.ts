@@ -15,12 +15,14 @@ import {
 } from "./routes/provider-fixture";
 import {
   createAnthropicAdapter,
+  createConfiguredProviderAdapters,
   createDeterministicTestAdapter,
   createGeminiAdapter,
   createMistralAdapter,
   createOpenAIAdapter,
   createOpenCodeGoAdapter,
   createProviderFixtureAdapter,
+  type ConfiguredProvider,
   ProviderAdapterRegistry,
   providerError,
 } from "./adapters";
@@ -1662,12 +1664,7 @@ test("keeps every provider's generated formats safe across transport failures", 
     | "timeout"
     | "rate-limited"
     | "upstream" = "rate-limited";
-  let upstreamProvider:
-    | "openai"
-    | "anthropic"
-    | "gemini"
-    | "mistral"
-    | "opencode-go" = "openai";
+  let upstreamProvider: ConfiguredProvider = "openai";
   const upstreamServer = createServer((request, response) => {
     const chunks: Buffer[] = [];
     request.on("data", (chunk: Buffer) => chunks.push(chunk));
@@ -1788,49 +1785,19 @@ test("keeps every provider's generated formats safe across transport failures", 
 
   await withServer(upstreamServer, async (upstreamBaseUrl) => {
     const baseUrl = `${upstreamBaseUrl}/v1`;
-    const adapters = new ProviderAdapterRegistry([
-      createOpenAIAdapter({
+    const adapters = new ProviderAdapterRegistry(
+      createConfiguredProviderAdapters({
         baseUrl,
-        model: "fixture-openai",
+        model: "fixture-configured-provider",
         timeoutMs: 10,
         maxRetries: 0,
       }),
-      createAnthropicAdapter({
-        baseUrl,
-        model: "fixture-anthropic",
-        timeoutMs: 10,
-        maxRetries: 0,
-      }),
-      createGeminiAdapter({
-        baseUrl,
-        model: "fixture-gemini",
-        timeoutMs: 10,
-        maxRetries: 0,
-      }),
-      createMistralAdapter({
-        baseUrl,
-        model: "fixture-mistral",
-        timeoutMs: 10,
-        maxRetries: 0,
-      }),
-      createOpenCodeGoAdapter({
-        baseUrl,
-        model: "fixture-opencode-go",
-        timeoutMs: 10,
-        maxRetries: 0,
-      }),
-    ]);
+    );
 
     await withServer(
       createServer(createApp(createProductRouter(adapters))),
       async (productBaseUrl) => {
-        for (const provider of [
-          "openai",
-          "anthropic",
-          "gemini",
-          "mistral",
-          "opencode-go",
-        ] as const) {
+        for (const provider of adapters.providers) {
           upstreamProvider = provider;
           for (const mode of [
             "malformed",
@@ -1944,7 +1911,19 @@ test("keeps every provider's generated formats safe across transport failures", 
               assert.match(String(error.requestId), /.+/);
               assert.doesNotMatch(
                 response.body,
-                /private-provider-key|private request text|private-(?:openai|anthropic|gemini|mistral|opencode-go)-request|private malformed provider payload|private refusal details|private upstream detail|private generated text|rate_limit_exceeded|request_timeout/,
+                new RegExp(
+                  [
+                    "private-provider-key",
+                    "private request text",
+                    privateRequestText,
+                    "private malformed provider payload",
+                    "private refusal details",
+                    "private upstream detail",
+                    "private generated text",
+                    "rate_limit_exceeded",
+                    "request_timeout",
+                  ].join("|"),
+                ),
                 `${provider} ${mode} ${request.operation} must not expose upstream or request details`,
               );
             }

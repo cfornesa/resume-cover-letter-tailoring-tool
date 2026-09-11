@@ -2,11 +2,7 @@ import { Router, type IRouter } from "express";
 import healthRouter from "./health";
 import { createProductRouter } from "./product";
 import {
-  createAnthropicAdapter,
-  createGeminiAdapter,
-  createMistralAdapter,
-  createOpenAIAdapter,
-  createOpenCodeGoAdapter,
+  createConfiguredProviderAdapters,
   ProviderAdapterRegistry,
 } from "../adapters";
 import { createProviderFixtureRouter } from "./provider-fixture";
@@ -17,13 +13,7 @@ export function createApiRouter(): IRouter {
   router.use(healthRouter);
   router.use(
     createProductRouter(
-      new ProviderAdapterRegistry([
-        createOpenAIAdapter(),
-        createAnthropicAdapter(),
-        createGeminiAdapter(),
-        createMistralAdapter(),
-        createOpenCodeGoAdapter(),
-      ]),
+      new ProviderAdapterRegistry(createConfiguredProviderAdapters()),
     ),
   );
 

@@ -13,10 +13,52 @@ import {
   type Provider,
   type ProviderError,
 } from "@workspace/api-zod";
+import { providerError, restrictProviderError } from "./errors";
 import {
-  providerError,
-  restrictProviderError,
-} from "./errors";
+  AnthropicAdapter,
+  AnthropicTransport,
+  createAnthropicAdapter,
+  createAnthropicTransport,
+  type AnthropicAdapterOptions,
+  type AnthropicMessagesRequest,
+  type AnthropicTransportOptions,
+} from "./anthropic";
+import {
+  createGeminiAdapter,
+  createGeminiTransport,
+  GeminiAdapter,
+  GeminiTransport,
+  type GeminiAdapterOptions,
+  type GeminiGenerateRequest,
+  type GeminiTransportOptions,
+} from "./gemini";
+import {
+  createMistralAdapter,
+  createMistralTransport,
+  MistralAdapter,
+  MistralTransport,
+  type MistralAdapterOptions,
+  type MistralCompletionRequest,
+  type MistralTransportOptions,
+} from "./mistral";
+import {
+  createOpenAIAdapter,
+  createOpenAITransport,
+  OpenAIAdapter,
+  OpenAITransport,
+  type OpenAIAdapterOptions,
+  type OpenAICompletionRequest,
+  type OpenAITransportOptions,
+} from "./openai";
+import {
+  createOpenCodeGoAdapter,
+  createOpenCodeGoTransport,
+  OpenCodeGoAdapter,
+  OpenCodeGoTransport,
+  type OpenCodeGoAdapterOptions,
+  type OpenCodeGoCompletionRequest,
+  type OpenCodeGoTransportOptions,
+} from "./opencode-go";
 
 /**
  * A provider adapter is intentionally independent of HTTP and persistence.
@@ -40,6 +82,42 @@ export interface ProviderAdapters {
   checkAts(request: AtsCheckRequest): Promise<AtsCheckResponse>;
 }
 
+/**
+ * Keep the configured provider inventory beside the factory that registers it.
+ * Tests can derive their provider matrices from this inventory instead of
+ * silently becoming stale when a provider is added.
+ */
+export const CONFIGURED_PROVIDERS = [
+  "openai",
+  "anthropic",
+  "gemini",
+  "mistral",
+  "opencode-go",
+] as const satisfies readonly Provider[];
+
+export type ConfiguredProvider = (typeof CONFIGURED_PROVIDERS)[number];
+
+export type ConfiguredProviderAdapterOptions = {
+  baseUrl?: string;
+  model?: string;
+  timeoutMs?: number;
+  maxRetries?: number;
+  fetch?: typeof fetch;
+  sleep?: (milliseconds: number) => Promise<void>;
+};
+
+export function createConfiguredProviderAdapters(
+  options: ConfiguredProviderAdapterOptions = {},
+): ProviderAdapter[] {
+  return [
+    createOpenAIAdapter(options),
+    createAnthropicAdapter(options),
+    createGeminiAdapter(options),
+    createMistralAdapter(options),
+    createOpenCodeGoAdapter(options),
+  ];
+}
+
 export class ProviderAdapterRegistry implements ProviderAdapters {
   private readonly adapters = new Map<Provider, ProviderAdapter>();
 
@@ -58,6 +136,10 @@ export class ProviderAdapterRegistry implements ProviderAdapters {
       throw providerError(provider, "configuration_error", false);
     }
     return adapter;
+  }
+
+  get providers(): readonly Provider[] {
+    return [...this.adapters.keys()];
   }
 
   async parseJobDescription(
@@ -153,7 +235,7 @@ export {
   type OpenAIAdapterOptions,
   type OpenAICompletionRequest,
   type OpenAITransportOptions,
-} from "./openai";
+};
 export { providerError, restrictProviderError } from "./errors";
 export {
   createProviderFixtureAdapter,
@@ -167,7 +249,7 @@ export {
   type AnthropicAdapterOptions,
   type AnthropicMessagesRequest,
   type AnthropicTransportOptions,
-} from "./anthropic";
+};
 export {
   createGeminiAdapter,
   createGeminiTransport,
@@ -176,7 +258,7 @@ export {
   type GeminiAdapterOptions,
   type GeminiGenerateRequest,
   type GeminiTransportOptions,
-} from "./gemini";
+};
 export {
   createMistralAdapter,
   createMistralTransport,
@@ -185,7 +267,7 @@ export {
   type MistralAdapterOptions,
   type MistralCompletionRequest,
   type MistralTransportOptions,
-} from "./mistral";
+};
 export {
   createOpenCodeGoAdapter,
   createOpenCodeGoTransport,
@@ -194,4 +276,4 @@ export {
   type OpenCodeGoAdapterOptions,
   type OpenCodeGoCompletionRequest,
   type OpenCodeGoTransportOptions,
-} from "./opencode-go";
+};

@@ -1,11 +1,9 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import {
-  createAnthropicAdapter,
-  createGeminiAdapter,
   createDeterministicTestAdapter,
-  createMistralAdapter,
-  createOpenCodeGoAdapter,
+  CONFIGURED_PROVIDERS,
+  createConfiguredProviderAdapters,
   ProviderAdapterRegistry,
   providerError,
 } from "./index";
@@ -125,21 +123,12 @@ test("provider errors are canonical and do not retain upstream text", () => {
 });
 
 test("registers every documented provider behind the shared adapter interface", () => {
-  const registry = new ProviderAdapterRegistry([
-    createDeterministicTestAdapter("openai"),
-    createAnthropicAdapter(),
-    createGeminiAdapter(),
-    createMistralAdapter(),
-    createOpenCodeGoAdapter(),
-  ]);
+  const registry = new ProviderAdapterRegistry(
+    createConfiguredProviderAdapters(),
+  );
 
-  for (const provider of [
-    "openai",
-    "anthropic",
-    "gemini",
-    "mistral",
-    "opencode-go",
-  ] as const) {
+  for (const provider of CONFIGURED_PROVIDERS) {
     assert.equal(registry.get(provider).provider, provider);
   }
+  assert.deepEqual(registry.providers, CONFIGURED_PROVIDERS);
 });
