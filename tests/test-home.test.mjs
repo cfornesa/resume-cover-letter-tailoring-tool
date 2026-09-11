@@ -9410,10 +9410,24 @@ test("searches mounted saved-library labels, source text, and legacy records", a
       (await visibleRecordIds("resume")).length <= 50,
       "clearing a large archive search must keep resume rendering bounded",
     );
-    await navigateToNextPage("resumes");
+    await setSelectValue(
+      client,
+      sessionId,
+      "select-resumes-page",
+      "1",
+    );
     assert.ok(
       (await visibleRecordIds("resume")).length <= 50,
-      "resume pagination must keep the next page bounded",
+      "resume page jumps must keep rendering bounded",
+    );
+    assert.equal(
+      await evaluate(
+        client,
+        sessionId,
+        `document.querySelector('[data-testid="select-resumes-page"]')?.value`,
+      ),
+      "1",
+      "the resume page selector must reflect the direct page jump",
     );
     assert.equal(
       await evaluate(
@@ -9423,6 +9437,16 @@ test("searches mounted saved-library labels, source text, and legacy records", a
       ),
       false,
       "the final resume page must offer navigation back through the archive",
+    );
+    await setSelectValue(
+      client,
+      sessionId,
+      "select-resumes-page",
+      "0",
+    );
+    assert.ok(
+      (await visibleRecordIds("resume")).includes(archive.firstResumeId),
+      "the resume page selector must return to the first page",
     );
 
     await clickTestId(client, sessionId, "library-tab-jobs");
@@ -9494,10 +9518,24 @@ test("searches mounted saved-library labels, source text, and legacy records", a
       (await visibleRecordIds("job")).length <= 50,
       "clearing a large archive search must keep job rendering bounded",
     );
-    await navigateToNextPage("jobs");
+    await setSelectValue(
+      client,
+      sessionId,
+      "select-jobs-page",
+      "1",
+    );
     assert.ok(
       (await visibleRecordIds("job")).length <= 50,
-      "job pagination must keep the next page bounded",
+      "job page jumps must keep rendering bounded",
+    );
+    assert.equal(
+      await evaluate(
+        client,
+        sessionId,
+        `document.querySelector('[data-testid="select-jobs-page"]')?.value`,
+      ),
+      "1",
+      "the job page selector must reflect the direct page jump",
     );
     assert.equal(
       await evaluate(
@@ -9507,6 +9545,16 @@ test("searches mounted saved-library labels, source text, and legacy records", a
       ),
       false,
       "the final job page must offer navigation back through the archive",
+    );
+    await setSelectValue(
+      client,
+      sessionId,
+      "select-jobs-page",
+      "0",
+    );
+    assert.ok(
+      (await visibleRecordIds("job")).includes(archive.firstJobId),
+      "the job page selector must return to the first page",
     );
 
     await clickTestId(client, sessionId, "library-tab-generations");

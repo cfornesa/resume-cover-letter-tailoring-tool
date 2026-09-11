@@ -770,12 +770,29 @@ function LibraryPagination({
         >
           Previous
         </button>
-        <span
-          data-testid={`status-${tab}-page`}
-          className="min-w-20 text-center text-xs font-semibold text-muted-foreground"
-        >
-          Page {page + 1} of {pageCount}
-        </span>
+        <label className="flex items-center gap-2 text-xs font-semibold text-muted-foreground">
+          <span>Page</span>
+          <select
+            data-testid={`select-${tab}-page`}
+            aria-label={`Select ${label} page`}
+            value={page}
+            onChange={(event) => onPageChange(Number(event.target.value))}
+            className="library-input h-9 min-w-16 px-2 py-1 text-xs"
+          >
+            {Array.from({ length: pageCount }, (_, pageIndex) => (
+              <option key={pageIndex} value={pageIndex}>
+                {pageIndex + 1}
+              </option>
+            ))}
+          </select>
+          <span>of {pageCount}</span>
+          <span
+            data-testid={`status-${tab}-page`}
+            className="sr-only"
+          >
+            Page {page + 1} of {pageCount}
+          </span>
+        </label>
         <button
           type="button"
           data-testid={`button-next-${tab}-page`}
