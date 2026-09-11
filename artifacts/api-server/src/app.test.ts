@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { createServer, type IncomingMessage, type Server } from "node:http";
 import test from "node:test";
 import { PassThrough } from "node:stream";
+import { GenerationTypeSchema } from "@workspace/api-zod";
 import { Router } from "express";
 import pino from "pino";
 import { createApp } from "./app";
@@ -990,13 +991,82 @@ test("rejects malformed generation profiles before reaching every provider", asy
   assert.deepEqual(providerCalls, []);
 });
 
-test("maps generation provider failures to safe retryable statuses", async () => {
+const generatedContentTypes = GenerationTypeSchema.options;
+
+const generationFailureCases = [
+  {
+    code: "malformed_response" as const,
+    status: 502,
+    safeCode: "provider_error",
+    message: "The provider returned an invalid response.",
+  },
+  {
+    code: "refused" as const,
+    status: 502,
+    safeCode: "provider_error",
+    message: "The provider refused the request.",
+  },
+  {
+    code: "timeout" as const,
+    status: 504,
+    safeCode: "provider_error",
+    message: "The provider request timed out.",
+  },
+  {
+    code: "rate_limited" as const,
+    status: 429,
+    safeCode: "provider_error",
+    message: "The provider is rate limited.",
+  },
+  {
+    code: "upstream_error" as const,
+    status: 502,
+    safeCode: "provider_error",
+    message: "The provider request failed.",
+  },
+] as const;
+
+test("keeps every generated content type's provider failures safe and normalized", async () => {
+  const privateValues = {
+    prompt: "private-generation-prompt",
+    generatedText: "private-generated-text",
+    providerPayload: "private-provider-payload",
+    credential: "private-generation-credential",
+  };
+  const parsedJD = {
+    requiredKeywords: ["TypeScript"],
+    preferredKeywords: [],
+    industry: "Technology",
+    seniorityLevel: "Senior",
+  };
+  const profile = {
+    id: "profile-generation-failures",
+    name: "Private Candidate",
+    skills: ["TypeScript"],
+    workHistory: [],
+    achievements: [],
+    education: [],
+    createdAt: "2026-09-05T12:00:00.000Z",
+    updatedAt: "2026-09-05T12:00:00.000Z",
+  };
+  let failureCode: (typeof generationFailureCases)[number]["code"] =
+    generationFailureCases[0].code;
   const baseAdapter = createDeterministicTestAdapter("openai");
   const registry = new ProviderAdapterRegistry([
     {
       ...baseAdapter,
-      generate() {
-        throw providerError("openai", "timeout", true);
+      generate(request) {
+        if (failureCode === "malformed_response") {
+          return {
+            invalidResponse: privateValues.generatedText,
+            providerPayload: privateValues.providerPayload,
+          };
+        }
+
+        throw {
+          ...providerError("openai", failureCode, true),
+          message: privateValues.providerPayload,
+        };
       },
     },
   ]);
@@ -1004,55 +1074,47 @@ test("maps generation provider failures to safe retryable statuses", async () =>
   await withServer(
     createServer(createApp(createProductRouter(registry))),
     async (baseUrl) => {
-      const parsedJD = {
-        requiredKeywords: ["TypeScript"],
-        preferredKeywords: [],
-        industry: "Technology",
-        seniorityLevel: "Senior",
-      };
-      const requests = [
-        {
-          type: "resume",
-          profile: {
-            id: "profile-1",
-            name: "Alex Candidate",
-            skills: [],
-            workHistory: [],
-            achievements: [],
-            education: [],
-            createdAt: "2026-09-05T12:00:00.000Z",
-            updatedAt: "2026-09-05T12:00:00.000Z",
-          },
-          resumeText: "Candidate resume source material.",
+      for (const type of generatedContentTypes) {
+        const request = {
+          type,
+          ...(type === "resume" ? { profile } : {}),
+          resumeText: privateValues.prompt,
           parsedJD,
           provider: "openai",
-          apiKey: "secret-request-credential",
-        },
-        {
-          type: "coverLetter",
-          resumeText: "Private cover-letter resume source material.",
-          parsedJD,
-          provider: "openai",
-          apiKey: "secret-request-credential",
-          options: { format: "markdown" },
-        },
-      ];
+          apiKey: privateValues.credential,
+          options: { format: "markdown" as const },
+        };
 
-      for (const request of requests) {
-        const response = await post(
-          baseUrl,
-          "/api/generate",
-          JSON.stringify(request),
-        );
-        assert.equal(response.status, 504);
-        assert.deepEqual(
-          JSON.parse(response.body).error.code,
-          "provider_error",
-        );
-        assert.doesNotMatch(
-          response.body,
-          /secret-request-credential|Private cover-letter resume source material/,
-        );
+        for (const failure of generationFailureCases) {
+          failureCode = failure.code;
+          const requestId = `generation-${type}-${failure.code}`;
+          const response = await post(
+            baseUrl,
+            "/api/generate",
+            JSON.stringify(request),
+            { "x-request-id": requestId },
+          );
+
+          assert.equal(
+            response.status,
+            failure.status,
+            `${type} ${failure.code} should keep its documented status`,
+          );
+          assert.deepEqual(JSON.parse(response.body), {
+            error: {
+              code: failure.safeCode,
+              message: failure.message,
+              requestId,
+            },
+          });
+          for (const privateValue of Object.values(privateValues)) {
+            assert.equal(
+              response.body.includes(privateValue),
+              false,
+              `${type} ${failure.code} must not expose private generation or provider data`,
+            );
+          }
+        }
       }
     },
   );
