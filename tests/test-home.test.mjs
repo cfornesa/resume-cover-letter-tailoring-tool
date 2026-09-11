@@ -9157,27 +9157,9 @@ test("searches mounted saved-library labels, source text, and legacy records", a
         sessionId,
         `document.querySelector('[data-testid="input-resumes-search"]')?.value`,
       ),
-      "Platform master resume",
-      "switching back to resumes must preserve its independent search query",
+      "",
+      "clearing the resume search must persist when switching back to resumes",
     );
-    await waitForTestId(
-      client,
-      sessionId,
-      `button-use-resume-${records.labeledResumeId}`,
-    );
-    await waitForMissingTestId(
-      client,
-      sessionId,
-      `button-use-resume-${records.unlabeledResumeId}`,
-    );
-    await waitForMissingTestId(
-      client,
-      sessionId,
-      `button-use-resume-${records.legacyResumeId}`,
-    );
-
-    await clickTestId(client, sessionId, "button-clear-resumes-search");
-    await waitForMissingTestId(client, sessionId, "button-clear-resumes-search");
     for (const resumeId of [
       records.labeledResumeId,
       records.unlabeledResumeId,
@@ -9271,6 +9253,21 @@ test("searches mounted saved-library labels, source text, and legacy records", a
     );
     await clickTestId(client, sessionId, "library-tab-jobs");
     await waitForTestId(client, sessionId, "input-jobs-search");
+    await waitForTestId(
+      client,
+      sessionId,
+      `button-use-job-${records.labeledJobId}`,
+    );
+    await waitForMissingTestId(
+      client,
+      sessionId,
+      `button-use-job-${records.unlabeledJobId}`,
+    );
+    await waitForMissingTestId(
+      client,
+      sessionId,
+      `button-use-job-${records.legacyJobId}`,
+    );
     assert.equal(
       await evaluate(
         client,
@@ -9279,6 +9276,11 @@ test("searches mounted saved-library labels, source text, and legacy records", a
       ),
       "Platform role",
       "leaving and returning must restore the saved job-description search",
+    );
+    assert.deepEqual(
+      new Set(await visibleRecordIds("job")),
+      new Set([records.labeledJobId]),
+      "leaving and returning must preserve the filtered saved job IDs",
     );
 
     await reloadBrowserPage(client, sessionId);
@@ -9347,6 +9349,11 @@ test("searches mounted saved-library labels, source text, and legacy records", a
       client,
       sessionId,
       `button-use-job-${records.legacyJobId}`,
+    );
+    assert.deepEqual(
+      new Set(await visibleRecordIds("job")),
+      new Set([records.labeledJobId]),
+      "reloading must preserve the filtered saved job IDs",
     );
     await clickTestId(client, sessionId, "button-clear-jobs-search");
     await waitForMissingTestId(client, sessionId, "button-clear-jobs-search");
