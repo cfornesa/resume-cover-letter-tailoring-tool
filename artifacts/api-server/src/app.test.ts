@@ -650,14 +650,23 @@ test("forwards null and omitted generation profiles as explicit null to every pr
         );
       }
 
+      const prompt = JSON.parse(promptText) as Record<string, unknown>;
       normalizedPrompts.push({
         provider: provider ?? "unknown",
-        prompt: JSON.parse(promptText) as Record<string, unknown>,
+        prompt,
       });
 
+      const generatedType =
+        (prompt.schema as { type?: unknown } | undefined)?.type ===
+        "coverLetter"
+          ? "coverLetter"
+          : "resume";
       const content = JSON.stringify({
-        type: "resume",
-        content: "Fixture tailored resume.",
+        type: generatedType,
+        content:
+          generatedType === "coverLetter"
+            ? "Fixture tailored cover letter."
+            : "Fixture tailored resume.",
       });
       response.statusCode = 200;
       response.setHeader("content-type", "application/json");
@@ -781,12 +790,52 @@ test("forwards null and omitted generation profiles as explicit null to every pr
             assert.equal(prompt?.prompt.profile, null);
           }
         }
+
+        for (const provider of providers) {
+          for (const profileField of ["null", "omitted"] as const) {
+            const body = {
+              type: "coverLetter",
+              ...(profileField === "null" ? { profile: null } : {}),
+              resumeText: "Candidate resume source material.",
+              parsedJD,
+              provider: provider.name,
+              apiKey: "private-provider-key",
+              options: { format: "markdown" },
+            };
+            const response = await post(
+              productBaseUrl,
+              "/api/generate",
+              JSON.stringify(body),
+            );
+
+            assert.equal(
+              response.status,
+              200,
+              `${provider.name} should accept a ${profileField} profile for cover-letter generation`,
+            );
+            assert.deepEqual(JSON.parse(response.body), {
+              type: "coverLetter",
+              content: "Fixture tailored cover letter.",
+            });
+
+            const prompt = normalizedPrompts.at(-1);
+            assert.equal(prompt?.provider, provider.name);
+            assert.deepEqual(prompt?.prompt, {
+              task: "Write a tailored cover letter.",
+              schema: { type: "coverLetter", content: "string" },
+              profile: null,
+              resumeText: "Candidate resume source material.",
+              parsedJobDescription: parsedJD,
+              options: { format: "markdown" },
+            });
+          }
+        }
       },
     );
   });
 
   assert.deepEqual(
-    normalizedPrompts.map(({ provider, prompt }) => ({
+    normalizedPrompts.slice(0, 10).map(({ provider, prompt }) => ({
       provider,
       profile: prompt.profile,
     })),
@@ -801,6 +850,26 @@ test("forwards null and omitted generation profiles as explicit null to every pr
       { provider: "mistral", profile: null },
       { provider: "opencode-go", profile: null },
       { provider: "opencode-go", profile: null },
+    ],
+  );
+
+  assert.deepEqual(
+    normalizedPrompts.slice(10).map(({ provider, prompt }) => ({
+      provider,
+      type: (prompt.schema as { type?: unknown } | undefined)?.type,
+      profile: prompt.profile,
+    })),
+    [
+      { provider: "openai", type: "coverLetter", profile: null },
+      { provider: "openai", type: "coverLetter", profile: null },
+      { provider: "anthropic", type: "coverLetter", profile: null },
+      { provider: "anthropic", type: "coverLetter", profile: null },
+      { provider: "gemini", type: "coverLetter", profile: null },
+      { provider: "gemini", type: "coverLetter", profile: null },
+      { provider: "mistral", type: "coverLetter", profile: null },
+      { provider: "mistral", type: "coverLetter", profile: null },
+      { provider: "opencode-go", type: "coverLetter", profile: null },
+      { provider: "opencode-go", type: "coverLetter", profile: null },
     ],
   );
 });
