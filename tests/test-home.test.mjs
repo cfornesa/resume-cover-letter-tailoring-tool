@@ -8196,7 +8196,7 @@ test("keeps an unassigned resume after Persona deletion and lets the library rea
   }
 });
 
-test("filters saved resumes by Persona assignment and remembers the choice", async () => {
+test("filters saved resumes by Persona assignment and remembers combined choices", async () => {
   const appPort = await getFreePort();
   const appProcess = spawn(
     "pnpm",
@@ -8331,6 +8331,64 @@ test("filters saved resumes by Persona assignment and remembers the choice", asy
       ),
       "assigned",
       "searching must preserve the assigned Persona filter",
+    );
+
+    await clickTestId(client, sessionId, "link-back-workspace");
+    await waitForTestId(client, sessionId, "select-active-profile");
+    await clickTestId(client, sessionId, "link-library");
+    await waitForTestId(client, sessionId, "button-new-profile");
+    await clickTestId(client, sessionId, "library-tab-resumes");
+    await waitForTestId(client, sessionId, "select-resume-filter");
+    await waitForTestId(client, sessionId, "input-resumes-search");
+    await waitForTestId(
+      client,
+      sessionId,
+      `button-use-resume-${records.assignedId}`,
+    );
+    await waitForMissingTestId(
+      client,
+      sessionId,
+      `button-use-resume-${records.unassignedId}`,
+    );
+    assert.deepEqual(
+      await evaluate(
+        client,
+        sessionId,
+        `({
+          filter: document.querySelector('[data-testid="select-resume-filter"]')?.value,
+          search: document.querySelector('[data-testid="input-resumes-search"]')?.value,
+        })`,
+      ),
+      { filter: "assigned", search: "platform role" },
+      "returning to the library must preserve the Persona filter and source-text search together",
+    );
+
+    await reloadBrowserPage(client, sessionId);
+    await waitForTestId(client, sessionId, "button-new-profile");
+    await clickTestId(client, sessionId, "library-tab-resumes");
+    await waitForTestId(client, sessionId, "select-resume-filter");
+    await waitForTestId(client, sessionId, "input-resumes-search");
+    await waitForTestId(
+      client,
+      sessionId,
+      `button-use-resume-${records.assignedId}`,
+    );
+    await waitForMissingTestId(
+      client,
+      sessionId,
+      `button-use-resume-${records.unassignedId}`,
+    );
+    assert.deepEqual(
+      await evaluate(
+        client,
+        sessionId,
+        `({
+          filter: document.querySelector('[data-testid="select-resume-filter"]')?.value,
+          search: document.querySelector('[data-testid="input-resumes-search"]')?.value,
+        })`,
+      ),
+      { filter: "assigned", search: "platform role" },
+      "reloading the library must preserve the Persona filter and source-text search together",
     );
 
     await clickTestId(client, sessionId, "button-clear-resumes-search");
