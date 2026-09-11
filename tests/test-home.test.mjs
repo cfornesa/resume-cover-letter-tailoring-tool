@@ -12994,6 +12994,26 @@ test("runs provider flows through the local fixture route without credentials", 
       "job-description-feedback",
       "parsed and saved",
     );
+    for (const { mode, message } of fixtureFailureModes) {
+      await setSelectValue(
+        client,
+        sessionId,
+        "select-provider-fixture-mode",
+        mode,
+      );
+      await clickTestId(client, sessionId, "button-parse-job-description");
+      await assertSafeFixtureFailure({
+        feedbackTestId: "job-description-feedback",
+        actionTestId: "button-parse-job-description",
+        expectedMessage: message,
+        expectedAction: "Parse again",
+      });
+      assert.deepEqual(
+        await readTextareas(client, sessionId),
+        sourceTextareas,
+        `parse ${mode} should keep the source inputs available`,
+      );
+    }
 
     for (const type of ["resume", "coverLetter"]) {
       await setSelectValue(
@@ -13150,34 +13170,6 @@ test("runs provider flows through the local fixture route without credentials", 
         "87",
       );
     }
-
-    await setSelectValue(
-      client,
-      sessionId,
-      "select-provider-fixture-mode",
-      "retryable-error",
-    );
-    await clickTestId(client, sessionId, "button-parse-job-description");
-    await assertSafeFixtureFailure({
-      feedbackTestId: "job-description-feedback",
-      actionTestId: "button-parse-job-description",
-      expectedMessage: "The provider request failed.",
-      expectedAction: "Parse again",
-    });
-
-    await setSelectValue(
-      client,
-      sessionId,
-      "select-provider-fixture-mode",
-      "malformed-response",
-    );
-    await clickTestId(client, sessionId, "button-parse-job-description");
-    await assertSafeFixtureFailure({
-      feedbackTestId: "job-description-feedback",
-      actionTestId: "button-parse-job-description",
-      expectedMessage: "The provider returned an invalid response.",
-      expectedAction: "Parse again",
-    });
 
     await setSelectValue(
       client,
