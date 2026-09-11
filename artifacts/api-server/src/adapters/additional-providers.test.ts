@@ -200,6 +200,15 @@ function coverLetterRequest(provider: (typeof cases)[number]["provider"]) {
   };
 }
 
+function generationRequest(
+  provider: (typeof cases)[number]["provider"],
+  type: "resume" | "coverLetter",
+) {
+  return type === "resume"
+    ? generateRequest(provider)
+    : coverLetterRequest(provider);
+}
+
 function atsRequest(provider: (typeof cases)[number]["provider"]) {
   return {
     generatedContent: "A tailored resume",
@@ -369,32 +378,8 @@ for (const providerCase of cases) {
       },
     );
 
-    const malformedCoverLetter = providerCase.createAdapter(() =>
-      providerResponse(providerCase.provider, "not-json private response"),
-    );
-    await assert.rejects(
-      async () => {
-        await malformedCoverLetter.generate(
-          coverLetterRequest(providerCase.provider),
-        );
-      },
-      (error: unknown) => {
-        assert.deepEqual(error, {
-          code: "malformed_response",
-          message: "The provider returned an invalid response.",
-          provider: providerCase.provider,
-          retryable: false,
-        });
-        assert.doesNotMatch(
-          JSON.stringify(error),
-          /private-provider-key|private response/,
-        );
-        return true;
-      },
-    );
-
-    const coverLetterRefusal = providerCase.refusal.clone();
-    const refused = providerCase.createAdapter(() => providerCase.refusal);
+    const refusalTemplate = providerCase.refusal.clone();
+    const refused = providerCase.createAdapter(() => refusalTemplate.clone());
     await assert.rejects(
       async () => {
         await refused.parseJobDescription(parseRequest(providerCase.provider));
@@ -410,29 +395,58 @@ for (const providerCase of cases) {
       },
     );
 
-    const refusedCoverLetter = providerCase.createAdapter(
-      () => coverLetterRefusal,
-    );
-    await assert.rejects(
-      async () => {
-        await refusedCoverLetter.generate(
-          coverLetterRequest(providerCase.provider),
-        );
-      },
-      (error: unknown) => {
-        assert.deepEqual(error, {
-          code: "refused",
-          message: "The provider refused the request.",
-          provider: providerCase.provider,
-          retryable: false,
-        });
-        assert.doesNotMatch(
-          JSON.stringify(error),
-          /private-provider-key|private refusal/,
-        );
-        return true;
-      },
-    );
+    for (const type of ["resume", "coverLetter"] as const) {
+      const malformedGeneration = providerCase.createAdapter(() =>
+        providerResponse(
+          providerCase.provider,
+          "not-json private response private generated text",
+        ),
+      );
+      await assert.rejects(
+        async () => {
+          await malformedGeneration.generate(
+            generationRequest(providerCase.provider, type),
+          );
+        },
+        (error: unknown) => {
+          assert.deepEqual(error, {
+            code: "malformed_response",
+            message: "The provider returned an invalid response.",
+            provider: providerCase.provider,
+            retryable: false,
+          });
+          assert.doesNotMatch(
+            JSON.stringify(error),
+            /private-provider-key|private response|private generated text/,
+          );
+          return true;
+        },
+      );
+
+      const refusedGeneration = providerCase.createAdapter(() =>
+        refusalTemplate.clone(),
+      );
+      await assert.rejects(
+        async () => {
+          await refusedGeneration.generate(
+            generationRequest(providerCase.provider, type),
+          );
+        },
+        (error: unknown) => {
+          assert.deepEqual(error, {
+            code: "refused",
+            message: "The provider refused the request.",
+            provider: providerCase.provider,
+            retryable: false,
+          });
+          assert.doesNotMatch(
+            JSON.stringify(error),
+            /private-provider-key|private refusal/,
+          );
+          return true;
+        },
+      );
+    }
   });
 
   test(`${providerCase.provider} maps auth, timeout, rate-limit, and upstream failures`, async () => {
@@ -480,61 +494,71 @@ for (const providerCase of cases) {
     );
   });
 
-  test(`${providerCase.provider} maps retryable cover-letter failures safely`, async () => {
-    for (const [status, code, message] of [
-      [429, "rate_limited", "The provider is rate limited."],
-      [500, "upstream_error", "The provider request failed."],
-    ] as const) {
-      const adapter = providerCase.createAdapter(() =>
-        providerResponse(providerCase.provider, "private response body", status),
+  test(`${providerCase.provider} keeps every generated format private across retryable failures`, async () => {
+    for (const type of ["resume", "coverLetter"] as const) {
+      for (const [status, code, message] of [
+        [429, "rate_limited", "The provider is rate limited."],
+        [500, "upstream_error", "The provider request failed."],
+      ] as const) {
+        const adapter = providerCase.createAdapter(() =>
+          providerResponse(
+            providerCase.provider,
+            "private response body with private generated text",
+            status,
+          ),
+        );
+        await assert.rejects(
+          async () => {
+            await adapter.generate(
+              generationRequest(providerCase.provider, type),
+            );
+          },
+          (error: unknown) => {
+            assert.deepEqual(error, {
+              code,
+              message,
+              provider: providerCase.provider,
+              retryable: true,
+            });
+            assert.doesNotMatch(
+              JSON.stringify(error),
+              /private-provider-key|private response body|private generated text|private_upstream_detail/,
+            );
+            return true;
+          },
+        );
+      }
+
+      const timeoutAdapter = providerCase.createAdapter(
+        () =>
+          new Promise<Response>((_resolve, reject) => {
+            const error = new Error("private timeout detail");
+            error.name = "AbortError";
+            setTimeout(() => reject(error), 10);
+          }),
+        1,
       );
       await assert.rejects(
         async () => {
-          await adapter.generate(coverLetterRequest(providerCase.provider));
+          await timeoutAdapter.generate(
+            generationRequest(providerCase.provider, type),
+          );
         },
         (error: unknown) => {
           assert.deepEqual(error, {
-            code,
-            message,
+            code: "timeout",
+            message: "The provider request timed out.",
             provider: providerCase.provider,
             retryable: true,
           });
           assert.doesNotMatch(
             JSON.stringify(error),
-            /private-provider-key|private response body|private_upstream_detail/,
+            /private-provider-key|private timeout detail/,
           );
           return true;
         },
       );
     }
-
-    const timeoutAdapter = providerCase.createAdapter(
-      () =>
-        new Promise<Response>((_resolve, reject) => {
-          const error = new Error("private timeout detail");
-          error.name = "AbortError";
-          setTimeout(() => reject(error), 10);
-        }),
-      1,
-    );
-    await assert.rejects(
-      async () => {
-        await timeoutAdapter.generate(coverLetterRequest(providerCase.provider));
-      },
-      (error: unknown) => {
-        assert.deepEqual(error, {
-          code: "timeout",
-          message: "The provider request timed out.",
-          provider: providerCase.provider,
-          retryable: true,
-        });
-        assert.doesNotMatch(
-          JSON.stringify(error),
-          /private-provider-key|private timeout detail/,
-        );
-        return true;
-      },
-    );
   });
 }
 

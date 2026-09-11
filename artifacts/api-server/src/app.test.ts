@@ -1550,36 +1550,129 @@ test("keeps every direct multilingual provider failure private and normalized ac
   );
 });
 
-test("maps timeout and rate-limit responses safely for every provider adapter", async () => {
+test("keeps every provider's generated formats safe across transport failures", async () => {
   const upstreamRequests: Array<{ mode: string; body: string }> = [];
-  let upstreamMode: "timeout" | "rate-limited" = "rate-limited";
+  let upstreamMode:
+    | "malformed"
+    | "refused"
+    | "timeout"
+    | "rate-limited"
+    | "upstream" = "rate-limited";
+  let upstreamProvider:
+    | "openai"
+    | "anthropic"
+    | "gemini"
+    | "mistral"
+    | "opencode-go" = "openai";
   const upstreamServer = createServer((request, response) => {
     const chunks: Buffer[] = [];
     request.on("data", (chunk: Buffer) => chunks.push(chunk));
     request.on("end", () => {
+      const responseMode = upstreamMode;
+      const responseProvider = upstreamProvider;
       upstreamRequests.push({
-        mode: upstreamMode,
+        mode: responseMode,
         body: Buffer.concat(chunks).toString("utf8"),
       });
 
       const sendResponse = () => {
-        response.statusCode = upstreamMode === "timeout" ? 504 : 429;
+        const upstreamMode = responseMode;
+        const upstreamProvider = responseProvider;
+        response.statusCode =
+          upstreamMode === "timeout"
+            ? 504
+            : upstreamMode === "rate-limited"
+              ? 429
+              : upstreamMode === "malformed" || upstreamMode === "refused"
+                ? 200
+                : 500;
         response.setHeader("content-type", "application/json");
-        response.end(
-          JSON.stringify({
-            error: {
-              message:
-                "private upstream detail with private-provider-key and private request text",
-              code:
-                upstreamMode === "timeout"
-                  ? "request_timeout"
-                  : "rate_limit_exceeded",
-            },
-          }),
-        );
+        if (upstreamMode === "malformed") {
+          response.end(
+            JSON.stringify(
+              upstreamProvider === "anthropic"
+                ? {
+                    content: [
+                      {
+                        type: "text",
+                        text: "not-json private malformed provider payload private generated text",
+                      },
+                    ],
+                    stop_reason: "end_turn",
+                  }
+                : upstreamProvider === "gemini"
+                  ? {
+                      candidates: [
+                        {
+                          content: {
+                            parts: [
+                              {
+                                text: "not-json private malformed provider payload private generated text",
+                              },
+                            ],
+                          },
+                          finishReason: "STOP",
+                        },
+                      ],
+                    }
+                  : {
+                      choices: [
+                        {
+                          message: {
+                            role: "assistant",
+                            content: "not-json private malformed provider payload private generated text",
+                          },
+                        },
+                      ],
+                    },
+            ),
+          );
+        } else if (upstreamMode === "refused") {
+          response.end(
+            JSON.stringify(
+              upstreamProvider === "anthropic"
+                ? {
+                    content: [
+                      {
+                        type: "refusal",
+                        text: "private refusal details private generated text",
+                      },
+                    ],
+                    stop_reason: "refusal",
+                  }
+                : upstreamProvider === "gemini"
+                  ? { promptFeedback: { blockReason: "SAFETY" } }
+                  : {
+                      choices: [
+                        {
+                          message: {
+                            refusal: "private refusal details private generated text",
+                            content: null,
+                          },
+                        },
+                      ],
+                    },
+            ),
+          );
+        } else {
+          response.end(
+            JSON.stringify({
+              error: {
+                message:
+                  "private upstream detail with private-provider-key and private request text private generated text",
+                code:
+                  upstreamMode === "timeout"
+                    ? "request_timeout"
+                    : upstreamMode === "rate-limited"
+                      ? "rate_limit_exceeded"
+                      : "internal_failure",
+              },
+            }),
+          );
+        }
       };
 
-      if (upstreamMode === "timeout") {
+      if (responseMode === "timeout") {
         setTimeout(sendResponse, 50);
       } else {
         sendResponse();
@@ -1632,14 +1725,38 @@ test("maps timeout and rate-limit responses safely for every provider adapter", 
           "mistral",
           "opencode-go",
         ] as const) {
-          for (const mode of ["timeout", "rate-limited"] as const) {
+          upstreamProvider = provider;
+          for (const mode of [
+            "malformed",
+            "refused",
+            "timeout",
+            "rate-limited",
+            "upstream",
+          ] as const) {
             upstreamMode = mode;
             const privateRequestText = `private-${provider}-request`;
             const requests = [
               {
-                operation: "parse-jd",
+                operation: "resume",
                 body: {
-                  jdText: privateRequestText,
+                  type: "resume",
+                  profile: {
+                    id: `profile-${provider}`,
+                    name: "Private Candidate",
+                    skills: ["TypeScript"],
+                    workHistory: [],
+                    achievements: [],
+                    education: [],
+                    createdAt: "2026-09-05T12:00:00.000Z",
+                    updatedAt: "2026-09-05T12:00:00.000Z",
+                  },
+                  resumeText: privateRequestText,
+                  parsedJD: {
+                    requiredKeywords: ["TypeScript"],
+                    preferredKeywords: [],
+                    industry: "Technology",
+                    seniorityLevel: "Senior",
+                  },
                   provider,
                   apiKey: "private-provider-key",
                   baseUrl,
@@ -1647,7 +1764,7 @@ test("maps timeout and rate-limit responses safely for every provider adapter", 
                 },
               },
               {
-                operation: "generate-cover-letter",
+                operation: "coverLetter",
                 body: {
                   type: "coverLetter",
                   resumeText: privateRequestText,
@@ -1669,29 +1786,47 @@ test("maps timeout and rate-limit responses safely for every provider adapter", 
             for (const request of requests) {
               const response = await post(
                 productBaseUrl,
-                request.operation === "parse-jd"
-                  ? "/api/parse-jd"
-                  : "/api/generate",
+                "/api/generate",
                 JSON.stringify(request.body),
               );
 
+              const expectedFailure =
+                mode === "malformed"
+                  ? {
+                      status: 502,
+                      message: "The provider returned an invalid response.",
+                    }
+                  : mode === "refused"
+                    ? {
+                        status: 502,
+                        message: "The provider refused the request.",
+                      }
+                    : mode === "timeout"
+                      ? {
+                          status: 504,
+                          message: "The provider request timed out.",
+                        }
+                      : mode === "rate-limited"
+                        ? {
+                            status: 429,
+                            message: "The provider is rate limited.",
+                          }
+                        : {
+                            status: 502,
+                            message: "The provider request failed.",
+                          };
               assert.equal(
                 response.status,
-                mode === "timeout" ? 504 : 429,
+                expectedFailure.status,
                 `${provider} ${mode} ${request.operation} should map to the documented HTTP status`,
               );
               const error = JSON.parse(response.body).error;
               assert.equal(error.code, "provider_error");
-              assert.equal(
-                error.message,
-                mode === "timeout"
-                  ? "The provider request timed out."
-                  : "The provider is rate limited.",
-              );
+              assert.equal(error.message, expectedFailure.message);
               assert.match(String(error.requestId), /.+/);
               assert.doesNotMatch(
                 response.body,
-                /private-provider-key|private request text|private-(?:openai|anthropic|gemini|mistral|opencode-go)-request|rate_limit_exceeded|request_timeout/,
+                /private-provider-key|private request text|private-(?:openai|anthropic|gemini|mistral|opencode-go)-request|private malformed provider payload|private refusal details|private upstream detail|private generated text|rate_limit_exceeded|request_timeout/,
                 `${provider} ${mode} ${request.operation} must not expose upstream or request details`,
               );
             }
@@ -1703,8 +1838,8 @@ test("maps timeout and rate-limit responses safely for every provider adapter", 
 
   assert.equal(
     upstreamRequests.length,
-    20,
-    "each provider should reach the local upstream fixture for both failures and request types",
+    50,
+    "each provider should reach the local upstream fixture for every failure and generated format",
   );
 });
 

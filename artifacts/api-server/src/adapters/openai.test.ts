@@ -233,139 +233,167 @@ test("sends direct cover-letter prompts for null and omitted profiles", async ()
   }
 });
 
-test("keeps direct cover-letter failures safe and actionable", async () => {
-  const request = {
-    type: "coverLetter" as const,
-    profile,
-    resumeText: "Candidate resume source material.",
-    parsedJD,
-    options: { format: "markdown" as const },
-    provider: "openai" as const,
-    apiKey: "private-provider-key",
+test("keeps direct generated-format failures safe and actionable", async () => {
+  const requests = {
+    resume: {
+      type: "resume" as const,
+      profile,
+      resumeText: "Candidate resume source material.",
+      parsedJD,
+      provider: "openai" as const,
+      apiKey: "private-provider-key",
+    },
+    coverLetter: {
+      type: "coverLetter" as const,
+      profile,
+      resumeText: "Candidate resume source material.",
+      parsedJD,
+      options: { format: "markdown" as const },
+      provider: "openai" as const,
+      apiKey: "private-provider-key",
+    },
   };
 
-  const malformed = new OpenAIAdapter({
-    transport: transportFor(completion("not-json private response")),
-  });
-  await assert.rejects(
-    malformed.generate(request),
-    (error: unknown) => {
-      assert.deepEqual(error, {
-        code: "malformed_response",
-        message: "The provider returned an invalid response.",
-        provider: "openai",
-        retryable: false,
-      });
-      assert.doesNotMatch(
-        JSON.stringify(error),
-        /private-provider-key|private response/,
-      );
-      return true;
-    },
-  );
-
-  const refused = new OpenAIAdapter({
-    transport: transportFor(
-      new Response(
-        JSON.stringify({
-          choices: [
-            {
-              message: {
-                refusal: "private refusal details",
-                content: null,
-              },
-            },
-          ],
-        }),
-        { status: 200, headers: { "content-type": "application/json" } },
+  for (const type of ["resume", "coverLetter"] as const) {
+    const malformed = new OpenAIAdapter({
+      transport: transportFor(
+        completion("not-json private response private generated text"),
       ),
-    ),
-  });
-  await assert.rejects(
-    refused.generate(request),
-    (error: unknown) => {
-      assert.deepEqual(error, {
-        code: "refused",
-        message: "The provider refused the request.",
-        provider: "openai",
-        retryable: false,
-      });
-      assert.doesNotMatch(
-        JSON.stringify(error),
-        /private-provider-key|private refusal details/,
-      );
-      return true;
-    },
-  );
-});
-
-test("maps retryable direct cover-letter failures safely", async () => {
-  const request = {
-    type: "coverLetter" as const,
-    profile,
-    resumeText: "Candidate resume source material.",
-    parsedJD,
-    options: { format: "markdown" as const },
-    provider: "openai" as const,
-    apiKey: "private-provider-key",
-  };
-
-  for (const [status, code, message] of [
-    [429, "rate_limited", "The provider is rate limited."],
-    [500, "upstream_error", "The provider request failed."],
-  ] as const) {
-    const adapter = new OpenAIAdapter({
-      transport: transportFor(completion("private response body", status)),
     });
     await assert.rejects(
-      adapter.generate(request),
+      malformed.generate(requests[type]),
       (error: unknown) => {
         assert.deepEqual(error, {
-          code,
-          message,
+          code: "malformed_response",
+          message: "The provider returned an invalid response.",
           provider: "openai",
-          retryable: true,
+          retryable: false,
         });
         assert.doesNotMatch(
           JSON.stringify(error),
-          /private-provider-key|private response body|private upstream details/,
+          /private-provider-key|private response|private generated text/,
+        );
+        return true;
+      },
+    );
+
+    const refused = new OpenAIAdapter({
+      transport: transportFor(
+        new Response(
+          JSON.stringify({
+            choices: [
+              {
+                message: {
+                  refusal: "private refusal details",
+                  content: null,
+                },
+              },
+            ],
+          }),
+          { status: 200, headers: { "content-type": "application/json" } },
+        ),
+      ),
+    });
+    await assert.rejects(
+      refused.generate(requests[type]),
+      (error: unknown) => {
+        assert.deepEqual(error, {
+          code: "refused",
+          message: "The provider refused the request.",
+          provider: "openai",
+          retryable: false,
+        });
+        assert.doesNotMatch(
+          JSON.stringify(error),
+          /private-provider-key|private refusal details/,
         );
         return true;
       },
     );
   }
+});
 
-  const timeoutAdapter = new OpenAIAdapter({
-    transport: new OpenAITransport({
-      timeoutMs: 1,
-      maxRetries: 0,
-      fetch: async (_input, init) =>
-        new Promise<Response>((_resolve, reject) => {
-          init?.signal?.addEventListener("abort", () => {
-            const error = new Error("private timeout details");
-            error.name = "AbortError";
-            reject(error);
-          });
-        }),
-      sleep: async () => {},
-    }),
-  });
-  await assert.rejects(
-    timeoutAdapter.generate(request),
-    (error: unknown) => {
-      assert.deepEqual(error, {
-        code: "timeout",
-        message: "The provider request timed out.",
-        provider: "openai",
-        retryable: true,
-      });
-      assert.doesNotMatch(
-        JSON.stringify(error),
-        /private-provider-key|private timeout details/,
-      );
-      return true;
+test("maps retryable direct generated-format failures safely", async () => {
+  const requests = {
+    resume: {
+      type: "resume" as const,
+      profile,
+      resumeText: "Candidate resume source material.",
+      parsedJD,
+      provider: "openai" as const,
+      apiKey: "private-provider-key",
     },
-  );
+    coverLetter: {
+      type: "coverLetter" as const,
+      profile,
+      resumeText: "Candidate resume source material.",
+      parsedJD,
+      options: { format: "markdown" as const },
+      provider: "openai" as const,
+      apiKey: "private-provider-key",
+    },
+  };
+
+  for (const type of ["resume", "coverLetter"] as const) {
+    for (const [status, code, message] of [
+      [429, "rate_limited", "The provider is rate limited."],
+      [500, "upstream_error", "The provider request failed."],
+    ] as const) {
+      const adapter = new OpenAIAdapter({
+        transport: transportFor(
+          completion("private response body with private generated text", status),
+        ),
+      });
+      await assert.rejects(
+        adapter.generate(requests[type]),
+        (error: unknown) => {
+          assert.deepEqual(error, {
+            code,
+            message,
+            provider: "openai",
+            retryable: true,
+          });
+          assert.doesNotMatch(
+            JSON.stringify(error),
+            /private-provider-key|private response body|private generated text|private upstream details/,
+          );
+          return true;
+        },
+      );
+    }
+
+    const timeoutAdapter = new OpenAIAdapter({
+      transport: new OpenAITransport({
+        timeoutMs: 1,
+        maxRetries: 0,
+        fetch: async (_input, init) =>
+          new Promise<Response>((_resolve, reject) => {
+            init?.signal?.addEventListener("abort", () => {
+              const error = new Error("private timeout details");
+              error.name = "AbortError";
+              reject(error);
+            });
+          }),
+        sleep: async () => {},
+      }),
+    });
+    await assert.rejects(
+      timeoutAdapter.generate(requests[type]),
+      (error: unknown) => {
+        assert.deepEqual(error, {
+          code: "timeout",
+          message: "The provider request timed out.",
+          provider: "openai",
+          retryable: true,
+        });
+        assert.doesNotMatch(
+          JSON.stringify(error),
+          /private-provider-key|private timeout details/,
+        );
+        return true;
+      },
+    );
+  }
 });
 
 test("rejects malformed structured output without exposing response text", async () => {
