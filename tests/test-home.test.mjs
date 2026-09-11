@@ -3207,6 +3207,51 @@ async function seedGeneratedResume(client, sessionId, profileId) {
   );
 }
 
+async function seedPersonaFreeGenerationLibrary(client, sessionId, basePath = "/") {
+  const modulePath = JSON.stringify(`${basePath}src/lib/indexed-db.ts`);
+  return evaluate(
+    client,
+    sessionId,
+    `import(${modulePath}).then(async ({ createLocalStore }) => {
+      const store = createLocalStore();
+      const job = await store.createJobDescription({
+        label: "Persona-free platform role",
+        jdText: "Senior frontend engineer for a reliable web platform",
+        parsedResult: {
+          requiredKeywords: ["TypeScript", "React"],
+          preferredKeywords: ["GraphQL"],
+          industry: "Technology",
+          seniorityLevel: "Senior",
+        },
+      });
+      const resume = await store.createGeneration({
+        jdId: job.id,
+        type: "resume",
+        content: "Persona-free tailored resume",
+      });
+      const coverLetter = await store.createGeneration({
+        jdId: job.id,
+        type: "coverLetter",
+        content: "Persona-free cover letter",
+      });
+      await store.saveWorkspaceDraft({
+        profileId: null,
+        resumeId: null,
+        jdId: job.id,
+        resumeText: "Alex Candidate\\nFrontend Engineer\\nTypeScript and React",
+        jobDescriptionText: job.jdText,
+      });
+      return {
+        jobId: job.id,
+        resumeGenerationId: resume.id,
+        coverLetterGenerationId: coverLetter.id,
+        sourceResume: "Alex Candidate\\nFrontend Engineer\\nTypeScript and React",
+        jobText: job.jdText,
+      };
+    })`,
+  );
+}
+
 async function seedSavedAtsGenerationSwitchScenario(
   client,
   sessionId,
@@ -13369,6 +13414,309 @@ test("runs provider flows through the local fixture route without credentials", 
     await stopProcess(browser);
     await stopProcess(appProcess);
     await stopProcess(apiProcess);
+    await rm(browserProfile, {
+      recursive: true,
+      force: true,
+      maxRetries: 10,
+      retryDelay: 100,
+    });
+  }
+});
+
+test("supports Persona-free results from the saved library", async () => {
+  const appPort = await getFreePort();
+  const appProcess = spawn(
+    "pnpm",
+    ["--filter", "@workspace/resume-tailoring", "run", "dev"],
+    {
+      env: {
+        ...process.env,
+        BASE_PATH: "/",
+        PORT: String(appPort),
+        NODE_ENV: "test",
+      },
+      detached: true,
+      stdio: "ignore",
+    },
+  );
+  const browserProfile = await mkdtemp(
+    join(tmpdir(), "persona-free-library-browser-"),
+  );
+  let browser;
+  let client;
+  let sessionId;
+
+  try {
+    const appUrl = `http://127.0.0.1:${appPort}/`;
+    await waitForHttp(appUrl);
+    ({ browser, client, sessionId } = await launchBrowser(
+      appUrl,
+      browserProfile,
+    ));
+
+    // Seed while the workspace is not mounted. This keeps its autosave from
+    // replacing the intentionally unassigned fixture records.
+    await waitForTestId(client, sessionId, "textarea-resume");
+    await clickTestId(client, sessionId, "link-library");
+    await waitForTestId(client, sessionId, "button-new-profile");
+    const records = await seedPersonaFreeGenerationLibrary(client, sessionId);
+    await clickTestId(client, sessionId, "library-tab-generations");
+    await waitForTestId(
+      client,
+      sessionId,
+      `button-use-generation-${records.resumeGenerationId}`,
+    );
+    await waitForTestId(
+      client,
+      sessionId,
+      `button-use-generation-${records.coverLetterGenerationId}`,
+    );
+
+    const generationPanelText = await evaluate(
+      client,
+      sessionId,
+      `document.querySelector('[data-testid="library-tab-generations"]')
+        ?.closest("main")?.textContent ?? ""`,
+    );
+    assert.match(
+      generationPanelText,
+      /Tailored resume · No Persona/,
+      "the saved resume must be clearly labeled as Persona-free",
+    );
+    assert.match(
+      generationPanelText,
+      /Cover letter · No Persona/,
+      "the saved cover letter must be clearly labeled as Persona-free",
+    );
+    assert.equal(
+      await evaluate(
+        client,
+        sessionId,
+        `import("/src/lib/indexed-db.ts").then(async ({ createLocalStore }) =>
+          (await createLocalStore().listProfiles()).length
+        )`,
+      ),
+      0,
+      "using Persona-free results must not create a Persona",
+    );
+
+    await installDownloadMock(client, sessionId);
+    const resultTypes = [
+      {
+        id: records.resumeGenerationId,
+        type: "resume",
+        initial: "Persona-free tailored resume",
+        edited: "Edited Persona-free resume",
+        filename: "tailored-resume.md",
+      },
+      {
+        id: records.coverLetterGenerationId,
+        type: "coverLetter",
+        initial: "Persona-free cover letter",
+        edited: "Edited Persona-free cover letter",
+        filename: "cover-letter.md",
+      },
+    ];
+
+    for (const result of resultTypes) {
+      await clickTestId(
+        client,
+        sessionId,
+        `button-use-generation-${result.id}`,
+      );
+      await waitForTestIdText(
+        client,
+        sessionId,
+        "generation-selection-status",
+        "restored in the workspace",
+      );
+      await clickTestId(client, sessionId, "link-back-workspace");
+      await waitForTestId(
+        client,
+        sessionId,
+        `textarea-generated-${result.type}`,
+      );
+      assert.equal(
+        await readGeneratedValue(client, sessionId, result.type),
+        result.initial,
+        `${result.type} should be usable from the Persona-free library`,
+      );
+
+      await setControlValue(
+        client,
+        sessionId,
+        `textarea-generated-${result.type}`,
+        result.edited,
+      );
+      await clickTestId(
+        client,
+        sessionId,
+        `button-save-generated-${result.type}`,
+      );
+      await waitForTestIdText(
+        client,
+        sessionId,
+        `generation-feedback-${result.type}`,
+        "edits were saved",
+      );
+
+      const editedRecord = await evaluate(
+        client,
+        sessionId,
+        `import("/src/lib/indexed-db.ts").then(async ({ createLocalStore }) =>
+          (await createLocalStore().listGenerations()).find(
+            ({ id }) => id === ${JSON.stringify(result.id)}
+          )
+        )`,
+      );
+      assert.equal(editedRecord?.content, result.edited);
+      assert.equal(
+        editedRecord?.profileId,
+        undefined,
+        `${result.type} edits must remain Persona-free`,
+      );
+
+      await clearDownloadedFiles(client, sessionId);
+      await clickTestId(
+        client,
+        sessionId,
+        `button-export-${result.type}-markdown`,
+      );
+      await waitForTestIdText(
+        client,
+        sessionId,
+        `export-feedback-${result.type}`,
+        "MARKDOWN downloaded",
+      );
+      const downloaded = (await readDownloadedFiles(client, sessionId))[0];
+      assert.equal(downloaded.filename, result.filename);
+      assert.match(
+        Buffer.from(downloaded.bytes).toString("utf8"),
+        new RegExp(result.edited),
+        `${result.type} export should contain the edited Persona-free result`,
+      );
+
+      await clickTestId(client, sessionId, "link-library");
+      await clickTestId(client, sessionId, "library-tab-generations");
+      await waitForTestId(
+        client,
+        sessionId,
+        `button-delete-generation-${result.id}`,
+      );
+    }
+
+    // Delete and undo each result independently. The saved edit must be the
+    // same record that comes back from undo, not a newly generated duplicate.
+    for (const result of resultTypes) {
+      await clickTestId(
+        client,
+        sessionId,
+        `button-delete-generation-${result.id}`,
+      );
+      await waitForTestIdText(
+        client,
+        sessionId,
+        "library-dialog",
+        "This removes only this generated result",
+      );
+      await clickTestId(client, sessionId, "button-confirm-delete");
+      await waitForMissingTestId(client, sessionId, "library-dialog");
+      await waitForMissingTestId(
+        client,
+        sessionId,
+        `button-delete-generation-${result.id}`,
+      );
+      await waitForTestId(client, sessionId, "button-undo-generation-delete");
+      await clickTestId(client, sessionId, "button-undo-generation-delete");
+      await waitForTestId(
+        client,
+        sessionId,
+        `button-delete-generation-${result.id}`,
+      );
+      await waitForMissingTestId(client, sessionId, "button-undo-generation-delete");
+    }
+
+    const restoredRecords = await evaluate(
+      client,
+      sessionId,
+      `import("/src/lib/indexed-db.ts").then(async ({ createLocalStore }) =>
+        (await createLocalStore().listGenerations())
+          .filter(({ id }) => [
+            ${JSON.stringify(records.resumeGenerationId)},
+            ${JSON.stringify(records.coverLetterGenerationId)}
+          ].includes(id))
+          .map(({ id, profileId, content }) => ({ id, profileId, content }))
+          .sort((left, right) => left.id.localeCompare(right.id))
+      )`,
+    );
+    assert.deepEqual(
+      restoredRecords,
+      resultTypes
+        .map((result) => ({
+          id: result.id,
+          content: result.edited,
+        }))
+        .sort((left, right) => left.id.localeCompare(right.id)),
+      "undo must restore each edited Persona-free result without a Persona",
+    );
+    assert.equal(
+      restoredRecords.some((record) => "profileId" in record),
+      false,
+      "undo must not assign a Persona to either restored result",
+    );
+
+    await reloadBrowserPage(client, sessionId);
+    await waitForSelectedLibraryTab(client, sessionId, "generations");
+    for (const result of resultTypes) {
+      await waitForTestId(
+        client,
+        sessionId,
+        `button-use-generation-${result.id}`,
+      );
+    }
+    const refreshedLibraryText = await evaluate(
+      client,
+      sessionId,
+      `document.querySelector('[data-testid="library-tab-generations"]')
+        ?.closest("main")?.textContent ?? ""`,
+    );
+    assert.match(refreshedLibraryText, /Tailored resume · No Persona/);
+    assert.match(refreshedLibraryText, /Cover letter · No Persona/);
+    const refreshedRecords = await evaluate(
+      client,
+      sessionId,
+      `import("/src/lib/indexed-db.ts").then(async ({ createLocalStore }) =>
+        (await createLocalStore().listGenerations())
+          .filter(({ id }) => [
+            ${JSON.stringify(records.resumeGenerationId)},
+            ${JSON.stringify(records.coverLetterGenerationId)}
+          ].includes(id))
+          .map(({ id, content }) => ({ id, content }))
+          .sort((left, right) => left.id.localeCompare(right.id))
+      )`,
+    );
+    assert.deepEqual(
+      refreshedRecords,
+      resultTypes
+        .map((result) => ({ id: result.id, content: result.edited }))
+        .sort((left, right) => left.id.localeCompare(right.id)),
+      "refresh must preserve each edited Persona-free result",
+    );
+    assert.equal(
+      await evaluate(
+        client,
+        sessionId,
+        `import("/src/lib/indexed-db.ts").then(async ({ createLocalStore }) =>
+          (await createLocalStore().listProfiles()).length
+        )`,
+      ),
+      0,
+      "refresh must not create a Persona for restored results",
+    );
+  } finally {
+    await client?.close();
+    await stopProcess(browser);
+    await stopProcess(appProcess);
     await rm(browserProfile, {
       recursive: true,
       force: true,
