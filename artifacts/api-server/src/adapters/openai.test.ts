@@ -36,17 +36,17 @@ function completion(content: string, status = 200): Response {
 }
 
 function fakeFetch(
-  response: Response | (() => Response),
+  response: Response | ((init?: RequestInit) => Response | Promise<Response>),
   requests: RequestInit[] = [],
 ): typeof fetch {
   return async (_input, init) => {
     requests.push(init ?? {});
-    return typeof response === "function" ? response() : response;
+    return typeof response === "function" ? response(init) : response;
   };
 }
 
 function transportFor(
-  response: Response | (() => Response),
+  response: Response | ((init?: RequestInit) => Response | Promise<Response>),
   requests: RequestInit[] = [],
   options: Partial<ConstructorParameters<typeof OpenAITransport>[0]> = {},
 ): OpenAITransport {
@@ -576,6 +576,51 @@ test("bounds cover-letter retries and preserves recovery", async () => {
     assert.equal(requests.length, maxRetries + 1);
     assert.deepEqual(delays, [100, 200]);
   }
+
+  let timeoutAttempts = 0;
+  const timeoutDelays: number[] = [];
+  const timeoutRequests: RequestInit[] = [];
+  const timeoutAdapter = new OpenAIAdapter({
+    transport: transportFor(
+      (init) =>
+        new Promise<Response>((_resolve, reject) => {
+          timeoutAttempts += 1;
+          const error = new Error("private timeout details");
+          error.name = "AbortError";
+          init?.signal?.addEventListener("abort", () => reject(error), {
+            once: true,
+          });
+        }),
+      timeoutRequests,
+      {
+        timeoutMs: 1,
+        maxRetries,
+        sleep: async (milliseconds) => {
+          timeoutDelays.push(milliseconds);
+        },
+      },
+    ),
+  });
+
+  await assert.rejects(
+    timeoutAdapter.generate(request),
+    (error: unknown) => {
+      assert.deepEqual(error, {
+        code: "timeout",
+        message: "The provider request timed out.",
+        provider: "openai",
+        retryable: true,
+      });
+      assert.doesNotMatch(
+        JSON.stringify(error),
+        /private-provider-key|private timeout details/,
+      );
+      return true;
+    },
+  );
+  assert.equal(timeoutAttempts, maxRetries + 1);
+  assert.equal(timeoutRequests.length, maxRetries + 1);
+  assert.deepEqual(timeoutDelays, [100, 200]);
 
   let attempts = 0;
   const recoveryDelays: number[] = [];

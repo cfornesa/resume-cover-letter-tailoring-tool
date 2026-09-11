@@ -29,7 +29,7 @@ const profile = {
 };
 
 type AdapterFactory = (
-  response: () => Response | Promise<Response>,
+  response: (init?: RequestInit) => Response | Promise<Response>,
   timeoutMs?: number,
   requests?: RequestInit[],
   sleep?: (milliseconds: number) => Promise<void>,
@@ -37,12 +37,12 @@ type AdapterFactory = (
 ) => ProviderAdapter;
 
 function fakeFetch(
-  response: () => Response | Promise<Response>,
+  response: (init?: RequestInit) => Response | Promise<Response>,
   requests: RequestInit[] = [],
 ): typeof fetch {
   return async (_input, init) => {
     requests.push(init ?? {});
-    return response();
+    return response(init);
   };
 }
 
@@ -639,6 +639,46 @@ for (const providerCase of cases) {
       assert.equal(requests.length, maxRetries + 1);
       assert.deepEqual(delays, [100, 200]);
     }
+
+    const timeoutRequests: RequestInit[] = [];
+    const timeoutDelays: number[] = [];
+    const timeoutAdapter = providerCase.createAdapter(
+      (init) =>
+        new Promise<Response>((_resolve, reject) => {
+          const error = new Error("private timeout detail");
+          error.name = "AbortError";
+          init?.signal?.addEventListener("abort", () => reject(error), {
+            once: true,
+          });
+        }),
+      1,
+      timeoutRequests,
+      async (milliseconds) => {
+        timeoutDelays.push(milliseconds);
+      },
+      maxRetries,
+    );
+
+    await assert.rejects(
+      async () => {
+        await timeoutAdapter.generate(coverLetterRequest(providerCase.provider));
+      },
+      (error: unknown) => {
+        assert.deepEqual(error, {
+          code: "timeout",
+          message: "The provider request timed out.",
+          provider: providerCase.provider,
+          retryable: true,
+        });
+        assert.doesNotMatch(
+          JSON.stringify(error),
+          /private-provider-key|private timeout detail/,
+        );
+        return true;
+      },
+    );
+    assert.equal(timeoutRequests.length, maxRetries + 1);
+    assert.deepEqual(timeoutDelays, [100, 200]);
 
     let attempts = 0;
     const recoveryDelays: number[] = [];
