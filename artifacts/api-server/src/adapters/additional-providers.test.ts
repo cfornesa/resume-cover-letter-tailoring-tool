@@ -250,10 +250,11 @@ test("honors each provider MAX_RETRIES environment setting within its safe bound
     environmentVariables.map((name) => [name, process.env[name]]),
   );
   const settings = [
+    ["0", 1],
+    ["5", 6],
+    ["6", 6],
     ["invalid", 3],
     ["2.9", 3],
-    ["-1", 1],
-    ["999", 6],
   ] as const;
 
   try {

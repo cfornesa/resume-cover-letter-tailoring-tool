@@ -5,6 +5,8 @@ import {
 } from "@workspace/api-zod";
 import { providerError } from "./errors";
 
+export const MAX_PROVIDER_RETRIES = 5;
+
 export interface ProviderTransportOptions {
   baseUrl?: string;
   model?: string;
@@ -116,7 +118,11 @@ export async function requestJson(
 ): Promise<unknown> {
   const timeoutMs =
     safePositiveInteger(options.timeoutMs, 30_000, 120_000) || 30_000;
-  const maxRetries = safePositiveInteger(options.maxRetries, 2, 5);
+  const maxRetries = safePositiveInteger(
+    options.maxRetries,
+    2,
+    MAX_PROVIDER_RETRIES,
+  );
   const requestFetch = options.fetch ?? globalThis.fetch;
   const sleep =
     options.sleep ??

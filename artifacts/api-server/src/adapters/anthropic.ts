@@ -14,6 +14,7 @@ import { providerError } from "./errors";
 import {
   configuredNumber,
   endpointFor,
+  MAX_PROVIDER_RETRIES,
   parseStructured,
   requestJson,
   safePositiveInteger,
@@ -94,9 +95,13 @@ export class AnthropicTransport {
       ) || DEFAULT_TIMEOUT_MS;
     this.maxRetries = safePositiveInteger(
       options.maxRetries ??
-        configuredNumber("ANTHROPIC_MAX_RETRIES", DEFAULT_MAX_RETRIES, 5),
+        configuredNumber(
+          "ANTHROPIC_MAX_RETRIES",
+          DEFAULT_MAX_RETRIES,
+          MAX_PROVIDER_RETRIES,
+        ),
       DEFAULT_MAX_RETRIES,
-      5,
+      MAX_PROVIDER_RETRIES,
     );
     this.requestFetch = options.fetch;
     this.sleep =

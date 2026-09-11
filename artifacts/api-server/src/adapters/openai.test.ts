@@ -526,10 +526,11 @@ test("retries transient failures with bounded backoff", async () => {
 test("honors OPENAI_MAX_RETRIES environment settings within its safe bounds", async () => {
   const previousValue = process.env.OPENAI_MAX_RETRIES;
   const settings = [
+    ["0", 1],
+    ["5", 6],
+    ["6", 6],
     ["invalid", 3],
     ["2.9", 3],
-    ["-1", 1],
-    ["999", 6],
   ] as const;
 
   try {

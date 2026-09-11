@@ -15,13 +15,13 @@ import {
   providerError,
   type ProviderAdapter,
 } from "./index";
+import { MAX_PROVIDER_RETRIES } from "./provider-common";
 
 const DEFAULT_BASE_URL = "https://api.openai.com/v1";
 const DEFAULT_MODEL = "gpt-4o-mini";
 const DEFAULT_TIMEOUT_MS = 30_000;
 const DEFAULT_MAX_RETRIES = 2;
 const MAX_TIMEOUT_MS = 120_000;
-const MAX_RETRIES = 5;
 
 type OpenAIMessage = {
   role: "system" | "user";
@@ -153,10 +153,10 @@ export class OpenAITransport {
       options.maxRetries ?? configuredNumber(
         "OPENAI_MAX_RETRIES",
         DEFAULT_MAX_RETRIES,
-        MAX_RETRIES,
+        MAX_PROVIDER_RETRIES,
       ),
       DEFAULT_MAX_RETRIES,
-      MAX_RETRIES,
+      MAX_PROVIDER_RETRIES,
     );
     this.requestFetch = options.fetch ?? globalThis.fetch;
     this.sleep =

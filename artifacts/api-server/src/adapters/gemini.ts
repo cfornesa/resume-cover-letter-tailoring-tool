@@ -13,6 +13,7 @@ import { providerError } from "./errors";
 import {
   configuredNumber,
   endpointFor,
+  MAX_PROVIDER_RETRIES,
   operationPrompt,
   parseStructured,
   requestJson,
@@ -107,9 +108,13 @@ export class GeminiTransport {
       ) || DEFAULT_TIMEOUT_MS;
     this.maxRetries = safePositiveInteger(
       options.maxRetries ??
-        configuredNumber("GEMINI_MAX_RETRIES", DEFAULT_MAX_RETRIES, 5),
+        configuredNumber(
+          "GEMINI_MAX_RETRIES",
+          DEFAULT_MAX_RETRIES,
+          MAX_PROVIDER_RETRIES,
+        ),
       DEFAULT_MAX_RETRIES,
-      5,
+      MAX_PROVIDER_RETRIES,
     );
     this.requestFetch = options.fetch;
     this.sleep =

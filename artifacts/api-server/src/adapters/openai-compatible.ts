@@ -2,6 +2,7 @@ import { providerError } from "./errors";
 import {
   configuredNumber,
   endpointFor,
+  MAX_PROVIDER_RETRIES,
   requestJson,
   safePositiveInteger,
   type ProviderTransportOptions,
@@ -88,9 +89,13 @@ export class OpenAICompatibleTransport {
       ) || 30_000;
     this.maxRetries = safePositiveInteger(
       options.maxRetries ??
-        configuredNumber(`${options.environmentPrefix}_MAX_RETRIES`, 2, 5),
+        configuredNumber(
+          `${options.environmentPrefix}_MAX_RETRIES`,
+          2,
+          MAX_PROVIDER_RETRIES,
+        ),
       2,
-      5,
+      MAX_PROVIDER_RETRIES,
     );
     this.requestFetch = options.fetch;
     this.sleep =
