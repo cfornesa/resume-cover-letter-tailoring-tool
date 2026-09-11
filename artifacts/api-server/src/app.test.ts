@@ -239,6 +239,8 @@ test("runs every opt-in provider fixture operation without credentials and keeps
 
         for (const fixtureMode of [
           "retryable-error",
+          "configuration-error",
+          "refused",
           "timeout",
           "rate-limited",
           "malformed-response",
@@ -250,7 +252,9 @@ test("runs every opt-in provider fixture operation without credentials and keeps
           );
           assert.equal(
             failure.status,
-            fixtureMode === "timeout"
+            fixtureMode === "configuration-error"
+              ? 400
+              : fixtureMode === "timeout"
               ? 504
               : fixtureMode === "rate-limited"
                 ? 429
@@ -260,12 +264,16 @@ test("runs every opt-in provider fixture operation without credentials and keeps
           assert.equal(failureError.code, "provider_error");
           assert.equal(
             failureError.message,
-            fixtureMode === "timeout"
+            fixtureMode === "configuration-error"
+              ? "Provider configuration is invalid."
+              : fixtureMode === "timeout"
               ? "The provider request timed out."
               : fixtureMode === "rate-limited"
                 ? "The provider is rate limited."
                 : fixtureMode === "malformed-response"
                   ? "The provider returned an invalid response."
+                  : fixtureMode === "refused"
+                    ? "The provider refused the request."
                   : "The provider request failed.",
           );
           assert.doesNotMatch(

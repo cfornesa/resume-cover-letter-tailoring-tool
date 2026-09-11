@@ -17,6 +17,10 @@ function fixtureFailure(
   switch (mode) {
     case "retryable-error":
       throw providerError(FIXTURE_PROVIDER, "upstream_error", true);
+    case "configuration-error":
+      throw providerError(FIXTURE_PROVIDER, "configuration_error", false);
+    case "refused":
+      throw providerError(FIXTURE_PROVIDER, "refused", false);
     case "timeout":
       throw providerError(FIXTURE_PROVIDER, "timeout", true);
     case "rate-limited":
@@ -67,6 +71,8 @@ export function createProviderFixtureAdapter() {
       }
       if (
         request.fixtureMode === "retryable-error" ||
+        request.fixtureMode === "configuration-error" ||
+        request.fixtureMode === "refused" ||
         request.fixtureMode === "timeout" ||
         request.fixtureMode === "rate-limited"
       ) {
@@ -85,6 +91,8 @@ export function createProviderFixtureAdapter() {
       if (request.fixtureMode === "slow") await fixtureDelay(10_000);
       if (
         request.fixtureMode === "retryable-error" ||
+        request.fixtureMode === "configuration-error" ||
+        request.fixtureMode === "refused" ||
         request.fixtureMode === "timeout" ||
         request.fixtureMode === "rate-limited"
       ) {
@@ -109,6 +117,8 @@ export function createProviderFixtureAdapter() {
       if (request.fixtureMode === "slow") await fixtureDelay(10_000);
       if (
         request.fixtureMode === "retryable-error" ||
+        request.fixtureMode === "configuration-error" ||
+        request.fixtureMode === "refused" ||
         request.fixtureMode === "timeout" ||
         request.fixtureMode === "rate-limited"
       ) {

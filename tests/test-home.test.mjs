@@ -12906,6 +12906,14 @@ test("runs provider flows through the local fixture route without credentials", 
         message: "The provider request failed.",
       },
       {
+        mode: "configuration-error",
+        message: "Provider configuration is invalid.",
+      },
+      {
+        mode: "refused",
+        message: "The provider refused the request.",
+      },
+      {
         mode: "timeout",
         message: "The provider request timed out.",
       },
@@ -13430,7 +13438,12 @@ test("runs provider flows through the local fixture route without credentials", 
       ),
       "cover-letter ATS analysis should use the fixture route",
     );
-    for (const fixtureMode of ["retryable-error", "malformed-response"]) {
+    for (const fixtureMode of [
+      "retryable-error",
+      "configuration-error",
+      "refused",
+      "malformed-response",
+    ]) {
       for (const operation of PROVIDER_FIXTURE_OPERATIONS) {
         assert.ok(
           requests.some(

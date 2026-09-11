@@ -231,6 +231,8 @@ export type AtsCheckRequest = z.infer<typeof AtsCheckRequestSchema>;
 export const ProviderFixtureModeSchema = z.enum([
   "success",
   "retryable-error",
+  "configuration-error",
+  "refused",
   "timeout",
   "rate-limited",
   "slow",

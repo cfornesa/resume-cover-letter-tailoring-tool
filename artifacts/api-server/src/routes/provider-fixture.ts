@@ -42,13 +42,17 @@ function sendFixtureError(
           ? 400
           : 502;
   const message =
-    parsed.data.code === "timeout"
-      ? PROVIDER_ERROR_MESSAGES.timeout
-      : parsed.data.code === "rate_limited"
-        ? PROVIDER_ERROR_MESSAGES.rate_limited
-        : parsed.data.code === "malformed_response"
-          ? PROVIDER_ERROR_MESSAGES.malformed_response
-          : PROVIDER_ERROR_MESSAGES.upstream_error;
+    parsed.data.code === "configuration_error"
+      ? PROVIDER_ERROR_MESSAGES.configuration_error
+      : parsed.data.code === "timeout"
+        ? PROVIDER_ERROR_MESSAGES.timeout
+        : parsed.data.code === "rate_limited"
+          ? PROVIDER_ERROR_MESSAGES.rate_limited
+          : parsed.data.code === "malformed_response"
+            ? PROVIDER_ERROR_MESSAGES.malformed_response
+            : parsed.data.code === "refused"
+              ? PROVIDER_ERROR_MESSAGES.refused
+              : PROVIDER_ERROR_MESSAGES.upstream_error;
   sendSafeError(response, status, "provider_error", message, requestId);
 }
 
