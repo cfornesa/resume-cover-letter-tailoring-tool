@@ -9267,6 +9267,152 @@ test("searches mounted saved-library labels, source text, and legacy records", a
   }
 });
 
+test("keeps mounted saved-library searches usable when localStorage fails", async () => {
+  const appPort = await getFreePort();
+  const basePath = "/candidate-review/";
+  const appProcess = spawn(
+    "pnpm",
+    ["--filter", "@workspace/resume-tailoring", "run", "dev"],
+    {
+      env: {
+        ...process.env,
+        BASE_PATH: basePath,
+        PORT: String(appPort),
+        NODE_ENV: "test",
+      },
+      detached: true,
+      stdio: "ignore",
+    },
+  );
+  const browserProfile = await mkdtemp(
+    join(tmpdir(), "mounted-library-storage-failure-browser-"),
+  );
+  const documentScript = `(() => {
+    const storage = window.localStorage;
+    const prototype = Object.getPrototypeOf(storage);
+    const counts = { getItem: 0, setItem: 0, removeItem: 0 };
+    for (const method of Object.keys(counts)) {
+      const original = prototype[method];
+      prototype[method] = function (...args) {
+        if (this === storage) {
+          counts[method] += 1;
+          throw new DOMException("Temporary localStorage failure", "SecurityError");
+        }
+        return original.apply(this, args);
+      };
+    }
+    window.__libraryStorageFailureCounts = counts;
+  })();`;
+  let browser;
+  let client;
+  let sessionId;
+
+  try {
+    const appUrl = `http://127.0.0.1:${appPort}${basePath}`;
+    await waitForHttp(appUrl);
+    ({ browser, client, sessionId } = await launchBrowser(
+      appUrl,
+      browserProfile,
+      documentScript,
+    ));
+
+    await waitForTestId(client, sessionId, "link-library");
+    await clickTestId(client, sessionId, "link-library");
+    await waitForTestId(client, sessionId, "button-new-profile");
+
+    const records = await seedLibrarySearchScenario(
+      client,
+      sessionId,
+      basePath,
+    );
+    // The fixture writes happen after the initial library load. Reload while
+    // storage is still blocked so the library must recover with empty queries.
+    await reloadBrowserPage(client, sessionId);
+    await waitForTestId(client, sessionId, "button-new-profile");
+    await clickTestId(client, sessionId, "library-tab-resumes");
+    await waitForTestId(client, sessionId, "input-resumes-search");
+
+    await setControlValue(
+      client,
+      sessionId,
+      "input-resumes-search",
+      "Platform master resume",
+    );
+    await waitForTestId(
+      client,
+      sessionId,
+      `button-use-resume-${records.labeledResumeId}`,
+    );
+    await waitForMissingTestId(
+      client,
+      sessionId,
+      `button-use-resume-${records.unlabeledResumeId}`,
+    );
+    await waitForMissingTestId(
+      client,
+      sessionId,
+      `button-use-resume-${records.legacyResumeId}`,
+    );
+
+    await clickTestId(client, sessionId, "library-tab-jobs");
+    await waitForTestId(client, sessionId, "input-jobs-search");
+    await setControlValue(
+      client,
+      sessionId,
+      "input-jobs-search",
+      "Platform role",
+    );
+    await waitForTestId(
+      client,
+      sessionId,
+      `button-use-job-${records.labeledJobId}`,
+    );
+    await waitForMissingTestId(
+      client,
+      sessionId,
+      `button-use-job-${records.unlabeledJobId}`,
+    );
+    await waitForMissingTestId(
+      client,
+      sessionId,
+      `button-use-job-${records.legacyJobId}`,
+    );
+
+    const storageFailureState = await evaluate(
+      client,
+      sessionId,
+      `window.__libraryStorageFailureCounts`,
+    );
+    assert.ok(
+      storageFailureState.getItem > 0,
+      "the mounted library test must exercise a localStorage read failure",
+    );
+    assert.ok(
+      storageFailureState.setItem > 0,
+      "the mounted library test must exercise a localStorage write failure",
+    );
+    assert.equal(
+      await evaluate(
+        client,
+        sessionId,
+        `document.body?.textContent?.includes("Temporary localStorage failure") ?? false`,
+      ),
+      false,
+      "the library must not expose the localStorage exception",
+    );
+  } finally {
+    await client?.close();
+    await stopProcess(browser);
+    await stopProcess(appProcess);
+    await rm(browserProfile, {
+      recursive: true,
+      force: true,
+      maxRetries: 10,
+      retryDelay: 100,
+    });
+  }
+});
+
 test("keeps saved resume confirmation separate from workspace Persona sync failures", async () => {
   const appPort = await getFreePort();
   const appProcess = spawn(
