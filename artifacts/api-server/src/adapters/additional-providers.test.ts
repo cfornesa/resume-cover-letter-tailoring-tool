@@ -494,6 +494,36 @@ for (const providerCase of cases) {
         return true;
       },
     );
+
+    for (const type of ["resume", "coverLetter"] as const) {
+      const authentication = providerCase.createAdapter(() =>
+        providerResponse(
+          providerCase.provider,
+          "private authentication response with private generated text",
+          401,
+        ),
+      );
+      await assert.rejects(
+        async () => {
+          await authentication.generate(
+            generationRequest(providerCase.provider, type),
+          );
+        },
+        (error: unknown) => {
+          assert.deepEqual(error, {
+            code: "configuration_error",
+            message: "Provider configuration is invalid.",
+            provider: providerCase.provider,
+            retryable: false,
+          });
+          assert.doesNotMatch(
+            JSON.stringify(error),
+            /private-provider-key|private authentication response|private generated text|private_upstream_detail/,
+          );
+          return true;
+        },
+      );
+    }
   });
 
   test(`${providerCase.provider} keeps every generated format private across retryable failures`, async () => {

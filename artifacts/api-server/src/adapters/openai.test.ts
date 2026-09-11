@@ -310,6 +310,31 @@ test("keeps direct generated-format failures safe and actionable", async () => {
         return true;
       },
     );
+
+    const authentication = new OpenAIAdapter({
+      transport: transportFor(
+        completion(
+          "private authentication response private generated text",
+          401,
+        ),
+      ),
+    });
+    await assert.rejects(
+      authentication.generate(requests[type]),
+      (error: unknown) => {
+        assert.deepEqual(error, {
+          code: "configuration_error",
+          message: "Provider configuration is invalid.",
+          provider: "openai",
+          retryable: false,
+        });
+        assert.doesNotMatch(
+          JSON.stringify(error),
+          /private-provider-key|private authentication response|private generated text|private upstream details/,
+        );
+        return true;
+      },
+    );
   }
 });
 

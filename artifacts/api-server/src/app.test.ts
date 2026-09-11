@@ -1658,6 +1658,7 @@ test("keeps every provider's generated formats safe across transport failures", 
   let upstreamMode:
     | "malformed"
     | "refused"
+    | "authentication"
     | "timeout"
     | "rate-limited"
     | "upstream" = "rate-limited";
@@ -1682,13 +1683,15 @@ test("keeps every provider's generated formats safe across transport failures", 
         const upstreamMode = responseMode;
         const upstreamProvider = responseProvider;
         response.statusCode =
-          upstreamMode === "timeout"
-            ? 504
-            : upstreamMode === "rate-limited"
-              ? 429
-              : upstreamMode === "malformed" || upstreamMode === "refused"
-                ? 200
-                : 500;
+          upstreamMode === "authentication"
+            ? 401
+            : upstreamMode === "timeout"
+              ? 504
+              : upstreamMode === "rate-limited"
+                ? 429
+                : upstreamMode === "malformed" || upstreamMode === "refused"
+                  ? 200
+                  : 500;
         response.setHeader("content-type", "application/json");
         if (upstreamMode === "malformed") {
           response.end(
@@ -1832,6 +1835,7 @@ test("keeps every provider's generated formats safe across transport failures", 
           for (const mode of [
             "malformed",
             "refused",
+            "authentication",
             "timeout",
             "rate-limited",
             "upstream",
@@ -1894,37 +1898,48 @@ test("keeps every provider's generated formats safe across transport failures", 
               );
 
               const expectedFailure =
-                mode === "malformed"
+                mode === "authentication"
                   ? {
-                      status: 502,
-                      message: "The provider returned an invalid response.",
+                      status: 400,
+                      code: "configuration_error",
+                      message: "Provider configuration is invalid.",
                     }
-                  : mode === "refused"
+                  : mode === "malformed"
                     ? {
                         status: 502,
-                        message: "The provider refused the request.",
+                        code: "provider_error",
+                        message: "The provider returned an invalid response.",
                       }
-                    : mode === "timeout"
-                      ? {
-                          status: 504,
-                          message: "The provider request timed out.",
-                        }
-                      : mode === "rate-limited"
+                    : mode === "refused"
                         ? {
-                            status: 429,
-                            message: "The provider is rate limited.",
-                          }
-                        : {
                             status: 502,
-                            message: "The provider request failed.",
-                          };
+                            code: "provider_error",
+                            message: "The provider refused the request.",
+                          }
+                        : mode === "timeout"
+                          ? {
+                              status: 504,
+                              code: "provider_error",
+                              message: "The provider request timed out.",
+                            }
+                          : mode === "rate-limited"
+                            ? {
+                                status: 429,
+                                code: "provider_error",
+                                message: "The provider is rate limited.",
+                              }
+                            : {
+                                status: 502,
+                                code: "provider_error",
+                                message: "The provider request failed.",
+                              };
               assert.equal(
                 response.status,
                 expectedFailure.status,
                 `${provider} ${mode} ${request.operation} should map to the documented HTTP status`,
               );
               const error = JSON.parse(response.body).error;
-              assert.equal(error.code, "provider_error");
+              assert.equal(error.code, expectedFailure.code);
               assert.equal(error.message, expectedFailure.message);
               assert.match(String(error.requestId), /.+/);
               assert.doesNotMatch(
@@ -1941,7 +1956,7 @@ test("keeps every provider's generated formats safe across transport failures", 
 
   assert.equal(
     upstreamRequests.length,
-    50,
+    60,
     "each provider should reach the local upstream fixture for every failure and generated format",
   );
 });
