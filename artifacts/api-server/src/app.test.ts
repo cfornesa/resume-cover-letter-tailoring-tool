@@ -874,6 +874,122 @@ test("forwards null and omitted generation profiles as explicit null to every pr
   );
 });
 
+test("rejects malformed generation profiles before reaching every provider", async () => {
+  const providerCalls: string[] = [];
+  const upstreamServer = createServer((request, response) => {
+    providerCalls.push(
+      new URL(request.url ?? "/", "http://provider-fixture").pathname,
+    );
+    response.statusCode = 500;
+    response.end();
+  });
+
+  await withServer(upstreamServer, async (upstreamBaseUrl) => {
+    const providers = [
+      {
+        name: "openai",
+        adapter: createOpenAIAdapter({
+          baseUrl: `${upstreamBaseUrl}/openai/v1`,
+          model: "fixture-openai",
+          timeoutMs: 1_000,
+          maxRetries: 0,
+        }),
+      },
+      {
+        name: "anthropic",
+        adapter: createAnthropicAdapter({
+          baseUrl: `${upstreamBaseUrl}/anthropic/v1`,
+          model: "fixture-anthropic",
+          timeoutMs: 1_000,
+          maxRetries: 0,
+        }),
+      },
+      {
+        name: "gemini",
+        adapter: createGeminiAdapter({
+          baseUrl: `${upstreamBaseUrl}/gemini/v1`,
+          model: "fixture-gemini",
+          timeoutMs: 1_000,
+          maxRetries: 0,
+        }),
+      },
+      {
+        name: "mistral",
+        adapter: createMistralAdapter({
+          baseUrl: `${upstreamBaseUrl}/mistral/v1`,
+          model: "fixture-mistral",
+          timeoutMs: 1_000,
+          maxRetries: 0,
+        }),
+      },
+      {
+        name: "opencode-go",
+        adapter: createOpenCodeGoAdapter({
+          baseUrl: `${upstreamBaseUrl}/opencode-go/v1`,
+          model: "fixture-opencode-go",
+          timeoutMs: 1_000,
+          maxRetries: 0,
+        }),
+      },
+    ] as const;
+    const adapters = new ProviderAdapterRegistry(
+      providers.map(({ adapter }) => adapter),
+    );
+    const baseRequest = {
+      type: "resume",
+      resumeText: "Candidate resume source material.",
+      parsedJD: {
+        requiredKeywords: ["TypeScript"],
+        preferredKeywords: [],
+        industry: "Technology",
+        seniorityLevel: "Senior",
+      },
+      apiKey: "private-provider-key",
+    };
+
+    await withServer(
+      createServer(createApp(createProductRouter(adapters))),
+      async (productBaseUrl) => {
+        for (const provider of providers) {
+          const response = await post(
+            productBaseUrl,
+            "/api/generate",
+            JSON.stringify({
+              ...baseRequest,
+              provider: provider.name,
+              profile: {
+                id: "profile-1",
+                skills: ["TypeScript"],
+                workHistory: [],
+                achievements: [],
+                education: [],
+                createdAt: "2026-09-05T12:00:00.000Z",
+                updatedAt: "2026-09-05T12:00:00.000Z",
+              },
+            }),
+            { "x-request-id": `malformed-profile-${provider.name}` },
+          );
+
+          assert.equal(
+            response.status,
+            400,
+            `${provider.name} should reject a malformed profile`,
+          );
+          assert.deepEqual(JSON.parse(response.body), {
+            error: {
+              code: "validation_error",
+              message: "The request was invalid.",
+              requestId: `malformed-profile-${provider.name}`,
+            },
+          });
+        }
+      },
+    );
+  });
+
+  assert.deepEqual(providerCalls, []);
+});
+
 test("maps generation provider failures to safe retryable statuses", async () => {
   const baseAdapter = createDeterministicTestAdapter("openai");
   const registry = new ProviderAdapterRegistry([
