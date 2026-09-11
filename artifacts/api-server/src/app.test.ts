@@ -1004,10 +1004,14 @@ test("maps generation provider failures to safe retryable statuses", async () =>
   await withServer(
     createServer(createApp(createProductRouter(registry))),
     async (baseUrl) => {
-      const response = await post(
-        baseUrl,
-        "/api/generate",
-        JSON.stringify({
+      const parsedJD = {
+        requiredKeywords: ["TypeScript"],
+        preferredKeywords: [],
+        industry: "Technology",
+        seniorityLevel: "Senior",
+      };
+      const requests = [
+        {
           type: "resume",
           profile: {
             id: "profile-1",
@@ -1020,19 +1024,36 @@ test("maps generation provider failures to safe retryable statuses", async () =>
             updatedAt: "2026-09-05T12:00:00.000Z",
           },
           resumeText: "Candidate resume source material.",
-          parsedJD: {
-            requiredKeywords: ["TypeScript"],
-            preferredKeywords: [],
-            industry: "Technology",
-            seniorityLevel: "Senior",
-          },
+          parsedJD,
           provider: "openai",
           apiKey: "secret-request-credential",
-        }),
-      );
-      assert.equal(response.status, 504);
-      assert.deepEqual(JSON.parse(response.body).error.code, "provider_error");
-      assert.doesNotMatch(response.body, /secret-request-credential/);
+        },
+        {
+          type: "coverLetter",
+          resumeText: "Private cover-letter resume source material.",
+          parsedJD,
+          provider: "openai",
+          apiKey: "secret-request-credential",
+          options: { format: "markdown" },
+        },
+      ];
+
+      for (const request of requests) {
+        const response = await post(
+          baseUrl,
+          "/api/generate",
+          JSON.stringify(request),
+        );
+        assert.equal(response.status, 504);
+        assert.deepEqual(
+          JSON.parse(response.body).error.code,
+          "provider_error",
+        );
+        assert.doesNotMatch(
+          response.body,
+          /secret-request-credential|Private cover-letter resume source material/,
+        );
+      }
     },
   );
 });
@@ -1109,6 +1130,17 @@ test("keeps Unicode request text and raw provider payloads out of direct API fai
           },
         },
         {
+          operation: "generate-cover-letter",
+          body: {
+            type: "coverLetter",
+            resumeText: privateValues.resume,
+            parsedJD,
+            provider: "openai",
+            apiKey: privateValues.credential,
+            options: { format: "markdown" },
+          },
+        },
+        {
           operation: "ats-check",
           body: {
             generatedContent: privateValues.generatedDraft,
@@ -1123,7 +1155,11 @@ test("keeps Unicode request text and raw provider payloads out of direct API fai
         const requestId = `unicode-direct-${request.operation}`;
         const response = await post(
           baseUrl,
-          `/api/${request.operation}`,
+          request.operation === "parse-jd"
+            ? "/api/parse-jd"
+            : request.operation === "ats-check"
+              ? "/api/ats-check"
+              : "/api/generate",
           JSON.stringify(request.body),
           { "x-request-id": requestId },
         );
@@ -1273,6 +1309,17 @@ test("keeps every direct multilingual provider failure private and normalized ac
             },
           },
           {
+            operation: "generate-cover-letter",
+            body: {
+              type: "coverLetter",
+              resumeText: privateValues.resume,
+              parsedJD,
+              provider,
+              apiKey: privateValues.credential,
+              options: { format: "markdown" },
+            },
+          },
+          {
             operation: "ats-check",
             body: {
               generatedContent: privateValues.generatedDraft,
@@ -1290,7 +1337,11 @@ test("keeps every direct multilingual provider failure private and normalized ac
             const requestId = `multilingual-${provider}-${failure.code}-${request.operation}`;
             const response = await post(
               baseUrl,
-              `/api/${request.operation}`,
+              request.operation === "parse-jd"
+                ? "/api/parse-jd"
+                : request.operation === "ats-check"
+                  ? "/api/ats-check"
+                  : "/api/generate",
               JSON.stringify(request.body),
               { "x-request-id": requestId },
             );
@@ -1406,37 +1457,66 @@ test("maps timeout and rate-limit responses safely for every provider adapter", 
           for (const mode of ["timeout", "rate-limited"] as const) {
             upstreamMode = mode;
             const privateRequestText = `private-${provider}-request`;
-            const response = await post(
-              productBaseUrl,
-              "/api/parse-jd",
-              JSON.stringify({
-                jdText: privateRequestText,
-                provider,
-                apiKey: "private-provider-key",
-                baseUrl,
-                model: `fixture-${provider}`,
-              }),
-            );
+            const requests = [
+              {
+                operation: "parse-jd",
+                body: {
+                  jdText: privateRequestText,
+                  provider,
+                  apiKey: "private-provider-key",
+                  baseUrl,
+                  model: `fixture-${provider}`,
+                },
+              },
+              {
+                operation: "generate-cover-letter",
+                body: {
+                  type: "coverLetter",
+                  resumeText: privateRequestText,
+                  parsedJD: {
+                    requiredKeywords: ["TypeScript"],
+                    preferredKeywords: [],
+                    industry: "Technology",
+                    seniorityLevel: "Senior",
+                  },
+                  provider,
+                  apiKey: "private-provider-key",
+                  baseUrl,
+                  model: `fixture-${provider}`,
+                  options: { format: "markdown" },
+                },
+              },
+            ] as const;
 
-            assert.equal(
-              response.status,
-              mode === "timeout" ? 504 : 429,
-              `${provider} ${mode} should map to the documented HTTP status`,
-            );
-            const error = JSON.parse(response.body).error;
-            assert.equal(error.code, "provider_error");
-            assert.equal(
-              error.message,
-              mode === "timeout"
-                ? "The provider request timed out."
-                : "The provider is rate limited.",
-            );
-            assert.match(String(error.requestId), /.+/);
-            assert.doesNotMatch(
-              response.body,
-              /private-provider-key|private request text|private-(?:openai|anthropic|gemini|mistral|opencode-go)-request|rate_limit_exceeded|request_timeout/,
-              `${provider} ${mode} must not expose upstream or request details`,
-            );
+            for (const request of requests) {
+              const response = await post(
+                productBaseUrl,
+                request.operation === "parse-jd"
+                  ? "/api/parse-jd"
+                  : "/api/generate",
+                JSON.stringify(request.body),
+              );
+
+              assert.equal(
+                response.status,
+                mode === "timeout" ? 504 : 429,
+                `${provider} ${mode} ${request.operation} should map to the documented HTTP status`,
+              );
+              const error = JSON.parse(response.body).error;
+              assert.equal(error.code, "provider_error");
+              assert.equal(
+                error.message,
+                mode === "timeout"
+                  ? "The provider request timed out."
+                  : "The provider is rate limited.",
+              );
+              assert.match(String(error.requestId), /.+/);
+              assert.doesNotMatch(
+                response.body,
+                /private-provider-key|private request text|private-(?:openai|anthropic|gemini|mistral|opencode-go)-request|rate_limit_exceeded|request_timeout/,
+                `${provider} ${mode} ${request.operation} must not expose upstream or request details`,
+              );
+            }
           }
         }
       },
@@ -1445,8 +1525,8 @@ test("maps timeout and rate-limit responses safely for every provider adapter", 
 
   assert.equal(
     upstreamRequests.length,
-    10,
-    "each provider should reach the local upstream fixture for both failures",
+    20,
+    "each provider should reach the local upstream fixture for both failures and request types",
   );
 });
 
