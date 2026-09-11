@@ -479,6 +479,63 @@ for (const providerCase of cases) {
       },
     );
   });
+
+  test(`${providerCase.provider} maps retryable cover-letter failures safely`, async () => {
+    for (const [status, code, message] of [
+      [429, "rate_limited", "The provider is rate limited."],
+      [500, "upstream_error", "The provider request failed."],
+    ] as const) {
+      const adapter = providerCase.createAdapter(() =>
+        providerResponse(providerCase.provider, "private response body", status),
+      );
+      await assert.rejects(
+        async () => {
+          await adapter.generate(coverLetterRequest(providerCase.provider));
+        },
+        (error: unknown) => {
+          assert.deepEqual(error, {
+            code,
+            message,
+            provider: providerCase.provider,
+            retryable: true,
+          });
+          assert.doesNotMatch(
+            JSON.stringify(error),
+            /private-provider-key|private response body|private_upstream_detail/,
+          );
+          return true;
+        },
+      );
+    }
+
+    const timeoutAdapter = providerCase.createAdapter(
+      () =>
+        new Promise<Response>((_resolve, reject) => {
+          const error = new Error("private timeout detail");
+          error.name = "AbortError";
+          setTimeout(() => reject(error), 10);
+        }),
+      1,
+    );
+    await assert.rejects(
+      async () => {
+        await timeoutAdapter.generate(coverLetterRequest(providerCase.provider));
+      },
+      (error: unknown) => {
+        assert.deepEqual(error, {
+          code: "timeout",
+          message: "The provider request timed out.",
+          provider: providerCase.provider,
+          retryable: true,
+        });
+        assert.doesNotMatch(
+          JSON.stringify(error),
+          /private-provider-key|private timeout detail/,
+        );
+        return true;
+      },
+    );
+  });
 }
 
 test("maps each provider operation to its documented transport envelope", async () => {

@@ -299,6 +299,75 @@ test("keeps direct cover-letter failures safe and actionable", async () => {
   );
 });
 
+test("maps retryable direct cover-letter failures safely", async () => {
+  const request = {
+    type: "coverLetter" as const,
+    profile,
+    resumeText: "Candidate resume source material.",
+    parsedJD,
+    options: { format: "markdown" as const },
+    provider: "openai" as const,
+    apiKey: "private-provider-key",
+  };
+
+  for (const [status, code, message] of [
+    [429, "rate_limited", "The provider is rate limited."],
+    [500, "upstream_error", "The provider request failed."],
+  ] as const) {
+    const adapter = new OpenAIAdapter({
+      transport: transportFor(completion("private response body", status)),
+    });
+    await assert.rejects(
+      adapter.generate(request),
+      (error: unknown) => {
+        assert.deepEqual(error, {
+          code,
+          message,
+          provider: "openai",
+          retryable: true,
+        });
+        assert.doesNotMatch(
+          JSON.stringify(error),
+          /private-provider-key|private response body|private upstream details/,
+        );
+        return true;
+      },
+    );
+  }
+
+  const timeoutAdapter = new OpenAIAdapter({
+    transport: new OpenAITransport({
+      timeoutMs: 1,
+      maxRetries: 0,
+      fetch: async (_input, init) =>
+        new Promise<Response>((_resolve, reject) => {
+          init?.signal?.addEventListener("abort", () => {
+            const error = new Error("private timeout details");
+            error.name = "AbortError";
+            reject(error);
+          });
+        }),
+      sleep: async () => {},
+    }),
+  });
+  await assert.rejects(
+    timeoutAdapter.generate(request),
+    (error: unknown) => {
+      assert.deepEqual(error, {
+        code: "timeout",
+        message: "The provider request timed out.",
+        provider: "openai",
+        retryable: true,
+      });
+      assert.doesNotMatch(
+        JSON.stringify(error),
+        /private-provider-key|private timeout details/,
+      );
+      return true;
+    },
+  );
+});
+
 test("rejects malformed structured output without exposing response text", async () => {
   const secret = "private-provider-response";
   const transport = transportFor(completion(`not-json ${secret}`));
