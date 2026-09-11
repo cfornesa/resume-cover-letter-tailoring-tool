@@ -9094,6 +9094,36 @@ test("searches mounted saved-library labels, source text, and legacy records", a
       sessionId,
       `button-use-resume-${records.legacyResumeId}`,
     );
+    await clickTestId(client, sessionId, "button-clear-resumes-search");
+    await waitForMissingTestId(
+      client,
+      sessionId,
+      "button-clear-resumes-search",
+    );
+    assert.equal(
+      await evaluate(
+        client,
+        sessionId,
+        `document.querySelector('[data-testid="input-resumes-search"]')?.value`,
+      ),
+      "",
+      "clearing the resume search must update the in-memory query when localStorage fails",
+    );
+    assert.deepEqual(
+      (
+        await evaluate(
+          client,
+          sessionId,
+          `Array.from(document.querySelectorAll('[data-testid^="button-use-resume-"]')).map((element) => element.getAttribute("data-testid")?.replace("button-use-resume-", "")).sort()`,
+        )
+      ),
+      [
+        records.labeledResumeId,
+        records.unlabeledResumeId,
+        records.legacyResumeId,
+      ].sort(),
+      "clearing the resume search must show every matching record again",
+    );
 
     await clickTestId(client, sessionId, "library-tab-jobs");
     await waitForTestId(client, sessionId, "input-jobs-search");
@@ -9682,6 +9712,32 @@ test("keeps mounted saved-library searches usable when localStorage fails", asyn
       sessionId,
       `button-use-job-${records.legacyJobId}`,
     );
+    await clickTestId(client, sessionId, "button-clear-jobs-search");
+    await waitForMissingTestId(
+      client,
+      sessionId,
+      "button-clear-jobs-search",
+    );
+    assert.equal(
+      await evaluate(
+        client,
+        sessionId,
+        `document.querySelector('[data-testid="input-jobs-search"]')?.value`,
+      ),
+      "",
+      "clearing the job search must update the in-memory query when localStorage fails",
+    );
+    assert.deepEqual(
+      (
+        await evaluate(
+          client,
+          sessionId,
+          `Array.from(document.querySelectorAll('[data-testid^="button-use-job-"]')).map((element) => element.getAttribute("data-testid")?.replace("button-use-job-", "")).sort()`,
+        )
+      ),
+      [records.labeledJobId, records.unlabeledJobId, records.legacyJobId].sort(),
+      "clearing the job search must show every matching record again",
+    );
 
     const storageFailureState = await evaluate(
       client,
@@ -9695,6 +9751,10 @@ test("keeps mounted saved-library searches usable when localStorage fails", asyn
     assert.ok(
       storageFailureState.setItem > 0,
       "the mounted library test must exercise a localStorage write failure",
+    );
+    assert.ok(
+      storageFailureState.removeItem > 0,
+      "the mounted library test must exercise a localStorage clear failure",
     );
     assert.equal(
       await evaluate(
