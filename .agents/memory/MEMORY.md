@@ -31,3 +31,4 @@
 - [Browser test baseline comparison](browser-test-baseline-comparison.md) — compare a focused browser failure against HEAD when it stops before changed assertions.
 - [Persona-free generation snapshots](persona-free-generation-snapshots.md) — workspace hydration must load unassigned generations by job, not only through the Persona index.
 - [Configured provider matrices](configured-provider-matrices.md) — runtime registration and privacy fixtures should derive from one configured adapter factory.
+- [API test environment isolation](api-test-isolation.md) — tests that matrix provider retry environment variables must run in isolated test processes.
