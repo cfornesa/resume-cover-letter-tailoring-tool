@@ -14018,7 +14018,7 @@ test("keeps mounted provider failures private through the browser proxy", async 
       await waitForPageText(
         client,
         sessionId,
-        "Keep the connection in your hands.",
+        "Keep your connections in your hands.",
       );
       assert.equal(
         await evaluate(client, sessionId, "window.location.pathname"),
@@ -14037,7 +14037,7 @@ test("keeps mounted provider failures private through the browser proxy", async 
       await waitForPageText(
         client,
         sessionId,
-        "Keep the connection in your hands.",
+        "Keep your connections in your hands.",
       );
       assert.equal(
         await evaluate(client, sessionId, "window.location.pathname"),
@@ -14055,7 +14055,7 @@ test("keeps mounted provider failures private through the browser proxy", async 
       await waitForPageText(
         client,
         sessionId,
-        "Keep the connection in your hands.",
+        "Keep your connections in your hands.",
       );
       assert.equal(
         await evaluate(client, sessionId, "window.location.pathname"),
@@ -14196,7 +14196,7 @@ test("keeps mounted provider failures private through the browser proxy", async 
         await waitForPageText(
           client,
           sessionId,
-          "Keep the connection in your hands.",
+          "Keep your connections in your hands.",
         );
         await clickTestId(client, sessionId, "link-back-workspace");
         await waitForTestId(client, sessionId, "provider-fixture-panel");
