@@ -9475,16 +9475,6 @@ test("searches mounted saved-library labels, source text, and legacy records", a
       false,
       "the final resume page must offer navigation back through the archive",
     );
-    await setSelectValue(
-      client,
-      sessionId,
-      "select-resumes-page",
-      "0",
-    );
-    assert.ok(
-      (await visibleRecordIds("resume")).includes(archive.firstResumeId),
-      "the resume page selector must return to the first page",
-    );
 
     await clickTestId(client, sessionId, "library-tab-jobs");
     await waitForTestId(client, sessionId, "input-jobs-search");
@@ -9583,15 +9573,64 @@ test("searches mounted saved-library labels, source text, and legacy records", a
       false,
       "the final job page must offer navigation back through the archive",
     );
-    await setSelectValue(
+
+    await reloadBrowserPage(client, sessionId);
+    await waitForTestId(client, sessionId, "button-new-profile");
+    await clickTestId(client, sessionId, "library-tab-resumes");
+    await waitForTestId(client, sessionId, "select-resumes-page");
+    assert.equal(
+      await evaluate(
+        client,
+        sessionId,
+        `document.querySelector('[data-testid="select-resumes-page"]')?.value`,
+      ),
+      "1",
+      "reloading must restore the selected resume archive page",
+    );
+    await clickTestId(client, sessionId, "library-tab-jobs");
+    await waitForTestId(client, sessionId, "select-jobs-page");
+    assert.equal(
+      await evaluate(
+        client,
+        sessionId,
+        `document.querySelector('[data-testid="select-jobs-page"]')?.value`,
+      ),
+      "1",
+      "reloading must restore the selected job-description archive page",
+    );
+
+    await evaluate(
       client,
       sessionId,
-      "select-jobs-page",
-      "0",
+      `import(${JSON.stringify(`${basePath}src/lib/indexed-db.ts`)}).then(async ({ createLocalStore }) => {
+        const store = createLocalStore();
+        const resumes = await store.listResumes();
+        const jobs = await store.listJobDescriptions();
+        for (const resume of resumes.slice(40)) await store.deleteResume(resume.id);
+        for (const job of jobs.slice(40)) await store.deleteJobDescription(job.id);
+        return { resumesRemaining: (await store.listResumes()).length, jobsRemaining: (await store.listJobDescriptions()).length };
+      })`,
     );
-    assert.ok(
-      (await visibleRecordIds("job")).includes(archive.firstJobId),
-      "the job page selector must return to the first page",
+    await waitForMissingTestId(client, sessionId, "library-pagination-jobs");
+    assert.equal(
+      await evaluate(
+        client,
+        sessionId,
+        `localStorage.getItem("draftline-library-job-page")`,
+      ),
+      "0",
+      "shrinking the job archive must clamp and persist its restored page",
+    );
+    await clickTestId(client, sessionId, "library-tab-resumes");
+    await waitForMissingTestId(client, sessionId, "library-pagination-resumes");
+    assert.equal(
+      await evaluate(
+        client,
+        sessionId,
+        `localStorage.getItem("draftline-library-resume-page")`,
+      ),
+      "0",
+      "shrinking the resume archive must clamp and persist its restored page",
     );
 
     await clickTestId(client, sessionId, "library-tab-generations");

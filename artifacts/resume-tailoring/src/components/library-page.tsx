@@ -106,6 +106,8 @@ const LIBRARY_PAGE_SIZE = 50;
 const RESUME_FILTER_STORAGE_KEY = 'draftline-library-resume-filter';
 const RESUME_SEARCH_STORAGE_KEY = 'draftline-library-resume-search';
 const JOB_SEARCH_STORAGE_KEY = 'draftline-library-job-search';
+const RESUME_PAGE_STORAGE_KEY = 'draftline-library-resume-page';
+const JOB_PAGE_STORAGE_KEY = 'draftline-library-job-page';
 
 type GenerationUndoEntry = {
   generation: Generation;
@@ -196,6 +198,29 @@ function saveLibrarySearch(storageKey: string, search: string) {
     }
   } catch {
     // The search still works for this visit when browser storage is unavailable.
+  }
+}
+
+function parseLibraryPage(value: string | null) {
+  const page = Number(value);
+  return Number.isSafeInteger(page) && page >= 0 ? page : 0;
+}
+
+function readLibraryPage(storageKey: string) {
+  if (typeof window === 'undefined') return 0;
+  try {
+    return parseLibraryPage(window.localStorage.getItem(storageKey));
+  } catch {
+    return 0;
+  }
+}
+
+function saveLibraryPage(storageKey: string, page: number) {
+  if (typeof window === 'undefined') return;
+  try {
+    window.localStorage.setItem(storageKey, String(page));
+  } catch {
+    // Pagination still works for this visit when browser storage is unavailable.
   }
 }
 
@@ -873,8 +898,12 @@ export function LibraryPage() {
   const [jobSearch, setJobSearch] = useState(() =>
     readLibrarySearch(JOB_SEARCH_STORAGE_KEY),
   );
-  const [resumePage, setResumePage] = useState(0);
-  const [jobPage, setJobPage] = useState(0);
+  const [resumePage, setResumePage] = useState(() =>
+    readLibraryPage(RESUME_PAGE_STORAGE_KEY),
+  );
+  const [jobPage, setJobPage] = useState(() =>
+    readLibraryPage(JOB_PAGE_STORAGE_KEY),
+  );
   const [profiles, setProfiles] = useState<Profile[]>([]);
   const [resumes, setResumes] = useState<Resume[]>([]);
   const [jobs, setJobs] = useState<JobDescription[]>([]);
@@ -962,12 +991,16 @@ export function LibraryPage() {
   );
 
   useEffect(() => {
-    setResumePage(0);
-  }, [resumeFilter, resumeSearch]);
+    if (loading || resumePage === visibleResumePage) return;
+    setResumePage(visibleResumePage);
+    saveLibraryPage(RESUME_PAGE_STORAGE_KEY, visibleResumePage);
+  }, [loading, resumePage, visibleResumePage]);
 
   useEffect(() => {
-    setJobPage(0);
-  }, [jobSearch]);
+    if (loading || jobPage === visibleJobPage) return;
+    setJobPage(visibleJobPage);
+    saveLibraryPage(JOB_PAGE_STORAGE_KEY, visibleJobPage);
+  }, [jobPage, loading, visibleJobPage]);
 
   useEffect(() => () => {
     for (const timeout of undoTimeoutsRef.current.values()) clearTimeout(timeout);
@@ -1036,6 +1069,8 @@ export function LibraryPage() {
     const handleStorage = (event: StorageEvent) => {
       if (event.key !== RESUME_FILTER_STORAGE_KEY) return;
       setResumeFilter(parseResumeFilter(event.newValue));
+      setResumePage(0);
+      saveLibraryPage(RESUME_PAGE_STORAGE_KEY, 0);
     };
 
     window.addEventListener('storage', handleStorage);
@@ -1112,7 +1147,35 @@ export function LibraryPage() {
 
   const handleResumeFilterChange = (filter: ResumeFilter) => {
     setResumeFilter(filter);
+    setResumePage(0);
+    saveLibraryPage(RESUME_PAGE_STORAGE_KEY, 0);
     saveResumeFilter(filter);
+  };
+
+  const handleResumeSearchChange = (search: string) => {
+    setResumeSearch(search);
+    setResumePage(0);
+    saveLibraryPage(RESUME_PAGE_STORAGE_KEY, 0);
+    saveLibrarySearch(RESUME_SEARCH_STORAGE_KEY, search);
+  };
+
+  const handleJobSearchChange = (search: string) => {
+    setJobSearch(search);
+    setJobPage(0);
+    saveLibraryPage(JOB_PAGE_STORAGE_KEY, 0);
+    saveLibrarySearch(JOB_SEARCH_STORAGE_KEY, search);
+  };
+
+  const handleResumePageChange = (page: number) => {
+    const nextPage = Number.isSafeInteger(page) && page >= 0 ? page : 0;
+    setResumePage(nextPage);
+    saveLibraryPage(RESUME_PAGE_STORAGE_KEY, nextPage);
+  };
+
+  const handleJobPageChange = (page: number) => {
+    const nextPage = Number.isSafeInteger(page) && page >= 0 ? page : 0;
+    setJobPage(nextPage);
+    saveLibraryPage(JOB_PAGE_STORAGE_KEY, nextPage);
   };
 
   const openJobForm = (job: JobDescription) => {
@@ -1492,13 +1555,9 @@ export function LibraryPage() {
                   value={activeSourceSearch}
                   onChange={(event) => {
                     if (tab === 'resumes') {
-                      const search = event.target.value;
-                      setResumeSearch(search);
-                      saveLibrarySearch(RESUME_SEARCH_STORAGE_KEY, search);
+                        handleResumeSearchChange(event.target.value);
                     } else {
-                      const search = event.target.value;
-                      setJobSearch(search);
-                      saveLibrarySearch(JOB_SEARCH_STORAGE_KEY, search);
+                        handleJobSearchChange(event.target.value);
                     }
                   }}
                   placeholder={sourceSearchPlaceholder}
@@ -1510,11 +1569,9 @@ export function LibraryPage() {
                     data-testid={`button-clear-${tab}-search`}
                     onClick={() => {
                       if (tab === 'resumes') {
-                        setResumeSearch('');
-                        saveLibrarySearch(RESUME_SEARCH_STORAGE_KEY, '');
+                        handleResumeSearchChange('');
                       } else {
-                        setJobSearch('');
-                        saveLibrarySearch(JOB_SEARCH_STORAGE_KEY, '');
+                        handleJobSearchChange('');
                       }
                     }}
                     className="library-button library-button-secondary shrink-0"
@@ -1564,7 +1621,7 @@ export function LibraryPage() {
                     page={visibleResumePage}
                     pageCount={resumePageCount}
                     totalCount={filteredResumes.length}
-                    onPageChange={setResumePage}
+                    onPageChange={handleResumePageChange}
                   />
                 )}
                 {tab === 'jobs' && (
@@ -1573,7 +1630,7 @@ export function LibraryPage() {
                     page={visibleJobPage}
                     pageCount={jobPageCount}
                     totalCount={filteredJobs.length}
-                    onPageChange={setJobPage}
+                    onPageChange={handleJobPageChange}
                   />
                 )}
             </div>
