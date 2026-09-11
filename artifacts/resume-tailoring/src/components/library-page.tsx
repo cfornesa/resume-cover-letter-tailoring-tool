@@ -1167,6 +1167,10 @@ export function LibraryPage() {
 
   useEffect(() => {
     const handleStorage = (event: StorageEvent) => {
+      if (event.key === LIBRARY_TAB_STORAGE_KEY) {
+        setTab(parseLibraryTab(event.newValue));
+        return;
+      }
       if (event.key === RESUME_FILTER_STORAGE_KEY) {
         setResumeFilter(parseResumeFilter(event.newValue));
         setResumePage(0);

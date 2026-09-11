@@ -2546,6 +2546,35 @@ async function waitForTestId(client, sessionId, testId, timeout = 5_000) {
   );
 }
 
+async function waitForSelectedLibraryTab(
+  client,
+  sessionId,
+  tabId,
+  timeout = 5_000,
+) {
+  const encodedTabId = JSON.stringify(`library-tab-${tabId}`);
+  await evaluate(
+    client,
+    sessionId,
+    `new Promise((resolve, reject) => {
+      const deadline = Date.now() + ${timeout};
+      const check = () => {
+        const selectedTab = document.querySelector('[role="tab"][aria-selected="true"]');
+        if (selectedTab?.id === ${encodedTabId}) {
+          resolve(true);
+          return;
+        }
+        if (Date.now() >= deadline) {
+          reject(new Error("Timed out waiting for the synchronized library section."));
+          return;
+        }
+        setTimeout(check, 20);
+      };
+      check();
+    })`,
+  );
+}
+
 async function waitForMissingTestId(
   client,
   sessionId,
@@ -9213,6 +9242,103 @@ test("filters saved resumes by Persona assignment and remembers combined choices
       ),
       "unassigned",
       "clearing the search must keep the unassigned Persona filter",
+    );
+  } finally {
+    await client?.close();
+    await stopProcess(browser);
+    await stopProcess(appProcess);
+    await rm(browserProfile, {
+      recursive: true,
+      force: true,
+      maxRetries: 10,
+      retryDelay: 100,
+    });
+  }
+});
+
+test("keeps library sections synchronized across open tabs", async () => {
+  const appPort = await getFreePort();
+  const appProcess = spawn(
+    "pnpm",
+    ["--filter", "@workspace/resume-tailoring", "run", "dev"],
+    {
+      env: {
+        ...process.env,
+        BASE_PATH: "/",
+        PORT: String(appPort),
+        NODE_ENV: "test",
+      },
+      detached: true,
+      stdio: "ignore",
+    },
+  );
+  const browserProfile = await mkdtemp(
+    join(tmpdir(), "library-section-cross-tab-browser-"),
+  );
+  let browser;
+  let client;
+  let firstSessionId;
+  let secondSessionId;
+
+  try {
+    const appUrl = `http://127.0.0.1:${appPort}/`;
+    await waitForHttp(appUrl);
+    ({ browser, client, sessionId: firstSessionId } = await launchBrowser(
+      appUrl,
+      browserProfile,
+    ));
+
+    const sourceRecords = await seedSourceRecords(client, firstSessionId);
+    await reloadPage(client, firstSessionId);
+    await clickTestId(client, firstSessionId, "link-library");
+    await waitForTestId(client, firstSessionId, "button-new-profile");
+
+    ({ sessionId: secondSessionId } = await openBrowserTab(client, appUrl));
+    await clickTestId(client, secondSessionId, "link-library");
+    await waitForTestId(client, secondSessionId, "button-new-profile");
+
+    for (const tabId of ["profiles", "resumes", "jobs", "generations"]) {
+      await clickTestId(client, firstSessionId, `library-tab-${tabId}`);
+      await waitForSelectedLibraryTab(client, secondSessionId, tabId);
+    }
+
+    await clickTestId(client, firstSessionId, "library-tab-jobs");
+    await waitForSelectedLibraryTab(client, secondSessionId, "jobs");
+    await evaluate(
+      client,
+      firstSessionId,
+      `localStorage.setItem("draftline-library-resume-page", "1")`,
+    );
+    await evaluate(
+      client,
+      firstSessionId,
+      `localStorage.setItem("draftline-library-job-page", "1")`,
+    );
+    await new Promise((resolve) => setTimeout(resolve, 100));
+    assert.equal(
+      await evaluate(
+        client,
+        secondSessionId,
+        `document.querySelector('[role="tab"][aria-selected="true"]')?.id`,
+      ),
+      "library-tab-jobs",
+      "unrelated pagination preference changes must not change the selected section",
+    );
+
+    await evaluate(
+      client,
+      firstSessionId,
+      `localStorage.setItem("draftline-library-tab", "not-a-section")`,
+    );
+    await waitForSelectedLibraryTab(client, secondSessionId, "profiles");
+    assert.equal(
+      await evaluate(
+        client,
+        secondSessionId,
+        `document.querySelector('[data-testid="button-edit-profile-${sourceRecords.profileId}"]') !== null`,
+      ),
+      true,
+      "an invalid section event must keep the existing library available",
     );
   } finally {
     await client?.close();
