@@ -13286,8 +13286,60 @@ test("runs provider flows through the local fixture route without credentials", 
     await waitForTestId(client, sessionId, "textarea-generated-resume");
     await waitForTestId(client, sessionId, "textarea-generated-coverLetter");
     assert.equal(
+      await readGeneratedValue(client, sessionId, "resume"),
+      "Fixture tailored resume for Alex Candidate",
+      "the Persona-free generated resume must survive a mounted workspace reload",
+    );
+    assert.equal(
       await readGeneratedValue(client, sessionId, "coverLetter"),
       "Fixture cover letter for Alex Candidate",
+      "the Persona-free cover letter must survive a mounted workspace reload",
+    );
+    const restoredPersonaFreeWorkspace = await evaluate(
+      client,
+      sessionId,
+      `import("/src/lib/indexed-db.ts").then(async ({ createLocalStore }) => {
+        const store = createLocalStore();
+        const snapshot = await store.getWorkspaceSnapshot();
+        const generations = snapshot.draft?.jdId
+          ? await store.listGenerations({ jdId: snapshot.draft.jdId })
+          : [];
+        return {
+          draftJobId: snapshot.draft?.jdId,
+          draftProfileId: snapshot.draft?.profileId ?? null,
+          generations: generations.map((generation) => ({
+            type: generation.type,
+            content: generation.content,
+            profileId: generation.profileId ?? null,
+          })).sort((left, right) => left.type.localeCompare(right.type)),
+        };
+      })`,
+    );
+    assert.equal(
+      restoredPersonaFreeWorkspace.draftJobId,
+      beforeReloadSnapshot.snapshot.draft?.jdId,
+      "the reloaded workspace must stay associated with the saved job",
+    );
+    assert.equal(
+      restoredPersonaFreeWorkspace.draftProfileId,
+      null,
+      "the reloaded workspace must remain Persona-free",
+    );
+    assert.deepEqual(
+      restoredPersonaFreeWorkspace.generations,
+      [
+        {
+          type: "coverLetter",
+          content: "Fixture cover letter for Alex Candidate",
+          profileId: null,
+        },
+        {
+          type: "resume",
+          content: "Fixture tailored resume for Alex Candidate",
+          profileId: null,
+        },
+      ].sort((left, right) => left.type.localeCompare(right.type)),
+      "the reloaded workspace must find both Persona-free results by job without inventing Persona links",
     );
     await waitForTestIdText(
       client,
@@ -13460,6 +13512,7 @@ test("supports Persona-free results from the saved library", async () => {
     await clickTestId(client, sessionId, "link-library");
     await waitForTestId(client, sessionId, "button-new-profile");
     const records = await seedPersonaFreeGenerationLibrary(client, sessionId);
+    await clickTestId(client, sessionId, "link-library");
     await clickTestId(client, sessionId, "library-tab-generations");
     await waitForTestId(
       client,
