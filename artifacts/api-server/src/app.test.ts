@@ -730,6 +730,105 @@ test("keeps malformed and refused cover-letter provider failures safe through th
   assert.match(serializedLogs, /"classification":"refused"/);
 });
 
+test("keeps retryable cover-letter provider failures safe at the API boundary", async () => {
+  const privateValues = {
+    resume: "private cover-letter resume source",
+    credential: "private cover-letter provider credential",
+    upstreamBody: "private cover-letter upstream response body",
+    timeoutDetails: "private cover-letter timeout details",
+  };
+  const parsedJD = {
+    requiredKeywords: ["TypeScript"],
+    preferredKeywords: [],
+    industry: "Technology",
+    seniorityLevel: "Senior",
+  };
+  const request = {
+    type: "coverLetter" as const,
+    resumeText: privateValues.resume,
+    parsedJD,
+    provider: "openai" as const,
+    apiKey: privateValues.credential,
+    options: { format: "markdown" as const },
+  };
+  const failures = [
+    {
+      code: "rate_limited" as const,
+      status: 429,
+      message: "The provider is rate limited.",
+      privateDetails: privateValues.upstreamBody,
+    },
+    {
+      code: "upstream_error" as const,
+      status: 502,
+      message: "The provider request failed.",
+      privateDetails: privateValues.upstreamBody,
+    },
+    {
+      code: "timeout" as const,
+      status: 504,
+      message: "The provider request timed out.",
+      privateDetails: privateValues.timeoutDetails,
+    },
+  ] as const;
+  let failureCode: (typeof failures)[number]["code"] = failures[0].code;
+  const registry = new ProviderAdapterRegistry([
+    {
+      provider: "openai",
+      parseJobDescription: () => parsedJD,
+      generate: () => {
+        const failure = failures.find(({ code }) => code === failureCode);
+        if (!failure) {
+          throw new Error("Test failure case was not configured.");
+        }
+        throw {
+          ...providerError("openai", failure.code, true),
+          message: `${failure.privateDetails} ${privateValues.credential}`,
+        };
+      },
+      checkAts: () => ({
+        matchScore: 90,
+        missingCritical: [],
+        missingPreferred: [],
+        inferredIndustryGaps: [],
+      }),
+    },
+  ]);
+
+  await withServer(
+    createServer(createApp(createProductRouter(registry))),
+    async (baseUrl) => {
+      for (const failure of failures) {
+        failureCode = failure.code;
+        const requestId = `cover-letter-retry-${failure.code}`;
+        const response = await post(
+          baseUrl,
+          "/api/generate",
+          JSON.stringify(request),
+          { "x-request-id": requestId },
+        );
+
+        assert.equal(response.status, failure.status);
+        assert.deepEqual(JSON.parse(response.body), {
+          error: {
+            code: "provider_error",
+            message: failure.message,
+            requestId,
+          },
+        });
+        assert.equal(response.headers["x-request-id"], requestId);
+        for (const privateValue of Object.values(privateValues)) {
+          assert.equal(
+            response.body.includes(privateValue),
+            false,
+            `${failure.code} cover-letter response must not expose ${privateValue}`,
+          );
+        }
+      }
+    },
+  );
+});
+
 test("forwards null and omitted generation profiles as explicit null to every provider", async () => {
   const normalizedPrompts: Array<{
     provider: string;
