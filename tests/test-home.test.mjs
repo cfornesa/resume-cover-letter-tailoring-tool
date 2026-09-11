@@ -2949,6 +2949,7 @@ async function seedLargeLibrarySearchScenario(client, sessionId, basePath = "/")
         firstResumeId: sortedArchiveResumes[0].id,
         jobTargetId: archiveJobs[0].id,
         firstJobId: sortedArchiveJobs[0].id,
+        jobSecondPageIds: sortedArchiveJobs.slice(50).map(({ id }) => id),
       };
     })`,
   );
@@ -9574,6 +9575,67 @@ test("searches mounted saved-library labels, source text, and legacy records", a
       "the final job page must offer navigation back through the archive",
     );
 
+    await setControlValue(
+      client,
+      sessionId,
+      "input-jobs-search",
+      "Archive",
+    );
+    await waitForTestId(client, sessionId, "select-jobs-page");
+    await setSelectValue(
+      client,
+      sessionId,
+      "select-jobs-page",
+      "1",
+    );
+    await waitForTestIdText(
+      client,
+      sessionId,
+      "status-jobs-pagination",
+      "Showing 51–100 of 100 job descriptions",
+    );
+    assert.deepEqual(
+      await visibleRecordIds("job"),
+      archive.jobSecondPageIds,
+      "the filtered job archive must show the expected IDs on its second page",
+    );
+
+    await clickTestId(client, sessionId, "link-back-workspace");
+    await waitForTestId(client, sessionId, "select-active-profile");
+    await clickTestId(client, sessionId, "link-library");
+    await waitForTestId(client, sessionId, "button-new-profile");
+    await clickTestId(client, sessionId, "library-tab-jobs");
+    await waitForTestId(client, sessionId, "input-jobs-search");
+    await waitForTestIdText(
+      client,
+      sessionId,
+      "status-jobs-pagination",
+      "Showing 51–100 of 100 job descriptions",
+    );
+    assert.equal(
+      await evaluate(
+        client,
+        sessionId,
+        `document.querySelector('[data-testid="input-jobs-search"]')?.value`,
+      ),
+      "Archive",
+      "returning to the library must restore the filtered job query",
+    );
+    assert.equal(
+      await evaluate(
+        client,
+        sessionId,
+        `document.querySelector('[data-testid="select-jobs-page"]')?.value`,
+      ),
+      "1",
+      "returning to the library must restore the filtered job page",
+    );
+    assert.deepEqual(
+      await visibleRecordIds("job"),
+      archive.jobSecondPageIds,
+      "returning to the library must preserve the filtered second-page job IDs",
+    );
+
     await reloadBrowserPage(client, sessionId);
     await waitForTestId(client, sessionId, "button-new-profile");
     await clickTestId(client, sessionId, "library-tab-resumes");
@@ -9596,7 +9658,27 @@ test("searches mounted saved-library labels, source text, and legacy records", a
         `document.querySelector('[data-testid="select-jobs-page"]')?.value`,
       ),
       "1",
-      "reloading must restore the selected job-description archive page",
+      "reloading must restore the filtered job-description archive page",
+    );
+    assert.equal(
+      await evaluate(
+        client,
+        sessionId,
+        `document.querySelector('[data-testid="input-jobs-search"]')?.value`,
+      ),
+      "Archive",
+      "reloading must restore the filtered job query",
+    );
+    await waitForTestIdText(
+      client,
+      sessionId,
+      "status-jobs-pagination",
+      "Showing 51–100 of 100 job descriptions",
+    );
+    assert.deepEqual(
+      await visibleRecordIds("job"),
+      archive.jobSecondPageIds,
+      "reloading must preserve the filtered second-page job IDs",
     );
 
     await evaluate(
