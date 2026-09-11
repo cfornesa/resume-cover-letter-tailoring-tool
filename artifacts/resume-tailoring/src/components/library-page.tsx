@@ -108,6 +108,7 @@ const RESUME_SEARCH_STORAGE_KEY = 'draftline-library-resume-search';
 const JOB_SEARCH_STORAGE_KEY = 'draftline-library-job-search';
 const RESUME_PAGE_STORAGE_KEY = 'draftline-library-resume-page';
 const JOB_PAGE_STORAGE_KEY = 'draftline-library-job-page';
+const LIBRARY_SEARCH_SESSION_FALLBACK_SUFFIX = ':session-fallback';
 
 type GenerationUndoEntry = {
   generation: Generation;
@@ -181,6 +182,29 @@ function saveResumeFilter(filter: ResumeFilter) {
 
 function readLibrarySearch(storageKey: string) {
   if (typeof window === 'undefined') return '';
+
+  const fallbackKey = `${storageKey}${LIBRARY_SEARCH_SESSION_FALLBACK_SUFFIX}`;
+  let sessionFallback: string | null = null;
+  try {
+    sessionFallback = window.sessionStorage.getItem(fallbackKey);
+  } catch {
+    // Session storage may be unavailable alongside localStorage.
+  }
+
+  if (sessionFallback !== null) {
+    try {
+      if (sessionFallback) {
+        window.localStorage.setItem(storageKey, sessionFallback);
+      } else {
+        window.localStorage.removeItem(storageKey);
+      }
+      window.sessionStorage.removeItem(fallbackKey);
+    } catch {
+      // Keep the session fallback until localStorage can accept it.
+    }
+    return sessionFallback;
+  }
+
   try {
     return window.localStorage.getItem(storageKey) ?? '';
   } catch {
@@ -190,14 +214,29 @@ function readLibrarySearch(storageKey: string) {
 
 function saveLibrarySearch(storageKey: string, search: string) {
   if (typeof window === 'undefined') return;
+  const fallbackKey = `${storageKey}${LIBRARY_SEARCH_SESSION_FALLBACK_SUFFIX}`;
+  let savedToLocalStorage = false;
   try {
     if (search) {
       window.localStorage.setItem(storageKey, search);
     } else {
       window.localStorage.removeItem(storageKey);
     }
+    savedToLocalStorage = true;
   } catch {
     // The search still works for this visit when browser storage is unavailable.
+  }
+
+  try {
+    if (savedToLocalStorage) {
+      window.sessionStorage.removeItem(fallbackKey);
+    } else {
+      // Keep an explicit empty value so a clear made during an outage wins
+      // over an older localStorage value after recovery.
+      window.sessionStorage.setItem(fallbackKey, search);
+    }
+  } catch {
+    // Session storage may be unavailable alongside localStorage.
   }
 }
 

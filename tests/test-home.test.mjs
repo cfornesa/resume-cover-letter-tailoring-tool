@@ -9672,16 +9672,20 @@ test("keeps mounted saved-library searches usable when localStorage fails", asyn
     const storage = window.localStorage;
     const prototype = Object.getPrototypeOf(storage);
     const counts = { getItem: 0, setItem: 0, removeItem: 0 };
+    const state = {
+      blocked: window.sessionStorage.getItem("__libraryStorageBlocked") !== "false",
+    };
     for (const method of Object.keys(counts)) {
       const original = prototype[method];
       prototype[method] = function (...args) {
-        if (this === storage) {
+        if (this === storage && state.blocked) {
           counts[method] += 1;
           throw new DOMException("Temporary localStorage failure", "SecurityError");
         }
         return original.apply(this, args);
       };
     }
+    window.__libraryStorageFailureState = state;
     window.__libraryStorageFailureCounts = counts;
   })();`;
   let browser;
@@ -9810,6 +9814,107 @@ test("keeps mounted saved-library searches usable when localStorage fails", asyn
       ),
       false,
       "the library must not expose the localStorage exception",
+    );
+
+    await clickTestId(client, sessionId, "library-tab-resumes");
+    await waitForTestId(client, sessionId, "input-resumes-search");
+    await setControlValue(
+      client,
+      sessionId,
+      "input-resumes-search",
+      "Platform master resume",
+    );
+    await waitForTestId(
+      client,
+      sessionId,
+      `button-use-resume-${records.labeledResumeId}`,
+    );
+    await clickTestId(client, sessionId, "library-tab-jobs");
+    await waitForTestId(client, sessionId, "input-jobs-search");
+    await setControlValue(
+      client,
+      sessionId,
+      "input-jobs-search",
+      "Platform role",
+    );
+    await waitForTestId(
+      client,
+      sessionId,
+      `button-use-job-${records.labeledJobId}`,
+    );
+
+    await evaluate(
+      client,
+      sessionId,
+      `(() => {
+        window.__libraryStorageFailureState.blocked = false;
+        sessionStorage.setItem("__libraryStorageBlocked", "false");
+        return true;
+      })()`,
+    );
+    await reloadBrowserPage(client, sessionId);
+    await waitForTestId(client, sessionId, "button-new-profile");
+    await clickTestId(client, sessionId, "library-tab-resumes");
+    await waitForTestId(client, sessionId, "input-resumes-search");
+    assert.equal(
+      await evaluate(
+        client,
+        sessionId,
+        `document.querySelector('[data-testid="input-resumes-search"]')?.value`,
+      ),
+      "Platform master resume",
+      "recovering localStorage must restore the saved resume search after reload",
+    );
+    await waitForTestId(
+      client,
+      sessionId,
+      `button-use-resume-${records.labeledResumeId}`,
+    );
+    await waitForMissingTestId(
+      client,
+      sessionId,
+      `button-use-resume-${records.unlabeledResumeId}`,
+    );
+    await waitForMissingTestId(
+      client,
+      sessionId,
+      `button-use-resume-${records.legacyResumeId}`,
+    );
+
+    await clickTestId(client, sessionId, "library-tab-jobs");
+    await waitForTestId(client, sessionId, "input-jobs-search");
+    assert.equal(
+      await evaluate(
+        client,
+        sessionId,
+        `document.querySelector('[data-testid="input-jobs-search"]')?.value`,
+      ),
+      "Platform role",
+      "recovering localStorage must restore the saved job search after reload",
+    );
+    await waitForTestId(
+      client,
+      sessionId,
+      `button-use-job-${records.labeledJobId}`,
+    );
+    await waitForMissingTestId(
+      client,
+      sessionId,
+      `button-use-job-${records.unlabeledJobId}`,
+    );
+    await waitForMissingTestId(
+      client,
+      sessionId,
+      `button-use-job-${records.legacyJobId}`,
+    );
+    assert.equal(
+      await evaluate(
+        client,
+        sessionId,
+        `document.body?.textContent?.includes("Temporary localStorage failure") ?? false`,
+      ),
+      false,
+      "the recovered library must not expose the localStorage exception",
     );
   } finally {
     await client?.close();

@@ -8,3 +8,9 @@ If an IndexedDB open fails because browser storage is blocked, unavailable, or t
 **Why:** Browser storage policies can change while the page remains open, and caching the rejected promise turns a recoverable failure into a permanent one.
 
 **How to apply:** Keep raw DOMException details inside the storage classifier, expose only category-specific guidance in the UI, and verify that enabling storage before clicking Retry clears the alert after a successful write. If the initial workspace snapshot read fails, retry the complete snapshot hydration—not only a draft write—and keep editors gated until the linked job insights and generations are restored.
+
+For transient localStorage failures on reload-persistent UI preferences, keep a per-tab sessionStorage fallback, including an explicit empty value for a user-cleared preference, and promote it back to localStorage when storage recovers.
+
+**Why:** React state preserves the preference only for the current mount; without a session fallback, a query entered during the outage can disappear on the next reload, while an empty clear can incorrectly resurrect an older durable value.
+
+**How to apply:** Use the durable localStorage key as the source of truth after a successful write, clear the fallback then, and give a pending session fallback precedence until it is successfully replayed.
