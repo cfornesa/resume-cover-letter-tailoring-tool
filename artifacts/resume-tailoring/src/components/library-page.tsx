@@ -1167,10 +1167,35 @@ export function LibraryPage() {
 
   useEffect(() => {
     const handleStorage = (event: StorageEvent) => {
-      if (event.key !== RESUME_FILTER_STORAGE_KEY) return;
-      setResumeFilter(parseResumeFilter(event.newValue));
-      setResumePage(0);
-      saveLibraryPage(RESUME_PAGE_STORAGE_KEY, 0);
+      if (event.key === RESUME_FILTER_STORAGE_KEY) {
+        setResumeFilter(parseResumeFilter(event.newValue));
+        setResumePage(0);
+        saveLibraryPage(RESUME_PAGE_STORAGE_KEY, 0);
+        return;
+      }
+      if (event.key === RESUME_SEARCH_STORAGE_KEY) {
+        let nextSearch = event.newValue ?? '';
+        try {
+          nextSearch = window.localStorage.getItem(event.key) ?? '';
+        } catch {
+          // Use the event value when the latest localStorage value is unavailable.
+        }
+        setResumeSearch(nextSearch);
+        setResumePage(0);
+        saveLibraryPage(RESUME_PAGE_STORAGE_KEY, 0);
+        return;
+      }
+      if (event.key === JOB_SEARCH_STORAGE_KEY) {
+        let nextSearch = event.newValue ?? '';
+        try {
+          nextSearch = window.localStorage.getItem(event.key) ?? '';
+        } catch {
+          // Use the event value when the latest localStorage value is unavailable.
+        }
+        setJobSearch(nextSearch);
+        setJobPage(0);
+        saveLibraryPage(JOB_PAGE_STORAGE_KEY, 0);
+      }
     };
 
     window.addEventListener('storage', handleStorage);

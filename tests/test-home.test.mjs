@@ -7604,6 +7604,191 @@ test("keeps filtered job results current when another tab edits a saved job", as
   }
 });
 
+test("keeps saved library searches synchronized across open tabs and reloads", async () => {
+  const appPort = await getFreePort();
+  const appProcess = spawn(
+    "pnpm",
+    ["--filter", "@workspace/resume-tailoring", "run", "dev"],
+    {
+      env: {
+        ...process.env,
+        BASE_PATH: "/",
+        PORT: String(appPort),
+        NODE_ENV: "test",
+      },
+      detached: true,
+      stdio: "ignore",
+    },
+  );
+  const browserProfile = await mkdtemp(
+    join(tmpdir(), "library-search-cross-tab-browser-"),
+  );
+  let browser;
+  let client;
+  let firstSessionId;
+  let secondSessionId;
+
+  const waitForInputValue = (sessionId, testId, expected, message) =>
+    evaluate(
+      client,
+      sessionId,
+      `new Promise((resolve, reject) => {
+        const deadline = Date.now() + 5_000;
+        const check = () => {
+          const input = document.querySelector('[data-testid="${testId}"]');
+          if (input?.value === ${JSON.stringify(expected)}) {
+            resolve(true);
+            return;
+          }
+          if (Date.now() >= deadline) {
+            reject(new Error(${JSON.stringify(message)}));
+            return;
+          }
+          setTimeout(check, 20);
+        };
+        check();
+      })`,
+    );
+
+  try {
+    const appUrl = `http://127.0.0.1:${appPort}/`;
+    await waitForHttp(appUrl);
+    ({ browser, client, sessionId: firstSessionId } = await launchBrowser(
+      appUrl,
+      browserProfile,
+    ));
+
+    await waitForTestId(client, firstSessionId, "link-library");
+    await clickTestId(client, firstSessionId, "link-library");
+    await waitForTestId(client, firstSessionId, "button-new-profile");
+    const records = await seedLibrarySearchScenario(client, firstSessionId);
+    await reloadBrowserPage(client, firstSessionId);
+    await waitForTestId(client, firstSessionId, "button-new-profile");
+    await clickTestId(client, firstSessionId, "library-tab-resumes");
+    await waitForTestId(client, firstSessionId, "input-resumes-search");
+
+    ({ sessionId: secondSessionId } = await openBrowserTab(
+      client,
+      `${appUrl}library`,
+    ));
+    await waitForTestId(client, secondSessionId, "input-resumes-search");
+
+    await setControlValue(
+      client,
+      firstSessionId,
+      "input-resumes-search",
+      "Platform master resume",
+    );
+    await waitForTestId(
+      client,
+      firstSessionId,
+      `button-use-resume-${records.labeledResumeId}`,
+    );
+    await waitForInputValue(
+      secondSessionId,
+      "input-resumes-search",
+      "Platform master resume",
+      "the second tab must receive the first resume search",
+    );
+    await waitForTestId(
+      client,
+      secondSessionId,
+      `button-use-resume-${records.labeledResumeId}`,
+    );
+
+    await setControlValue(
+      client,
+      secondSessionId,
+      "input-resumes-search",
+      "accessibility and design systems",
+    );
+    await waitForInputValue(
+      firstSessionId,
+      "input-resumes-search",
+      "accessibility and design systems",
+      "the first tab must receive the newer resume search",
+    );
+    await reloadBrowserPage(client, firstSessionId);
+    await waitForTestId(client, firstSessionId, "input-resumes-search");
+    assert.equal(
+      await evaluate(
+        client,
+        firstSessionId,
+        `document.querySelector('[data-testid="input-resumes-search"]')?.value`,
+      ),
+      "accessibility and design systems",
+      "reloading a tab must keep the newer resume search from the other tab",
+    );
+    await waitForTestId(
+      client,
+      firstSessionId,
+      `button-use-resume-${records.labeledResumeId}`,
+    );
+
+    await clickTestId(client, firstSessionId, "library-tab-jobs");
+    await waitForTestId(client, firstSessionId, "input-jobs-search");
+    await clickTestId(client, secondSessionId, "library-tab-jobs");
+    await waitForTestId(client, secondSessionId, "input-jobs-search");
+
+    await setControlValue(
+      client,
+      firstSessionId,
+      "input-jobs-search",
+      "Platform role",
+    );
+    await waitForInputValue(
+      secondSessionId,
+      "input-jobs-search",
+      "Platform role",
+      "the second tab must receive the first job search",
+    );
+    await waitForTestId(
+      client,
+      secondSessionId,
+      `button-use-job-${records.labeledJobId}`,
+    );
+
+    await setControlValue(
+      client,
+      secondSessionId,
+      "input-jobs-search",
+      "distributed systems and observability",
+    );
+    await waitForInputValue(
+      firstSessionId,
+      "input-jobs-search",
+      "distributed systems and observability",
+      "the first tab must receive the newer job search",
+    );
+    await reloadBrowserPage(client, firstSessionId);
+    await waitForTestId(client, firstSessionId, "input-jobs-search");
+    assert.equal(
+      await evaluate(
+        client,
+        firstSessionId,
+        `document.querySelector('[data-testid="input-jobs-search"]')?.value`,
+      ),
+      "distributed systems and observability",
+      "reloading a tab must keep the newer job search from the other tab",
+    );
+    await waitForTestId(
+      client,
+      firstSessionId,
+      `button-use-job-${records.labeledJobId}`,
+    );
+  } finally {
+    await client?.close();
+    await stopProcess(browser);
+    await stopProcess(appProcess);
+    await rm(browserProfile, {
+      recursive: true,
+      force: true,
+      maxRetries: 10,
+      retryDelay: 100,
+    });
+  }
+});
+
 test("warns before a stale saved-profile edit can replace another tab's version", async () => {
   const appPort = await getFreePort();
   const appProcess = spawn(
