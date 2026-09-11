@@ -59,10 +59,7 @@ function providerResponse(
   status = 200,
 ): Response {
   if (status >= 300) {
-    return jsonResponse(
-      { error: { code: "private_upstream_detail" } },
-      status,
-    );
+    return jsonResponse({ error: { code: "private_upstream_detail" } }, status);
   }
   if (provider === "anthropic") {
     return jsonResponse({
@@ -169,11 +166,142 @@ const cases: Array<{
   },
 ];
 
+type RetryTransportTestOptions = {
+  fetch: typeof fetch;
+  sleep: (milliseconds: number) => Promise<void>;
+};
+
+const retryTransportCases: Array<{
+  provider: Exclude<ConfiguredProvider, "openai">;
+  environmentVariable: string;
+  complete: (options: RetryTransportTestOptions) => Promise<string>;
+}> = [
+  {
+    provider: "anthropic",
+    environmentVariable: "ANTHROPIC_MAX_RETRIES",
+    complete: ({ fetch, sleep }) =>
+      new AnthropicTransport({
+        baseUrl: "https://configured.example/v1",
+        model: "configured-model",
+        fetch,
+        sleep,
+      }).complete({
+        apiKey: "private-provider-key",
+        system: "system instruction",
+        messages: [{ role: "user", content: "prompt" }],
+      }),
+  },
+  {
+    provider: "gemini",
+    environmentVariable: "GEMINI_MAX_RETRIES",
+    complete: ({ fetch, sleep }) =>
+      new GeminiTransport({
+        baseUrl: "https://configured.example/v1beta",
+        model: "configured-model",
+        fetch,
+        sleep,
+      }).complete({
+        apiKey: "private-provider-key",
+        prompt: "prompt",
+      }),
+  },
+  {
+    provider: "mistral",
+    environmentVariable: "MISTRAL_MAX_RETRIES",
+    complete: ({ fetch, sleep }) =>
+      new MistralTransport({
+        baseUrl: "https://configured.example/v1",
+        model: "configured-model",
+        fetch,
+        sleep,
+      }).complete({
+        apiKey: "private-provider-key",
+        messages: [{ role: "user", content: "prompt" }],
+      }),
+  },
+  {
+    provider: "opencode-go",
+    environmentVariable: "OPENCODE_MAX_RETRIES",
+    complete: ({ fetch, sleep }) =>
+      new OpenCodeGoTransport({
+        baseUrl: "https://configured.example/v1",
+        model: "configured-model",
+        fetch,
+        sleep,
+      }).complete({
+        apiKey: "private-provider-key",
+        messages: [{ role: "user", content: "prompt" }],
+      }),
+  },
+];
+
 test("covers every configured non-OpenAI provider with an adapter fixture", () => {
   assert.deepEqual(
     new Set(cases.map(({ provider }) => provider)),
     new Set(CONFIGURED_PROVIDERS.filter((provider) => provider !== "openai")),
   );
+});
+
+test("honors each provider MAX_RETRIES environment setting within its safe bounds", async () => {
+  const environmentVariables = retryTransportCases.map(
+    ({ environmentVariable }) => environmentVariable,
+  );
+  const previousValues = new Map(
+    environmentVariables.map((name) => [name, process.env[name]]),
+  );
+  const settings = [
+    ["invalid", 3],
+    ["2.9", 3],
+    ["-1", 1],
+    ["999", 6],
+  ] as const;
+
+  try {
+    for (const providerCase of retryTransportCases) {
+      for (const [rawValue, expectedRequests] of settings) {
+        for (const name of environmentVariables) {
+          delete process.env[name];
+        }
+        process.env[providerCase.environmentVariable] = rawValue;
+
+        const requests: RequestInit[] = [];
+        const delays: number[] = [];
+        await assert.rejects(
+          providerCase.complete({
+            fetch: fakeFetch(
+              () =>
+                providerResponse(
+                  providerCase.provider,
+                  "private transient failure",
+                  503,
+                ),
+              requests,
+            ),
+            sleep: async (milliseconds) => {
+              delays.push(milliseconds);
+            },
+          }),
+        );
+
+        assert.equal(requests.length, expectedRequests);
+        assert.deepEqual(
+          delays,
+          Array.from(
+            { length: expectedRequests - 1 },
+            (_, index) => 2 ** index * 100,
+          ),
+        );
+      }
+    }
+  } finally {
+    for (const [name, value] of previousValues) {
+      if (value === undefined) {
+        delete process.env[name];
+      } else {
+        process.env[name] = value;
+      }
+    }
+  }
 });
 
 function parseRequest(provider: (typeof cases)[number]["provider"]) {
@@ -319,7 +447,10 @@ for (const providerCase of cases) {
       });
       assert.equal(requests.length, 1);
 
-      const parsedPrompt = generationPrompt(providerCase.provider, requests[0]!);
+      const parsedPrompt = generationPrompt(
+        providerCase.provider,
+        requests[0]!,
+      );
       assert.equal(parsedPrompt.profile, null);
       assert.equal("apiKey" in parsedPrompt, false);
       assert.doesNotMatch(JSON.stringify(parsedPrompt), /private-provider-key/);
@@ -373,7 +504,9 @@ for (const providerCase of cases) {
     );
     await assert.rejects(
       async () => {
-        await malformed.parseJobDescription(parseRequest(providerCase.provider));
+        await malformed.parseJobDescription(
+          parseRequest(providerCase.provider),
+        );
       },
       (error: unknown) => {
         assert.equal((error as { code: string }).code, "malformed_response");
@@ -467,12 +600,17 @@ for (const providerCase of cases) {
       );
       await assert.rejects(
         async () => {
-          await adapter.parseJobDescription(parseRequest(providerCase.provider));
+          await adapter.parseJobDescription(
+            parseRequest(providerCase.provider),
+          );
         },
         (error: unknown) => {
           assert.equal((error as { code: string }).code, code);
           assert.equal((error as { retryable: boolean }).retryable, retryable);
-          assert.doesNotMatch(JSON.stringify(error), /private-provider-key|private/);
+          assert.doesNotMatch(
+            JSON.stringify(error),
+            /private-provider-key|private/,
+          );
           return true;
         },
       );
@@ -495,7 +633,10 @@ for (const providerCase of cases) {
       },
       (error: unknown) => {
         assert.equal((error as { code: string }).code, "timeout");
-        assert.doesNotMatch(JSON.stringify(error), /private timeout|private-provider-key/);
+        assert.doesNotMatch(
+          JSON.stringify(error),
+          /private timeout|private-provider-key/,
+        );
         return true;
       },
     );
@@ -661,7 +802,9 @@ for (const providerCase of cases) {
 
     await assert.rejects(
       async () => {
-        await timeoutAdapter.generate(coverLetterRequest(providerCase.provider));
+        await timeoutAdapter.generate(
+          coverLetterRequest(providerCase.provider),
+        );
       },
       (error: unknown) => {
         assert.deepEqual(error, {
@@ -718,7 +861,8 @@ for (const providerCase of cases) {
 
 test("maps each provider operation to its documented transport envelope", async () => {
   const captured: Array<{ url: string; init: RequestInit }> = [];
-  const capture = (body: unknown) =>
+  const capture =
+    (body: unknown) =>
     async (...args: Parameters<typeof fetch>): Promise<Response> => {
       const [input, init] = args;
       captured.push({ url: String(input), init: init ?? {} });
@@ -747,10 +891,7 @@ test("maps each provider operation to its documented transport envelope", async 
     new Headers(captured[0]?.init.headers).get("x-api-key"),
     "anthropic-key",
   );
-  assert.equal(
-    JSON.parse(String(captured[0]?.init.body)).max_tokens,
-    4096,
-  );
+  assert.equal(JSON.parse(String(captured[0]?.init.body)).max_tokens, 4096);
 
   await new GeminiTransport({
     baseUrl: "https://gemini.example/v1beta",

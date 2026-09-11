@@ -29,7 +29,9 @@ function completion(content: string, status = 200): Response {
     JSON.stringify(
       status >= 200 && status < 300
         ? { choices: [{ message: { role: "assistant", content } }] }
-        : { error: { message: "private upstream details", code: "bad_request" } },
+        : {
+            error: { message: "private upstream details", code: "bad_request" },
+          },
     ),
     { status, headers: { "content-type": "application/json" } },
   );
@@ -62,10 +64,7 @@ function transportFor(
 
 test("constructs an OpenAI-compatible request from configured settings", async () => {
   const requests: RequestInit[] = [];
-  const transport = transportFor(
-    completion('{"ok":true}'),
-    requests,
-  );
+  const transport = transportFor(completion('{"ok":true}'), requests);
 
   await transport.complete({
     apiKey: "secret-key-that-must-not-be-in-errors",
@@ -99,10 +98,7 @@ test("normalizes parse, generation, and ATS operations", async () => {
   ];
   const transport = new OpenAITransport({
     maxRetries: 0,
-    fetch: fakeFetch(
-      () => completion(responses.shift() ?? "{}"),
-      requests,
-    ),
+    fetch: fakeFetch(() => completion(responses.shift() ?? "{}"), requests),
     sleep: async () => {},
   });
   const adapter = new OpenAIAdapter({ transport });
@@ -219,17 +215,14 @@ test("sends direct cover-letter prompts for null and omitted profiles", async ()
     const body = JSON.parse(String(requests[0]?.body)) as {
       messages: Array<{ content: string }>;
     };
-    assert.deepEqual(
-      JSON.parse(body.messages[1]?.content ?? "{}"),
-      {
-        task: "Write a tailored cover letter.",
-        schema: { type: "coverLetter", content: "string" },
-        profile: null,
-        resumeText: "Candidate resume source material.",
-        parsedJobDescription: parsedJD,
-        options: { format: "markdown" },
-      },
-    );
+    assert.deepEqual(JSON.parse(body.messages[1]?.content ?? "{}"), {
+      task: "Write a tailored cover letter.",
+      schema: { type: "coverLetter", content: "string" },
+      profile: null,
+      resumeText: "Candidate resume source material.",
+      parsedJobDescription: parsedJD,
+      options: { format: "markdown" },
+    });
   }
 });
 
@@ -294,22 +287,19 @@ test("keeps direct generated-format failures safe and actionable", async () => {
         ),
       ),
     });
-    await assert.rejects(
-      refused.generate(requests[type]),
-      (error: unknown) => {
-        assert.deepEqual(error, {
-          code: "refused",
-          message: "The provider refused the request.",
-          provider: "openai",
-          retryable: false,
-        });
-        assert.doesNotMatch(
-          JSON.stringify(error),
-          /private-provider-key|private refusal details/,
-        );
-        return true;
-      },
-    );
+    await assert.rejects(refused.generate(requests[type]), (error: unknown) => {
+      assert.deepEqual(error, {
+        code: "refused",
+        message: "The provider refused the request.",
+        provider: "openai",
+        retryable: false,
+      });
+      assert.doesNotMatch(
+        JSON.stringify(error),
+        /private-provider-key|private refusal details/,
+      );
+      return true;
+    });
 
     const authentication = new OpenAIAdapter({
       transport: transportFor(
@@ -366,7 +356,10 @@ test("maps retryable direct generated-format failures safely", async () => {
     ] as const) {
       const adapter = new OpenAIAdapter({
         transport: transportFor(
-          completion("private response body with private generated text", status),
+          completion(
+            "private response body with private generated text",
+            status,
+          ),
         ),
       });
       await assert.rejects(
@@ -439,7 +432,10 @@ test("rejects malformed structured output without exposing response text", async
         provider: "openai",
         retryable: false,
       });
-      assert.doesNotMatch(JSON.stringify(error), /private-key|private-provider-response/);
+      assert.doesNotMatch(
+        JSON.stringify(error),
+        /private-key|private-provider-response/,
+      );
       return true;
     },
   );
@@ -465,7 +461,9 @@ test("maps authentication, refusal, rate-limit, upstream, and timeout failures",
 
   const refusal = new Response(
     JSON.stringify({
-      choices: [{ message: { refusal: "private refusal details", content: null } }],
+      choices: [
+        { message: { refusal: "private refusal details", content: null } },
+      ],
     }),
     { status: 200 },
   );
@@ -525,6 +523,51 @@ test("retries transient failures with bounded backoff", async () => {
   assert.deepEqual(delays, [100, 200]);
 });
 
+test("honors OPENAI_MAX_RETRIES environment settings within its safe bounds", async () => {
+  const previousValue = process.env.OPENAI_MAX_RETRIES;
+  const settings = [
+    ["invalid", 3],
+    ["2.9", 3],
+    ["-1", 1],
+    ["999", 6],
+  ] as const;
+
+  try {
+    for (const [rawValue, expectedRequests] of settings) {
+      process.env.OPENAI_MAX_RETRIES = rawValue;
+      const requests: RequestInit[] = [];
+      const delays: number[] = [];
+      const transport = new OpenAITransport({
+        fetch: fakeFetch(
+          () => completion("private transient failure", 503),
+          requests,
+        ),
+        sleep: async (milliseconds) => {
+          delays.push(milliseconds);
+        },
+      });
+
+      await assert.rejects(
+        transport.complete({ apiKey: "private-key", messages: [] }),
+      );
+      assert.equal(requests.length, expectedRequests);
+      assert.deepEqual(
+        delays,
+        Array.from(
+          { length: expectedRequests - 1 },
+          (_, index) => 2 ** index * 100,
+        ),
+      );
+    }
+  } finally {
+    if (previousValue === undefined) {
+      delete process.env.OPENAI_MAX_RETRIES;
+    } else {
+      process.env.OPENAI_MAX_RETRIES = previousValue;
+    }
+  }
+});
+
 test("bounds cover-letter retries and preserves recovery", async () => {
   const request = {
     type: "coverLetter" as const,
@@ -560,18 +603,15 @@ test("bounds cover-letter retries and preserves recovery", async () => {
       ),
     });
 
-    await assert.rejects(
-      adapter.generate(request),
-      (error: unknown) => {
-        assert.deepEqual(error, {
-          code,
-          message,
-          provider: "openai",
-          retryable: true,
-        });
-        return true;
-      },
-    );
+    await assert.rejects(adapter.generate(request), (error: unknown) => {
+      assert.deepEqual(error, {
+        code,
+        message,
+        provider: "openai",
+        retryable: true,
+      });
+      return true;
+    });
     assert.equal(attempts, maxRetries + 1);
     assert.equal(requests.length, maxRetries + 1);
     assert.deepEqual(delays, [100, 200]);
@@ -602,22 +642,19 @@ test("bounds cover-letter retries and preserves recovery", async () => {
     ),
   });
 
-  await assert.rejects(
-    timeoutAdapter.generate(request),
-    (error: unknown) => {
-      assert.deepEqual(error, {
-        code: "timeout",
-        message: "The provider request timed out.",
-        provider: "openai",
-        retryable: true,
-      });
-      assert.doesNotMatch(
-        JSON.stringify(error),
-        /private-provider-key|private timeout details/,
-      );
-      return true;
-    },
-  );
+  await assert.rejects(timeoutAdapter.generate(request), (error: unknown) => {
+    assert.deepEqual(error, {
+      code: "timeout",
+      message: "The provider request timed out.",
+      provider: "openai",
+      retryable: true,
+    });
+    assert.doesNotMatch(
+      JSON.stringify(error),
+      /private-provider-key|private timeout details/,
+    );
+    return true;
+  });
   assert.equal(timeoutAttempts, maxRetries + 1);
   assert.equal(timeoutRequests.length, maxRetries + 1);
   assert.deepEqual(timeoutDelays, [100, 200]);
