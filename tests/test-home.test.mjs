@@ -9353,6 +9353,120 @@ test("keeps library sections synchronized across open tabs", async () => {
   }
 });
 
+test("tracks saved-library section selection and restoration without saved content", async () => {
+  const appPort = await getFreePort();
+  const appProcess = spawn(
+    "pnpm",
+    ["--filter", "@workspace/resume-tailoring", "run", "dev"],
+    {
+      env: {
+        ...process.env,
+        BASE_PATH: "/",
+        PORT: String(appPort),
+        NODE_ENV: "test",
+      },
+      detached: true,
+      stdio: "ignore",
+    },
+  );
+  const browserProfile = await mkdtemp(
+    join(tmpdir(), "library-analytics-browser-"),
+  );
+  const analyticsDocumentScript = `
+    window.__libraryAnalyticsEvents = [];
+    window.umami = {
+      track(name, data) {
+        window.__libraryAnalyticsEvents.push({ name, data });
+      },
+    };
+  `;
+  let browser;
+  let client;
+  let sessionId;
+
+  try {
+    const appUrl = `http://127.0.0.1:${appPort}/`;
+    await waitForHttp(appUrl);
+    ({ browser, client, sessionId } = await launchBrowser(
+      appUrl,
+      browserProfile,
+      analyticsDocumentScript,
+    ));
+
+    await waitForTestId(client, sessionId, "link-library");
+    await clickTestId(client, sessionId, "link-library");
+    await waitForTestId(client, sessionId, "button-new-profile");
+    assert.deepEqual(
+      await evaluate(
+        client,
+        sessionId,
+        `window.__libraryAnalyticsEvents`,
+      ),
+      [],
+      "a first library visit must not be reported as a restoration",
+    );
+
+    await clickTestId(client, sessionId, "library-tab-resumes");
+    assert.deepEqual(
+      await evaluate(
+        client,
+        sessionId,
+        `window.__libraryAnalyticsEvents`,
+      ),
+      [
+        {
+          name: "library_section_selected",
+          data: { section: "resumes" },
+        },
+      ],
+      "section selection must report only the selected section",
+    );
+
+    await clickTestId(client, sessionId, "library-tab-resumes");
+    assert.deepEqual(
+      await evaluate(
+        client,
+        sessionId,
+        `window.__libraryAnalyticsEvents`,
+      ),
+      [
+        {
+          name: "library_section_selected",
+          data: { section: "resumes" },
+        },
+      ],
+      "reselecting the current section must not report a change",
+    );
+
+    await reloadBrowserPage(client, sessionId);
+    await waitForSelectedLibraryTab(client, sessionId, "resumes");
+    assert.deepEqual(
+      await evaluate(
+        client,
+        sessionId,
+        `window.__libraryAnalyticsEvents`,
+      ),
+      [
+        {
+          name: "library_section_restored",
+          data: { section: "resumes" },
+        },
+      ],
+      "a saved section visit must report restoration with only its category",
+    );
+  } finally {
+    await client?.close();
+    await stopProcess(browser);
+    await stopProcess(appProcess);
+    await rm(browserProfile, {
+      recursive: true,
+      force: true,
+      maxRetries: 10,
+      retryDelay: 100,
+    });
+  }
+});
+
 test("searches mounted saved-library labels, source text, and legacy records", async () => {
   const appPort = await getFreePort();
   const basePath = "/candidate-review/";

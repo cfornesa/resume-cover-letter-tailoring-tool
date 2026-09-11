@@ -49,6 +49,7 @@ import {
   type CreateProfileInput,
   type LibraryChange,
 } from '@/lib/indexed-db';
+import { trackEvent } from '@/lib/analytics';
 
 type LibraryTab = 'profiles' | 'resumes' | 'jobs' | 'generations';
 type ResumeFilter = 'all' | 'assigned' | 'unassigned';
@@ -181,21 +182,26 @@ function saveResumeFilter(filter: ResumeFilter) {
   }
 }
 
-function parseLibraryTab(value: string | null): LibraryTab {
-  return value === 'resumes' ||
+function parseLibraryTab(value: string | null): LibraryTab | undefined {
+  return value === 'profiles' ||
+    value === 'resumes' ||
     value === 'jobs' ||
     value === 'generations'
     ? value
-    : 'profiles';
+    : undefined;
 }
 
-function readLibraryTab(): LibraryTab {
-  if (typeof window === 'undefined') return 'profiles';
+function readStoredLibraryTab(): LibraryTab | undefined {
+  if (typeof window === 'undefined') return undefined;
   try {
     return parseLibraryTab(window.localStorage.getItem(LIBRARY_TAB_STORAGE_KEY));
   } catch {
-    return 'profiles';
+    return undefined;
   }
+}
+
+function readLibraryTab(): LibraryTab {
+  return readStoredLibraryTab() ?? 'profiles';
 }
 
 function saveLibraryTab(tab: LibraryTab) {
@@ -1166,9 +1172,16 @@ export function LibraryPage() {
   }, [refresh]);
 
   useEffect(() => {
+    const restoredTab = readStoredLibraryTab();
+    if (restoredTab) {
+      trackEvent('library_section_restored', { section: restoredTab });
+    }
+  }, []);
+
+  useEffect(() => {
     const handleStorage = (event: StorageEvent) => {
       if (event.key === LIBRARY_TAB_STORAGE_KEY) {
-        setTab(parseLibraryTab(event.newValue));
+        setTab(parseLibraryTab(event.newValue) ?? 'profiles');
         return;
       }
       if (event.key === RESUME_FILTER_STORAGE_KEY) {
@@ -1597,7 +1610,7 @@ export function LibraryPage() {
           </div>
           <div role="tablist" aria-label="Saved library sections" className="mt-4 grid grid-cols-2 gap-2 sm:flex sm:flex-wrap">
             {tabItems.map((item) => (
-              <button key={item.id} id={`library-tab-${item.id}`} data-testid={`library-tab-${item.id}`} type="button" role="tab" aria-selected={tab === item.id} aria-controls={`library-panel-${item.id}`} onClick={() => { setTab(item.id); saveLibraryTab(item.id); }} className={`rounded-lg px-3 py-2 text-left text-xs font-bold transition sm:text-sm ${tab === item.id ? 'bg-primary text-primary-foreground' : 'bg-secondary/65 text-muted-foreground hover:bg-secondary hover:text-foreground'}`}>
+               <button key={item.id} id={`library-tab-${item.id}`} data-testid={`library-tab-${item.id}`} type="button" role="tab" aria-selected={tab === item.id} aria-controls={`library-panel-${item.id}`} onClick={() => { if (tab !== item.id) trackEvent('library_section_selected', { section: item.id }); setTab(item.id); saveLibraryTab(item.id); }} className={`rounded-lg px-3 py-2 text-left text-xs font-bold transition sm:text-sm ${tab === item.id ? 'bg-primary text-primary-foreground' : 'bg-secondary/65 text-muted-foreground hover:bg-secondary hover:text-foreground'}`}>
                 {item.label} <span className={tab === item.id ? 'text-primary-foreground/70' : 'text-muted-foreground/70'}>({item.count})</span>
               </button>
             ))}
