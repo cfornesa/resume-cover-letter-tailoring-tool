@@ -102,6 +102,7 @@ function deleteTargetMatchesChange(
 
 const GENERATION_UNDO_TIMEOUT_MS = 10_000;
 const MAX_GENERATION_UNDO_ENTRIES = 5;
+const LIBRARY_PAGE_SIZE = 50;
 const RESUME_FILTER_STORAGE_KEY = 'draftline-library-resume-filter';
 const RESUME_SEARCH_STORAGE_KEY = 'draftline-library-resume-search';
 const JOB_SEARCH_STORAGE_KEY = 'draftline-library-job-search';
@@ -728,6 +729,67 @@ function LibraryRow({
   );
 }
 
+function LibraryPagination({
+  tab,
+  page,
+  pageCount,
+  totalCount,
+  onPageChange,
+}: {
+  tab: 'resumes' | 'jobs';
+  page: number;
+  pageCount: number;
+  totalCount: number;
+  onPageChange: (page: number) => void;
+}) {
+  if (pageCount <= 1) return null;
+
+  const firstVisible = page * LIBRARY_PAGE_SIZE + 1;
+  const lastVisible = Math.min((page + 1) * LIBRARY_PAGE_SIZE, totalCount);
+  const label = tab === 'resumes' ? 'resumes' : 'job descriptions';
+
+  return (
+    <nav
+      aria-label={`${label} pages`}
+      data-testid={`library-pagination-${tab}`}
+      className="flex flex-col gap-3 border-t border-border/70 pt-4 sm:flex-row sm:items-center sm:justify-between"
+    >
+      <p
+        data-testid={`status-${tab}-pagination`}
+        className="text-xs text-muted-foreground"
+      >
+        Showing {firstVisible.toLocaleString()}–{lastVisible.toLocaleString()} of {totalCount.toLocaleString()} {label}
+      </p>
+      <div className="flex items-center gap-2">
+        <button
+          type="button"
+          data-testid={`button-previous-${tab}-page`}
+          onClick={() => onPageChange(page - 1)}
+          disabled={page === 0}
+          className="library-button library-button-small library-button-secondary disabled:cursor-not-allowed disabled:opacity-50"
+        >
+          Previous
+        </button>
+        <span
+          data-testid={`status-${tab}-page`}
+          className="min-w-20 text-center text-xs font-semibold text-muted-foreground"
+        >
+          Page {page + 1} of {pageCount}
+        </span>
+        <button
+          type="button"
+          data-testid={`button-next-${tab}-page`}
+          onClick={() => onPageChange(page + 1)}
+          disabled={page === pageCount - 1}
+          className="library-button library-button-small library-button-secondary disabled:cursor-not-allowed disabled:opacity-50"
+        >
+          Next
+        </button>
+      </div>
+    </nav>
+  );
+}
+
 function ConfirmDelete({
   target,
   relatedResumes,
@@ -794,6 +856,8 @@ export function LibraryPage() {
   const [jobSearch, setJobSearch] = useState(() =>
     readLibrarySearch(JOB_SEARCH_STORAGE_KEY),
   );
+  const [resumePage, setResumePage] = useState(0);
+  const [jobPage, setJobPage] = useState(0);
   const [profiles, setProfiles] = useState<Profile[]>([]);
   const [resumes, setResumes] = useState<Resume[]>([]);
   const [jobs, setJobs] = useState<JobDescription[]>([]);
@@ -856,6 +920,37 @@ export function LibraryPage() {
       ),
     [jobs, normalizedJobSearch],
   );
+  const resumePageCount = Math.ceil(filteredResumes.length / LIBRARY_PAGE_SIZE);
+  const jobPageCount = Math.ceil(filteredJobs.length / LIBRARY_PAGE_SIZE);
+  const visibleResumePage = Math.min(
+    resumePage,
+    Math.max(0, resumePageCount - 1),
+  );
+  const visibleJobPage = Math.min(jobPage, Math.max(0, jobPageCount - 1));
+  const visibleResumes = useMemo(
+    () =>
+      filteredResumes.slice(
+        visibleResumePage * LIBRARY_PAGE_SIZE,
+        (visibleResumePage + 1) * LIBRARY_PAGE_SIZE,
+      ),
+    [filteredResumes, visibleResumePage],
+  );
+  const visibleJobs = useMemo(
+    () =>
+      filteredJobs.slice(
+        visibleJobPage * LIBRARY_PAGE_SIZE,
+        (visibleJobPage + 1) * LIBRARY_PAGE_SIZE,
+      ),
+    [filteredJobs, visibleJobPage],
+  );
+
+  useEffect(() => {
+    setResumePage(0);
+  }, [resumeFilter, resumeSearch]);
+
+  useEffect(() => {
+    setJobPage(0);
+  }, [jobSearch]);
 
   useEffect(() => () => {
     for (const timeout of undoTimeoutsRef.current.values()) clearTimeout(timeout);
@@ -1426,8 +1521,8 @@ export function LibraryPage() {
                 const generationCount = generations.filter((generation) => generation.profileId === profile.id).length;
                   return <LibraryRow key={profile.id} icon={<UserRound className="h-4 w-4" />} title={profile.name} meta={`Updated ${dateLabel(profile.updatedAt)} · ${profile.skills.length} skills · ${resumeCount} resume${resumeCount === 1 ? '' : 's'} · ${generationCount} result${generationCount === 1 ? '' : 's'}`} description={profile.achievements[0] ? excerpt(profile.achievements[0]) : 'Structured Persona ready to reuse across applications.'} actions={<RecordActions itemLabel={`Persona ${profile.name}`} onUse={() => void useProfile(profile)} onEdit={() => openProfileForm(profile)} editTestId={`button-edit-profile-${profile.id}`} onDelete={() => setDeleteTarget({ kind: 'profile', record: profile })} deleteTestId={`button-delete-profile-${profile.id}`} />} />;
               })}
-                {tab === 'resumes' && filteredResumes.map((resume) => <LibraryRow key={resume.id} icon={<FileText className="h-4 w-4" />} title={`${profileById.get(resume.profileId)?.name ?? 'Unassigned Persona'} resume · ${resume.label?.trim() || 'Unlabeled resume'}`} meta={`Saved ${dateLabel(resume.createdAt)} · ${resume.source === 'paste' ? 'Pasted text' : 'Imported file'} · ${resume.rawText.length.toLocaleString()} characters`} description={excerpt(resume.rawText)} actions={<RecordActions itemLabel={`${resume.label?.trim() || 'unlabeled resume'} for ${profileById.get(resume.profileId)?.name ?? 'unassigned Persona'}`} onUse={() => void useResume(resume)} useTestId={`button-use-resume-${resume.id}`} onEdit={() => openResumeForm(resume)} editTestId={`button-edit-resume-${resume.id}`} onDelete={() => setDeleteTarget({ kind: 'resume', record: resume })} deleteTestId={`button-delete-resume-${resume.id}`} />} />)}
-              {tab === 'jobs' && filteredJobs.map((job) => {
+              {tab === 'resumes' && visibleResumes.map((resume) => <LibraryRow key={resume.id} icon={<FileText className="h-4 w-4" />} title={`${profileById.get(resume.profileId)?.name ?? 'Unassigned Persona'} resume · ${resume.label?.trim() || 'Unlabeled resume'}`} meta={`Saved ${dateLabel(resume.createdAt)} · ${resume.source === 'paste' ? 'Pasted text' : 'Imported file'} · ${resume.rawText.length.toLocaleString()} characters`} description={excerpt(resume.rawText)} actions={<RecordActions itemLabel={`${resume.label?.trim() || 'unlabeled resume'} for ${profileById.get(resume.profileId)?.name ?? 'unassigned Persona'}`} onUse={() => void useResume(resume)} useTestId={`button-use-resume-${resume.id}`} onEdit={() => openResumeForm(resume)} editTestId={`button-edit-resume-${resume.id}`} onDelete={() => setDeleteTarget({ kind: 'resume', record: resume })} deleteTestId={`button-delete-resume-${resume.id}`} />} />)}
+              {tab === 'jobs' && visibleJobs.map((job) => {
                  const resultCount = generations.filter((generation) => generation.jdId === job.id).length;
                  const selected = jobSelection?.job.id === job.id ? jobSelection : undefined;
                  const selectionStatus = selected?.status === 'saving'
@@ -1446,6 +1541,24 @@ export function LibraryPage() {
                    <p className="mx-auto mt-2 max-w-md text-sm leading-6 text-muted-foreground">{hasSourceSearch && (tab === 'resumes' || tab === 'jobs') ? `No ${tab === 'resumes' ? 'saved resumes' : 'job descriptions'} match “${activeSourceSearch.trim()}”. Try another label or source-text search.` : tab === 'profiles' ? 'Create a profile once, then reuse its context for every role.' : tab === 'resumes' ? resumeFilter === 'assigned' ? 'No resumes have a Persona yet.' : resumeFilter === 'unassigned' ? 'All saved resumes have a Persona.' : 'Save source material with or without a Persona so it is ready when you need it.' : tab === 'jobs' ? 'Parsed job descriptions will appear here after you save a role from the workspace.' : 'Generated resumes and cover letters will appear here after a successful generation.'}</p>
                 </div>
               )}
+                {tab === 'resumes' && (
+                  <LibraryPagination
+                    tab="resumes"
+                    page={visibleResumePage}
+                    pageCount={resumePageCount}
+                    totalCount={filteredResumes.length}
+                    onPageChange={setResumePage}
+                  />
+                )}
+                {tab === 'jobs' && (
+                  <LibraryPagination
+                    tab="jobs"
+                    page={visibleJobPage}
+                    pageCount={jobPageCount}
+                    totalCount={filteredJobs.length}
+                    onPageChange={setJobPage}
+                  />
+                )}
             </div>
           )}
         </section>

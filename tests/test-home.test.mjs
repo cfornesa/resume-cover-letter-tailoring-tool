@@ -2934,11 +2934,21 @@ async function seedLargeLibrarySearchScenario(client, sessionId, basePath = "/")
           },
         }));
       }
+      const archiveResumeIds = new Set(archiveResumes.map(({ id }) => id));
+      const archiveJobIds = new Set(archiveJobs.map(({ id }) => id));
+      const sortedArchiveResumes = (await store.listResumes()).filter(({ id }) =>
+        archiveResumeIds.has(id),
+      );
+      const sortedArchiveJobs = (await store.listJobDescriptions()).filter(({ id }) =>
+        archiveJobIds.has(id),
+      );
       return {
         resumeCount: archiveResumes.length,
         jobCount: archiveJobs.length,
         resumeTargetId: archiveResumes[0].id,
+        firstResumeId: sortedArchiveResumes[0].id,
         jobTargetId: archiveJobs[0].id,
+        firstJobId: sortedArchiveJobs[0].id,
       };
     })`,
   );
@@ -8506,6 +8516,11 @@ test("searches mounted saved-library labels, source text, and legacy records", a
     await waitForTestId(client, sessionId, "button-new-profile");
     await clickTestId(client, sessionId, "library-tab-resumes");
     await waitForTestId(client, sessionId, "input-resumes-search");
+    await waitForTestId(
+      client,
+      sessionId,
+      `button-use-resume-${records.labeledResumeId}`,
+    );
 
     const visibleRecordIds = async (kind) =>
       evaluate(
@@ -8513,6 +8528,64 @@ test("searches mounted saved-library labels, source text, and legacy records", a
         sessionId,
         `Array.from(document.querySelectorAll('[data-testid^="button-use-${kind}-"]')).map((element) => element.getAttribute("data-testid")?.replace("button-use-${kind}-", ""))`,
       );
+    const navigateToNextPage = async (kind) => {
+      const nextPageTestId = `button-next-${kind}-page`;
+      const recordKind = kind === "resumes" ? "resume" : "job";
+      const currentPage = await evaluate(
+        client,
+        sessionId,
+        `document.querySelector('[data-testid="status-${kind}-page"]')?.textContent ?? ""`,
+      );
+      assert.equal(
+        await evaluate(
+          client,
+          sessionId,
+          `document.querySelector('[data-testid="${nextPageTestId}"]')?.disabled ?? true`,
+        ),
+        false,
+        `the ${kind} archive must offer a next page`,
+      );
+      await clickTestId(client, sessionId, nextPageTestId);
+      await evaluate(
+        client,
+        sessionId,
+        `new Promise((resolve, reject) => {
+          const deadline = Date.now() + 2_000;
+          const check = () => {
+            const nextPage = document.querySelector('[data-testid="status-${kind}-page"]')?.textContent ?? "";
+            if (nextPage && nextPage !== ${JSON.stringify(currentPage)}) {
+              resolve(true);
+              return;
+            }
+            if (Date.now() >= deadline) {
+              reject(new Error("Timed out waiting for the library page to change."));
+              return;
+            }
+            setTimeout(check, 20);
+          };
+          check();
+        })`,
+      );
+      await evaluate(
+        client,
+        sessionId,
+        `new Promise((resolve, reject) => {
+          const deadline = Date.now() + 2_000;
+          const check = () => {
+            if (document.querySelectorAll('[data-testid^="button-use-${recordKind}-"]').length > 0) {
+              resolve(true);
+              return;
+            }
+            if (Date.now() >= deadline) {
+              reject(new Error("Timed out waiting for records on the next library page."));
+              return;
+            }
+            setTimeout(check, 20);
+          };
+          check();
+        })`,
+      );
+    };
 
     assert.deepEqual(
       new Set(await visibleRecordIds("resume")),
@@ -9013,15 +9086,26 @@ test("searches mounted saved-library labels, source text, and legacy records", a
     await waitForTestId(client, sessionId, "input-resumes-search");
 
     const archiveResumeIds = await visibleRecordIds("resume");
-    const baselineResumeCount = archiveResumeIds.length - archive.resumeCount;
-    assert.equal(
-      archiveResumeIds.filter((id) => id === archive.resumeTargetId).length,
-      1,
-      "the mounted library must render the representative archive resume",
+    assert.ok(
+      archiveResumeIds.length <= 50,
+      "the large resume archive must render a bounded page",
     );
     assert.ok(
-      baselineResumeCount >= 0 && baselineResumeCount <= 3,
-      "the large resume archive must stay bounded to the seeded records",
+      archiveResumeIds.includes(archive.firstResumeId),
+      "the first resume page must include the newest archive record",
+    );
+    assert.ok(
+      archiveResumeIds[0] && archiveResumeIds.at(-1),
+      "the first resume page must expose both its first and last visible records",
+    );
+    assert.match(
+      await evaluate(
+        client,
+        sessionId,
+        `document.querySelector('[data-testid="status-resumes-pagination"]')?.textContent ?? ""`,
+      ),
+      /Showing 1–50 of \d+ resumes/,
+      "the resume archive must expose its bounded page range",
     );
 
     await setControlValue(
@@ -9064,30 +9148,49 @@ test("searches mounted saved-library labels, source text, and legacy records", a
       "a large archive no-match search must remove the previous resume result",
     );
     await clickTestId(client, sessionId, "button-clear-resumes-search");
-    await waitForTestId(
-      client,
-      sessionId,
-      `button-use-resume-${archive.resumeTargetId}`,
-      2_000,
+    await waitForTestId(client, sessionId, "library-pagination-resumes", 2_000);
+    assert.ok(
+      (await visibleRecordIds("resume")).length <= 50,
+      "clearing a large archive search must keep resume rendering bounded",
+    );
+    await navigateToNextPage("resumes");
+    assert.ok(
+      (await visibleRecordIds("resume")).length <= 50,
+      "resume pagination must keep the next page bounded",
     );
     assert.equal(
-      (await visibleRecordIds("resume")).length,
-      archive.resumeCount + baselineResumeCount,
-      "clearing a large archive search must restore every resume",
+      await evaluate(
+        client,
+        sessionId,
+        `document.querySelector('[data-testid="button-previous-resumes-page"]')?.disabled`,
+      ),
+      false,
+      "the final resume page must offer navigation back through the archive",
     );
 
     await clickTestId(client, sessionId, "library-tab-jobs");
     await waitForTestId(client, sessionId, "input-jobs-search");
     const archiveJobIds = await visibleRecordIds("job");
-    const baselineJobCount = archiveJobIds.length - archive.jobCount;
-    assert.equal(
-      archiveJobIds.filter((id) => id === archive.jobTargetId).length,
-      1,
-      "the mounted library must render the representative archive jobs",
+    assert.ok(
+      archiveJobIds.length <= 50,
+      "the large job archive must render a bounded page",
     );
     assert.ok(
-      baselineJobCount >= 0 && baselineJobCount <= 3,
-      "the large job archive must stay bounded to the seeded records",
+      archiveJobIds.includes(archive.firstJobId),
+      "the first job page must include the newest archive record",
+    );
+    assert.ok(
+      archiveJobIds[0] && archiveJobIds.at(-1),
+      "the first job page must expose both its first and last visible records",
+    );
+    assert.match(
+      await evaluate(
+        client,
+        sessionId,
+        `document.querySelector('[data-testid="status-jobs-pagination"]')?.textContent ?? ""`,
+      ),
+      /Showing 1–50 of \d+ job descriptions/,
+      "the job archive must expose its bounded page range",
     );
     await setControlValue(
       client,
@@ -9129,16 +9232,24 @@ test("searches mounted saved-library labels, source text, and legacy records", a
       "a large archive no-match search must remove the previous job result",
     );
     await clickTestId(client, sessionId, "button-clear-jobs-search");
-    await waitForTestId(
-      client,
-      sessionId,
-      `button-use-job-${archive.jobTargetId}`,
-      2_000,
+    await waitForTestId(client, sessionId, "library-pagination-jobs", 2_000);
+    assert.ok(
+      (await visibleRecordIds("job")).length <= 50,
+      "clearing a large archive search must keep job rendering bounded",
+    );
+    await navigateToNextPage("jobs");
+    assert.ok(
+      (await visibleRecordIds("job")).length <= 50,
+      "job pagination must keep the next page bounded",
     );
     assert.equal(
-      (await visibleRecordIds("job")).length,
-      archive.jobCount + baselineJobCount,
-      "clearing a large archive search must restore every job",
+      await evaluate(
+        client,
+        sessionId,
+        `document.querySelector('[data-testid="button-previous-jobs-page"]')?.disabled`,
+      ),
+      false,
+      "the final job page must offer navigation back through the archive",
     );
 
     await clickTestId(client, sessionId, "library-tab-generations");

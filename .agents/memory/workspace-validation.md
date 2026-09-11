@@ -29,4 +29,9 @@ test concurrency disabled to avoid cross-case timing noise, and use
 `git diff --check` plus the focused diff to ensure validation formatting does
 not expand the task's scope. After navigating back from Settings, wait for the
 hydrated library selector before asserting the active saved profile; workspace
-action controls can appear first.
+ action controls can appear first.
+
+Paged browser fixtures should wait for the page marker to change and then for
+singular row selectors after clicking navigation. Baseline records can occupy
+the final page, so archive assertions should verify bounded page changes rather
+than assume a particular archive record is on the last page.
