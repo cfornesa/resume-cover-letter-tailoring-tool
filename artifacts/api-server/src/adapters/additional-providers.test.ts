@@ -857,6 +857,58 @@ for (const providerCase of cases) {
     assert.equal(attempts, 2);
     assert.deepEqual(recoveryDelays, [100]);
   });
+
+  test(`${providerCase.provider} bounds parse and ATS timeout retries`, async () => {
+    const maxRetries = 2;
+
+    for (const operation of ["parse", "ats"] as const) {
+      const timeoutRequests: RequestInit[] = [];
+      const timeoutDelays: number[] = [];
+      const timeoutAdapter = providerCase.createAdapter(
+        (init) =>
+          new Promise<Response>((_resolve, reject) => {
+            const error = new Error("private timeout details");
+            error.name = "AbortError";
+            init?.signal?.addEventListener("abort", () => reject(error), {
+              once: true,
+            });
+          }),
+        1,
+        timeoutRequests,
+        async (milliseconds) => {
+          timeoutDelays.push(milliseconds);
+        },
+        maxRetries,
+      );
+
+      await assert.rejects(
+        async () => {
+          if (operation === "parse") {
+            await timeoutAdapter.parseJobDescription(
+              parseRequest(providerCase.provider),
+            );
+          } else {
+            await timeoutAdapter.checkAts(atsRequest(providerCase.provider));
+          }
+        },
+        (error: unknown) => {
+          assert.deepEqual(error, {
+            code: "timeout",
+            message: "The provider request timed out.",
+            provider: providerCase.provider,
+            retryable: true,
+          });
+          assert.doesNotMatch(
+            JSON.stringify(error),
+            /private-provider-key|private timeout details/,
+          );
+          return true;
+        },
+      );
+      assert.equal(timeoutRequests.length, maxRetries + 1);
+      assert.deepEqual(timeoutDelays, [100, 200]);
+    }
+  });
 }
 
 test("maps each provider operation to its documented transport envelope", async () => {

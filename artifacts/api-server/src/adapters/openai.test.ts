@@ -689,6 +689,69 @@ test("bounds cover-letter retries and preserves recovery", async () => {
   assert.deepEqual(recoveryDelays, [100]);
 });
 
+test("bounds parse and ATS timeout retries", async () => {
+  const maxRetries = 2;
+
+  for (const operation of ["parse", "ats"] as const) {
+    const timeoutRequests: RequestInit[] = [];
+    const timeoutDelays: number[] = [];
+    const timeoutAdapter = new OpenAIAdapter({
+      transport: transportFor(
+        (init) =>
+          new Promise<Response>((_resolve, reject) => {
+            const error = new Error("private timeout details");
+            error.name = "AbortError";
+            init?.signal?.addEventListener("abort", () => reject(error), {
+              once: true,
+            });
+          }),
+        timeoutRequests,
+        {
+          timeoutMs: 1,
+          maxRetries,
+          sleep: async (milliseconds) => {
+            timeoutDelays.push(milliseconds);
+          },
+        },
+      ),
+    });
+
+    await assert.rejects(
+      async () => {
+        if (operation === "parse") {
+          await timeoutAdapter.parseJobDescription({
+            jdText: "Build reliable systems.",
+            provider: "openai",
+            apiKey: "private-provider-key",
+          });
+        } else {
+          await timeoutAdapter.checkAts({
+            generatedContent: "A tailored resume",
+            parsedJD,
+            provider: "openai",
+            apiKey: "private-provider-key",
+          });
+        }
+      },
+      (error: unknown) => {
+        assert.deepEqual(error, {
+          code: "timeout",
+          message: "The provider request timed out.",
+          provider: "openai",
+          retryable: true,
+        });
+        assert.doesNotMatch(
+          JSON.stringify(error),
+          /private-provider-key|private timeout details/,
+        );
+        return true;
+      },
+    );
+    assert.equal(timeoutRequests.length, maxRetries + 1);
+    assert.deepEqual(timeoutDelays, [100, 200]);
+  }
+});
+
 test("rejects unsafe endpoints as configuration errors", async () => {
   const transport = transportFor(completion('{"ok":true}'));
 
