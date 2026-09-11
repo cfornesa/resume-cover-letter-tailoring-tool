@@ -13560,16 +13560,71 @@ test("supports Persona-free results from the saved library", async () => {
         type: "resume",
         initial: "Persona-free tailored resume",
         edited: "Edited Persona-free resume",
-        filename: "tailored-resume.md",
       },
       {
         id: records.coverLetterGenerationId,
         type: "coverLetter",
         initial: "Persona-free cover letter",
         edited: "Edited Persona-free cover letter",
-        filename: "cover-letter.md",
       },
     ];
+    const exportFormats = ["markdown", "pdf", "docx"];
+    const expectedExportNames = {
+      resume: {
+        markdown: "tailored-resume.md",
+        pdf: "tailored-resume.pdf",
+        docx: "tailored-resume.docx",
+      },
+      coverLetter: {
+        markdown: "cover-letter.md",
+        pdf: "cover-letter.pdf",
+        docx: "cover-letter.docx",
+      },
+    };
+    const assertPersonaFreeExport = async (result, format) => {
+      await clearDownloadedFiles(client, sessionId);
+      await clickTestId(
+        client,
+        sessionId,
+        `button-export-${result.type}-${format}`,
+      );
+      await waitForTestIdText(
+        client,
+        sessionId,
+        `export-feedback-${result.type}`,
+        `${format.toUpperCase()} downloaded`,
+      );
+      const files = await readDownloadedFiles(client, sessionId);
+      assert.equal(files.length, 1);
+      const downloaded = files[0];
+      const body = Buffer.from(downloaded.bytes).toString("utf8");
+      assert.equal(
+        downloaded.filename,
+        expectedExportNames[result.type][format],
+      );
+      assert.match(
+        body,
+        new RegExp(result.edited),
+        `${result.type} ${format} export should contain the edited Persona-free result`,
+      );
+      if (format === "markdown") {
+        assert.equal(downloaded.mimeType, "text/markdown;charset=utf-8");
+        assert.equal(body.endsWith("\n"), true);
+      } else if (format === "pdf") {
+        assert.equal(downloaded.mimeType, "application/pdf");
+        assert.equal(body.startsWith("%PDF-1.4"), true);
+        assert.match(body, /\/Type \/Catalog/);
+        assert.match(body, /%%EOF/);
+      } else {
+        assert.equal(
+          downloaded.mimeType,
+          "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+        );
+        assert.equal(downloaded.bytes[0], 0x50);
+        assert.equal(downloaded.bytes[1], 0x4b);
+        assert.match(body, /word\/document\.xml/);
+      }
+    };
 
     for (const result of resultTypes) {
       await clickTestId(
@@ -13629,25 +13684,20 @@ test("supports Persona-free results from the saved library", async () => {
         `${result.type} edits must remain Persona-free`,
       );
 
-      await clearDownloadedFiles(client, sessionId);
-      await clickTestId(
-        client,
-        sessionId,
-        `button-export-${result.type}-markdown`,
-      );
-      await waitForTestIdText(
-        client,
-        sessionId,
-        `export-feedback-${result.type}`,
-        "MARKDOWN downloaded",
-      );
-      const downloaded = (await readDownloadedFiles(client, sessionId))[0];
-      assert.equal(downloaded.filename, result.filename);
-      assert.match(
-        Buffer.from(downloaded.bytes).toString("utf8"),
-        new RegExp(result.edited),
-        `${result.type} export should contain the edited Persona-free result`,
-      );
+      // The save-picker path is the primary browser download path. Check
+      // every format so edits made to a Persona-free result are not lost when
+      // the file representation changes.
+      await setDownloadMockTransport(client, sessionId, "picker");
+      for (const format of exportFormats) {
+        await assertPersonaFreeExport(result, format);
+      }
+
+      // Chromium's fallback path uses an anchor and object URL when the save
+      // picker is unavailable. Repeat the PDF and DOCX checks there as well.
+      await setDownloadMockTransport(client, sessionId, "fallback");
+      for (const format of exportFormats) {
+        await assertPersonaFreeExport(result, format);
+      }
 
       await clickTestId(client, sessionId, "link-library");
       await clickTestId(client, sessionId, "library-tab-generations");
