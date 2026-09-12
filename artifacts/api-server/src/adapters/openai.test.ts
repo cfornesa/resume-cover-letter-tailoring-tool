@@ -325,6 +325,30 @@ test("keeps direct generated-format failures safe and actionable", async () => {
       },
     );
 
+    const unclosedFence = new OpenAIAdapter({
+      transport: transportFor(
+        completion(
+          ' \n ```json\n{"type":"resume","content":"private unclosed fence"}\nprivate-provider-response-marker',
+        ),
+      ),
+    });
+    await assert.rejects(
+      unclosedFence.generate(requests[type]),
+      (error: unknown) => {
+        assert.deepEqual(error, {
+          code: "malformed_response",
+          message: "The provider returned an invalid response.",
+          provider: "openai",
+          retryable: false,
+        });
+        assert.doesNotMatch(
+          JSON.stringify(error),
+          /private-provider-key|private unclosed fence|private-provider-response-marker/,
+        );
+        return true;
+      },
+    );
+
     const refused = new OpenAIAdapter({
       transport: transportFor(
         new Response(

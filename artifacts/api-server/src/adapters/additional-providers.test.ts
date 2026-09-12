@@ -699,6 +699,33 @@ for (const providerCase of cases) {
         },
       );
 
+      const unclosedFenceGeneration = providerCase.createAdapter(() =>
+        providerResponse(
+          providerCase.provider,
+          ' \n ```json\n{"type":"resume","content":"private unclosed fence"}\nprivate-provider-response-marker',
+        ),
+      );
+      await assert.rejects(
+        async () => {
+          await unclosedFenceGeneration.generate(
+            generationRequest(providerCase.provider, type),
+          );
+        },
+        (error: unknown) => {
+          assert.deepEqual(error, {
+            code: "malformed_response",
+            message: "The provider returned an invalid response.",
+            provider: providerCase.provider,
+            retryable: false,
+          });
+          assert.doesNotMatch(
+            JSON.stringify(error),
+            /private-provider-key|private unclosed fence|private-provider-response-marker/,
+          );
+          return true;
+        },
+      );
+
       const refusedGeneration = providerCase.createAdapter(() =>
         refusalTemplate.clone(),
       );
