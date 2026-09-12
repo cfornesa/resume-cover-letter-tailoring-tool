@@ -537,9 +537,13 @@ function runTransaction<T>(
   });
 }
 
-function sortByCreatedAt<T extends { createdAt: string }>(records: T[]): T[] {
-  return records.sort((left, right) =>
-    right.createdAt.localeCompare(left.createdAt),
+function sortByCreatedAt<T extends { createdAt: string; id: string }>(
+  records: T[],
+): T[] {
+  return records.sort(
+    (left, right) =>
+      right.createdAt.localeCompare(left.createdAt) ||
+      right.id.localeCompare(left.id),
   );
 }
 

@@ -685,10 +685,15 @@ function Home() {
         return;
       }
 
-      setGenerations((current) => [
-        incoming,
-        ...current.filter((generation) => generation.id !== incoming.id),
-      ]);
+      setGenerations((current) => {
+        const existingIndex = current.findIndex(
+          (generation) => generation.id === incoming.id,
+        );
+        if (existingIndex === -1) return [incoming, ...current];
+        const next = [...current];
+        next[existingIndex] = incoming;
+        return next;
+      });
 
       const type = incoming.type;
       const currentRecord =

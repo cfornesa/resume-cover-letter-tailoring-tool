@@ -13659,6 +13659,14 @@ test("keeps existing generated drafts when the provider returns an unclosed fenc
     await installMalformedProviderFixtureResponse(client, sessionId);
     await setMalformedProviderFixtureOperation(client, sessionId, "generate");
 
+    const initialGenerationOrder = await evaluate(
+      client,
+      sessionId,
+      `import("/src/lib/indexed-db.ts").then(async ({ createLocalStore }) =>
+        (await createLocalStore().listGenerations()).map(({ id }) => id)
+      )`,
+    );
+
     const existingDrafts = {
       resume: "Existing saved resume draft",
       coverLetter: "Existing saved cover-letter draft",
@@ -13830,6 +13838,79 @@ test("keeps existing generated drafts when the provider returns an unclosed fenc
       JSON.stringify(generations),
       /private-invalid-provider-fixture-response|```json/,
       "malformed provider text must never be persisted",
+    );
+
+    const readLibraryGenerations = () =>
+      evaluate(
+        client,
+        sessionId,
+        `Array.from(
+          document.querySelectorAll('[data-testid^="button-use-generation-"]'),
+        ).map((button) => ({
+          id: button.getAttribute("data-testid")?.replace(
+            "button-use-generation-",
+            "",
+          ),
+          content: button.closest("article")?.textContent ?? "",
+        }))`,
+      );
+
+    await clickTestId(client, sessionId, "link-library");
+    await waitForTestId(client, sessionId, "library-tab-generations");
+    await clickTestId(client, sessionId, "library-tab-generations");
+    await waitForTestId(
+      client,
+      sessionId,
+      `button-use-generation-${sourceRecords.generationIds.resume}`,
+    );
+    const libraryAfterRetry = await readLibraryGenerations();
+    assert.deepEqual(
+      libraryAfterRetry.map(({ id }) => id),
+      initialGenerationOrder,
+      "the saved library must preserve generation ordering after in-place retry replacement",
+    );
+    assert.deepEqual(
+      libraryAfterRetry.map(({ id, content }) => ({
+        id,
+        hasCurrentContent:
+          id === sourceRecords.generationIds.resume
+            ? content.includes("Fixture tailored resume for Alex Candidate")
+            : content.includes("Fixture cover letter for Alex Candidate"),
+      })),
+      libraryAfterRetry.map(({ id }) => ({
+        id,
+        hasCurrentContent: true,
+      })),
+      "the saved library must show the replacement content for each original record",
+    );
+
+    await clickTestId(client, sessionId, "link-back-workspace");
+    await waitForTestId(client, sessionId, "select-active-profile");
+    await clickTestId(client, sessionId, "link-library");
+    await waitForTestId(client, sessionId, "library-tab-generations");
+    await clickTestId(client, sessionId, "library-tab-generations");
+    await waitForTestId(
+      client,
+      sessionId,
+      `button-use-generation-${sourceRecords.generationIds.coverLetter}`,
+    );
+    assert.deepEqual(
+      await readLibraryGenerations(),
+      libraryAfterRetry,
+      "switching away from the saved library and returning must not resurrect stale content or add history",
+    );
+
+    await reloadBrowserPage(client, sessionId);
+    await waitForTestId(client, sessionId, "library-tab-generations");
+    await waitForTestId(
+      client,
+      sessionId,
+      `button-use-generation-${sourceRecords.generationIds.resume}`,
+    );
+    assert.deepEqual(
+      await readLibraryGenerations(),
+      libraryAfterRetry,
+      "reloading the saved library must preserve replacement identity, content, and ordering",
     );
   } finally {
     await client?.close();

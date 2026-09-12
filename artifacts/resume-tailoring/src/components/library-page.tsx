@@ -1265,6 +1265,25 @@ export function LibraryPage() {
       }
       if (
         change.operation === 'updated' &&
+        change.recordType === 'generation' &&
+        change.record &&
+        'content' in change.record &&
+        'type' in change.record
+      ) {
+        const updatedGeneration = change.record as Generation;
+        setGenerations((current) => {
+          const existingIndex = current.findIndex(
+            (generation) => generation.id === updatedGeneration.id,
+          );
+          if (existingIndex === -1) return current;
+          const next = [...current];
+          next[existingIndex] = updatedGeneration;
+          return next;
+        });
+        return;
+      }
+      if (
+        change.operation === 'updated' &&
         change.recordType === 'jobDescription' &&
         change.record &&
         'jdText' in change.record &&
