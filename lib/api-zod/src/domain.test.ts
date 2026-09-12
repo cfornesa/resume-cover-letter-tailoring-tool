@@ -14,12 +14,17 @@ import {
   ParseJobDescriptionRequestSchema,
   ParsedJobDescriptionSchema,
   ProfileSchema,
+  ProviderErrorCodeSchema,
+  ProviderFixtureModeSchema,
   ProviderErrorSchema,
+  PROVIDER_ERROR_MESSAGES,
   ResumePasteInputSchema,
   ResumeSchema,
   SafeErrorResponseSchema,
   normalizeResumeText,
-} from "./domain";
+  type ProviderErrorCode,
+  type ProviderFixtureMode,
+} from "@workspace/api-zod";
 import type {
   AtsCheckRequest,
   AtsReport,
@@ -27,7 +32,7 @@ import type {
   ParseJobDescriptionRequest,
   ParsedJobDescription,
   SafeErrorResponse,
-} from "./domain";
+} from "@workspace/api-zod";
 
 type Equal<Left, Right> =
   (<T>() => T extends Left ? 1 : 2) extends <T>() => T extends Right ? 1 : 2
@@ -57,6 +62,26 @@ const generatedContractsMatchRuntime: GeneratedContractsMatchRuntime = [
   true,
   true,
 ];
+
+const serverProviderErrorCodes = [
+  "configuration_error",
+  "timeout",
+  "rate_limited",
+  "upstream_error",
+  "malformed_response",
+  "refused",
+] as const satisfies readonly ProviderErrorCode[];
+
+const serverProviderFixtureModes = [
+  "success",
+  "retryable-error",
+  "configuration-error",
+  "refused",
+  "timeout",
+  "rate-limited",
+  "slow",
+  "malformed-response",
+] as const satisfies readonly ProviderFixtureMode[];
 
 const timestamp = "2026-09-05T12:00:00.000Z";
 
@@ -140,10 +165,9 @@ test("rejects empty and oversized pasted resumes while allowing unassigned intak
       rawText: "x".repeat(100_001),
     }),
   );
-  assert.deepEqual(
-    ResumePasteInputSchema.parse({ rawText: "Resume" }),
-    { rawText: "Resume" },
-  );
+  assert.deepEqual(ResumePasteInputSchema.parse({ rawText: "Resume" }), {
+    rawText: "Resume",
+  });
 });
 
 test("rejects malformed requests and unsupported enum values", () => {
@@ -260,4 +284,16 @@ test("generated OpenAPI types match the runtime contracts", () => {
     true,
     true,
   ]);
+});
+
+test("keeps the public provider contract aligned with API server consumers", () => {
+  assert.deepEqual(ProviderErrorCodeSchema.options, serverProviderErrorCodes);
+  assert.deepEqual(
+    Object.keys(PROVIDER_ERROR_MESSAGES),
+    serverProviderErrorCodes,
+  );
+  assert.deepEqual(
+    ProviderFixtureModeSchema.options,
+    serverProviderFixtureModes,
+  );
 });
