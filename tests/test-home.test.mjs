@@ -2874,12 +2874,24 @@ async function seedMalformedGenerationWorkspace(
         jdId: job.id,
         type: "resume",
         content: "Existing saved resume draft",
+        atsReport: {
+          matchScore: 61,
+          missingCritical: ["Existing resume critical"],
+          missingPreferred: ["Existing resume preferred"],
+          inferredIndustryGaps: ["Existing resume industry"],
+        },
       });
       const generatedCoverLetter = await store.createGeneration({
         profileId: profile.id,
         jdId: job.id,
         type: "coverLetter",
         content: "Existing saved cover-letter draft",
+        atsReport: {
+          matchScore: 83,
+          missingCritical: ["Existing cover-letter critical"],
+          missingPreferred: ["Existing cover-letter preferred"],
+          inferredIndustryGaps: ["Existing cover-letter industry"],
+        },
       });
       await store.saveWorkspaceDraft({
         profileId: profile.id,
@@ -13632,6 +13644,17 @@ test("keeps existing generated drafts when the provider returns an unclosed fenc
     await waitForTestId(client, sessionId, "provider-fixture-panel");
     await waitForTestId(client, sessionId, "textarea-generated-resume");
     await waitForTestId(client, sessionId, "textarea-generated-coverLetter");
+    await waitForTestId(client, sessionId, "ats-panel-resume");
+    await waitForTestId(client, sessionId, "ats-panel-coverLetter");
+    assert.equal(
+      await evaluate(
+        client,
+        sessionId,
+        `document.querySelectorAll('[data-testid="ats-report"]').length`,
+      ),
+      2,
+      "the saved resume and cover letter should each restore their ATS report",
+    );
     await clickTestId(client, sessionId, "checkbox-provider-fixture");
     await installMalformedProviderFixtureResponse(client, sessionId);
     await setMalformedProviderFixtureOperation(client, sessionId, "generate");
@@ -13689,16 +13712,34 @@ test("keeps existing generated drafts when the provider returns an unclosed fenc
           `import("/src/lib/indexed-db.ts").then(async ({ createLocalStore }) =>
             (await createLocalStore().listGenerations())
               .filter(({ type }) => type === ${JSON.stringify(type)})
-              .map(({ id, content }) => ({ id, content }))
+              .map(({ id, content, atsReport }) => ({
+                id,
+                content,
+                atsReport: atsReport ?? null,
+              }))
           )`,
         ),
         [
           {
             id: sourceRecords.generationIds[type],
             content: existingDrafts[type],
+            atsReport:
+              type === "resume"
+                ? {
+                    matchScore: 61,
+                    missingCritical: ["Existing resume critical"],
+                    missingPreferred: ["Existing resume preferred"],
+                    inferredIndustryGaps: ["Existing resume industry"],
+                  }
+                : {
+                    matchScore: 83,
+                    missingCritical: ["Existing cover-letter critical"],
+                    missingPreferred: ["Existing cover-letter preferred"],
+                    inferredIndustryGaps: ["Existing cover-letter industry"],
+                  },
           },
         ],
-        `${type} storage must remain unchanged after the malformed response`,
+        `${type} content and ATS report must remain unchanged after the malformed response`,
       );
 
       await setMalformedProviderFixtureOperation(client, sessionId, null);
@@ -13735,18 +13776,20 @@ test("keeps existing generated drafts when the provider returns an unclosed fenc
       "Fixture cover letter for Alex Candidate",
       "the successful cover-letter retry must replace the saved draft",
     );
+    await waitForMissingTestId(client, sessionId, "ats-report");
 
     const generations = await evaluate(
       client,
       sessionId,
       `import("/src/lib/indexed-db.ts").then(async ({ createLocalStore }) =>
         (await createLocalStore().listGenerations())
-          .map(({ id, profileId, jdId, type, content }) => ({
+          .map(({ id, profileId, jdId, type, content, atsReport }) => ({
             id,
             profileId,
             jdId,
             type,
             content,
+            atsReport: atsReport ?? null,
           }))
           .sort((left, right) => left.type.localeCompare(right.type))
       )`,
@@ -13760,6 +13803,7 @@ test("keeps existing generated drafts when the provider returns an unclosed fenc
           jdId: sourceRecords.jobId,
           type: "coverLetter",
           content: "Fixture cover letter for Alex Candidate",
+          atsReport: null,
         },
         {
           id: sourceRecords.generationIds.resume,
@@ -13767,9 +13811,10 @@ test("keeps existing generated drafts when the provider returns an unclosed fenc
           jdId: sourceRecords.jobId,
           type: "resume",
           content: "Fixture tailored resume for Alex Candidate",
+          atsReport: null,
         },
       ],
-      "a successful retry must replace each saved draft exactly once without preserving malformed or duplicate records",
+      "a successful retry must replace each saved draft exactly once without preserving stale ATS reports, malformed text, or duplicate records",
     );
     assert.equal(
       generations.filter(({ type }) => type === "resume").length,
