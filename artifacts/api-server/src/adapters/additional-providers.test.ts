@@ -590,6 +590,33 @@ for (const providerCase of cases) {
       },
     );
 
+    const unclosedFence = providerCase.createAdapter(() =>
+      providerResponse(
+        providerCase.provider,
+        ' \n ```json\n{"requiredKeywords":["private keyword"],"preferredKeywords":[],"industry":"private industry","seniorityLevel":"private level"}\nprivate-provider-response-marker',
+      ),
+    );
+    await assert.rejects(
+      async () => {
+        await unclosedFence.parseJobDescription(
+          parseRequest(providerCase.provider),
+        );
+      },
+      (error: unknown) => {
+        assert.deepEqual(error, {
+          code: "malformed_response",
+          message: "The provider returned an invalid response.",
+          provider: providerCase.provider,
+          retryable: false,
+        });
+        assert.doesNotMatch(
+          JSON.stringify(error),
+          /private-provider-key|private keyword|private industry|private level|private-provider-response-marker/,
+        );
+        return true;
+      },
+    );
+
     const refusalTemplate = providerCase.refusal.clone();
     const refused = providerCase.createAdapter(() => refusalTemplate.clone());
     await assert.rejects(
