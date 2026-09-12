@@ -15837,6 +15837,241 @@ async function runRealProviderGenerationAndAtsScenario(
   }
 }
 
+test("keeps generation retries actionable when the app proxy drops the route", async () => {
+  const appPort = await getFreePort();
+  const proxyPort = await getFreePort();
+  let proxyMode = "offline";
+  const proxyServer = createHttpServer((request, response) => {
+    if (request.url === "/api/generate" && request.method === "POST") {
+      if (proxyMode === "offline") {
+        request.socket.destroy();
+        return;
+      }
+      let body = "";
+      request.setEncoding("utf8");
+      request.on("data", (chunk) => {
+        body += chunk;
+      });
+      request.on("end", () => {
+        const parsed = JSON.parse(body);
+        response.statusCode = 200;
+        response.setHeader("content-type", "application/json");
+        response.end(
+          JSON.stringify({
+            type: parsed.type,
+            content:
+              parsed.type === "resume"
+                ? "Recovered resume after app proxy recovery"
+                : "Recovered cover letter after app proxy recovery",
+          }),
+        );
+      });
+      return;
+    }
+
+    response.statusCode = 200;
+    response.setHeader("content-type", "application/json");
+    response.end(JSON.stringify({ status: "ok" }));
+  });
+  await new Promise((resolve, reject) => {
+    proxyServer.once("error", reject);
+    proxyServer.listen(proxyPort, "127.0.0.1", resolve);
+  });
+
+  const appProcess = spawn(
+    "pnpm",
+    ["--filter", "@workspace/resume-tailoring", "run", "dev"],
+    {
+      env: {
+        ...process.env,
+        API_SERVER_PORT: String(proxyPort),
+        BASE_PATH: "/",
+        PORT: String(appPort),
+        NODE_ENV: "test",
+      },
+      detached: true,
+      stdio: "ignore",
+    },
+  );
+  const browserProfile = await mkdtemp(
+    join(tmpdir(), "generation-proxy-recovery-browser-"),
+  );
+  let browser;
+  let client;
+  let sessionId;
+  const privateResume = `Alex Candidate\nFrontend Engineer\n${PRIVATE_BROWSER_INPUT}`;
+  const privateJobDescription = `Senior platform engineer ${PRIVATE_BROWSER_INPUT}`;
+  const privateMarkers = new RegExp(
+    [
+      RAW_UPSTREAM_PAYLOAD,
+      TEST_API_KEY,
+      PRIVATE_BROWSER_INPUT,
+      "credential",
+      "prompt",
+    ].join("|"),
+    "i",
+  );
+
+  try {
+    const appUrl = `http://127.0.0.1:${appPort}/`;
+    await waitForHttp(appUrl);
+    ({ browser, client, sessionId } = await launchBrowser(
+      appUrl,
+      browserProfile,
+    ));
+    const sourceRecords = await seedSourceRecords(client, sessionId);
+    await evaluate(
+      client,
+      sessionId,
+      `import("/src/lib/indexed-db.ts").then(async ({ createLocalStore }) => {
+        const store = createLocalStore();
+        const job = await store.createJobDescription({
+          jdText: ${JSON.stringify(privateJobDescription)},
+          parsedResult: {
+            requiredKeywords: ["TypeScript", "React"],
+            preferredKeywords: ["GraphQL"],
+            industry: "Technology",
+            seniorityLevel: "Senior",
+          },
+        });
+        await store.saveWorkspaceDraft({
+          profileId: ${JSON.stringify(sourceRecords.profileId)},
+          resumeId: ${JSON.stringify(sourceRecords.resumeId)},
+          jdId: job.id,
+          resumeText: ${JSON.stringify(privateResume)},
+          jobDescriptionText: ${JSON.stringify(privateJobDescription)},
+        });
+        return job.id;
+      })`,
+    );
+    await reloadPage(client, sessionId);
+    await waitForTestId(client, sessionId, "select-active-profile");
+    await evaluate(
+      client,
+      sessionId,
+      `import("/src/lib/provider-settings.ts").then(({ providerSettingsStore }) => {
+        providerSettingsStore.save({
+          provider: "openai",
+          apiKey: ${JSON.stringify(TEST_API_KEY)},
+        });
+        return true;
+      })`,
+    );
+    await waitForMissingTestId(client, sessionId, "provider-setup-notice");
+    await waitForEnabledTestId(
+      client,
+      sessionId,
+      "button-generate-resume",
+    );
+    await waitForEnabledTestId(
+      client,
+      sessionId,
+      "button-generate-coverLetter",
+    );
+
+    for (const type of ["resume", "coverLetter"]) {
+      await clickTestId(client, sessionId, `button-generate-${type}`);
+      await waitForTestIdText(
+        client,
+        sessionId,
+        `generation-feedback-${type}`,
+        "source inputs are still here to retry",
+      );
+      const failedState = await evaluate(
+        client,
+        sessionId,
+        `(() => {
+          const feedback = document.querySelector(
+            '[data-testid="generation-feedback-${type}"]',
+          );
+          const action = document.querySelector(
+            '[data-testid="button-generate-${type}"]',
+          );
+          return {
+            text: feedback?.textContent ?? "",
+            markup: feedback?.outerHTML ?? "",
+            actionText: action?.textContent ?? "",
+            actionDisabled:
+              action instanceof HTMLButtonElement ? action.disabled : null,
+            resumeText:
+              document.querySelector('[data-testid="textarea-resume"]')?.value ??
+              "",
+            jobDescriptionText:
+              document.querySelector(
+                '[data-testid="textarea-job-description"]',
+              )?.value ?? "",
+          };
+        })()`,
+      );
+      assert.match(failedState.actionText, /Retry/);
+      assert.equal(failedState.actionDisabled, false);
+      assert.equal(failedState.resumeText, privateResume);
+      assert.equal(failedState.jobDescriptionText, privateJobDescription);
+      assert.doesNotMatch(
+        `${failedState.text}\n${failedState.markup}`,
+        privateMarkers,
+        `${type} proxy failure feedback must not expose submitted text or credentials`,
+      );
+    }
+
+    proxyMode = "success";
+    for (const type of ["resume", "coverLetter"]) {
+      await clickTestId(client, sessionId, `button-generate-${type}`);
+      await waitForTestId(client, sessionId, `textarea-generated-${type}`);
+      await waitForTestIdText(
+        client,
+        sessionId,
+        `generation-feedback-${type}`,
+        "saved in this browser",
+      );
+      assert.equal(
+        await readGeneratedValue(client, sessionId, type),
+        type === "resume"
+          ? "Recovered resume after app proxy recovery"
+          : "Recovered cover letter after app proxy recovery",
+      );
+    }
+
+    const savedGenerations = await evaluate(
+      client,
+      sessionId,
+      `import("/src/lib/indexed-db.ts").then(async ({ createLocalStore }) =>
+        (await createLocalStore().listGenerations()).map(({ type, content }) => ({
+          type,
+          content,
+        }))
+      )`,
+    );
+    assert.deepEqual(
+      savedGenerations
+        .filter(({ type }) => type === "resume" || type === "coverLetter")
+        .sort((left, right) => left.type.localeCompare(right.type)),
+      [
+        {
+          type: "coverLetter",
+          content: "Recovered cover letter after app proxy recovery",
+        },
+        {
+          type: "resume",
+          content: "Recovered resume after app proxy recovery",
+        },
+      ],
+      "both recovered drafts should be saved without a page reload",
+    );
+  } finally {
+    await client?.close();
+    await stopProcess(browser);
+    await stopProcess(appProcess);
+    await new Promise((resolve) => proxyServer.close(resolve));
+    await rm(browserProfile, {
+      recursive: true,
+      force: true,
+      maxRetries: 10,
+      retryDelay: 100,
+    });
+  }
+});
+
 test("keeps real generation and ATS provider retries safe in browser feedback", async () => {
   await runRealProviderGenerationAndAtsScenario("/");
 });
