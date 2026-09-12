@@ -624,6 +624,120 @@ test("validates and dispatches tailored generation requests", async () => {
   );
 });
 
+test("normalizes provider generation response shapes through the public API", async () => {
+  const parsedJD = {
+    requiredKeywords: ["TypeScript"],
+    preferredKeywords: ["React"],
+    industry: "Technology",
+    seniorityLevel: "Senior",
+  };
+  const profile = {
+    id: "profile-public-generation",
+    name: "Public API Candidate",
+    skills: ["TypeScript"],
+    workHistory: [],
+    achievements: [],
+    education: [],
+    createdAt: "2026-09-05T12:00:00.000Z",
+    updatedAt: "2026-09-05T12:00:00.000Z",
+  };
+  const privateCredential = "private-public-generation-credential";
+  let providerContent = "";
+  const adapter = createOpenAIAdapter({
+    maxRetries: 0,
+    fetch: async () =>
+      new Response(
+        JSON.stringify({
+          choices: [
+            {
+              message: {
+                role: "assistant",
+                content: providerContent,
+              },
+            },
+          ],
+        }),
+        { status: 200, headers: { "content-type": "application/json" } },
+      ),
+    sleep: async () => {},
+  });
+
+  await withServer(
+    createServer(
+      createApp(createProductRouter(new ProviderAdapterRegistry([adapter]))),
+    ),
+    async (baseUrl) => {
+      for (const shape of ["fenced", "surrounding"] as const) {
+        for (const type of ["resume", "coverLetter"] as const) {
+          const content =
+            type === "resume"
+              ? "Public API tailored resume."
+              : "Public API tailored cover letter.";
+          const structured = JSON.stringify({ type, content });
+          providerContent =
+            shape === "fenced"
+              ? `\`\`\`json\n${structured}\n\`\`\``
+              : `Here is the requested draft:\n${structured}\n`;
+
+          const response = await post(
+            baseUrl,
+            "/api/generate",
+            JSON.stringify({
+              type,
+              ...(type === "resume" ? { profile } : {}),
+              resumeText: "Candidate resume source material.",
+              parsedJD,
+              provider: "openai",
+              apiKey: privateCredential,
+              options: { format: "markdown" },
+            }),
+          );
+
+          assert.equal(response.status, 200);
+          assert.deepEqual(JSON.parse(response.body), { type, content });
+          assert.doesNotMatch(
+            response.body,
+            /private-public-generation-credential/,
+          );
+        }
+      }
+
+      for (const type of ["resume", "coverLetter"] as const) {
+        const malformedResponse = `{"type":"${type}","content":"private-malformed-provider-output`;
+        providerContent = malformedResponse;
+        const requestId = `public-generation-malformed-${type}`;
+        const response = await post(
+          baseUrl,
+          "/api/generate",
+          JSON.stringify({
+            type,
+            ...(type === "resume" ? { profile } : {}),
+            resumeText: "Candidate resume source material.",
+            parsedJD,
+            provider: "openai",
+            apiKey: privateCredential,
+            options: { format: "markdown" },
+          }),
+          { "x-request-id": requestId },
+        );
+
+        assert.equal(response.status, 502);
+        assert.deepEqual(JSON.parse(response.body), {
+          error: {
+            code: "provider_error",
+            message: "The provider returned an invalid response.",
+            requestId,
+          },
+        });
+        assert.doesNotMatch(
+          response.body,
+          /private-malformed-provider-output|private-public-generation-credential/,
+        );
+      }
+    },
+  );
+});
+
 test("keeps malformed and refused cover-letter provider failures safe through the API", async () => {
   const privateValues = {
     resume: "Private cover-letter resume source.",
