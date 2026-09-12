@@ -14,12 +14,13 @@ formatting can create a noisy whitespace diff unrelated to a focused test edit.
 like a regression in the edited frontend even when the source is valid.
 
 **How to apply:** Prefer the repository's normal typecheck/build commands in a
-configured workflow; if local validation fails before reaching changed code,
-run the workspace composite library typecheck to refresh declarations and
-report the underlying environment issue separately. Vite's production preview
-does not inherit the development server proxy, so production frontend smoke
-runs must provide the API proxy under both `server` and `preview`. Browser
-tests stored at the workspace root must
+configured workflow; direct checks for dependent composite packages must rebuild
+their referenced libraries first, while root validation should use the workspace
+composite library typecheck. If local validation fails before reaching changed
+code, refresh declarations and report the underlying environment issue
+separately. Vite's production preview does not inherit the development server
+proxy, so production frontend smoke runs must provide the API proxy under both
+`server` and `preview`. Browser tests stored at the workspace root must
 be invoked from the filtered package with paths relative to that package; pass
 multiple files as separate commands when pnpm exec collapses arguments. If the
 full long browser file fails after unrelated earlier cases, rerun the named
