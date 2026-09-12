@@ -9,6 +9,7 @@ import {
   type ConfiguredProvider,
   type ProviderAdapter,
 } from "./index";
+import { MAX_PROVIDER_RETRIES, requestJson } from "./provider-common";
 
 const timestamp = "2026-09-05T12:00:00.000Z";
 const parsedJD = {
@@ -302,6 +303,56 @@ test("honors each provider MAX_RETRIES environment setting within its safe bound
         process.env[name] = value;
       }
     }
+  }
+});
+
+test("bounds thrown fetch failures in the shared JSON transport", async () => {
+  const settings = [
+    [0, 1, []],
+    [
+      MAX_PROVIDER_RETRIES + 1,
+      MAX_PROVIDER_RETRIES + 1,
+      Array.from(
+        { length: MAX_PROVIDER_RETRIES },
+        (_, index) => 2 ** index * 100,
+      ),
+    ],
+  ] as const;
+
+  for (const [maxRetries, expectedRequests, expectedDelays] of settings) {
+    const requests: RequestInit[] = [];
+    const delays: number[] = [];
+
+    await assert.rejects(
+      requestJson({
+        provider: "anthropic",
+        url: "https://configured.example/v1/messages",
+        apiKey: "private-provider-key",
+        headers: {},
+        body: { prompt: "private prompt" },
+        maxRetries,
+        fetch: async (_input, init) => {
+          requests.push(init ?? {});
+          throw new Error("private network failure");
+        },
+        sleep: async (milliseconds) => {
+          delays.push(milliseconds);
+        },
+      }),
+      (error: unknown) => {
+        assert.deepEqual(error, {
+          code: "upstream_error",
+          message: "The provider request failed.",
+          provider: "anthropic",
+          retryable: true,
+        });
+        assert.doesNotMatch(JSON.stringify(error), /private network failure/);
+        return true;
+      },
+    );
+
+    assert.equal(requests.length, expectedRequests);
+    assert.deepEqual(delays, expectedDelays);
   }
 });
 

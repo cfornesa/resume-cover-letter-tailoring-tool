@@ -5,6 +5,7 @@ import {
   OpenAITransport,
   type OpenAICompletionRequest,
 } from "./openai";
+import { MAX_PROVIDER_RETRIES } from "./provider-common";
 
 const timestamp = "2026-09-05T12:00:00.000Z";
 const parsedJD = {
@@ -566,6 +567,63 @@ test("honors OPENAI_MAX_RETRIES environment settings within its safe bounds", as
     } else {
       process.env.OPENAI_MAX_RETRIES = previousValue;
     }
+  }
+});
+
+test("bounds thrown connection failures through the OpenAI adapter", async () => {
+  const request = {
+    type: "resume" as const,
+    profile,
+    resumeText: "Candidate resume source material.",
+    parsedJD,
+    provider: "openai" as const,
+    apiKey: "private-provider-key",
+  };
+  const settings = [
+    [0, 1, []],
+    [
+      MAX_PROVIDER_RETRIES + 1,
+      MAX_PROVIDER_RETRIES + 1,
+      Array.from(
+        { length: MAX_PROVIDER_RETRIES },
+        (_, index) => 2 ** index * 100,
+      ),
+    ],
+  ] as const;
+
+  for (const [maxRetries, expectedRequests, expectedDelays] of settings) {
+    const requests: RequestInit[] = [];
+    const delays: number[] = [];
+    const adapter = new OpenAIAdapter({
+      transport: transportFor(
+        () => {
+          throw new Error("private connection failure");
+        },
+        requests,
+        {
+          maxRetries,
+          sleep: async (milliseconds) => {
+            delays.push(milliseconds);
+          },
+        },
+      ),
+    });
+
+    await assert.rejects(
+      adapter.generate(request),
+      (error: unknown) => {
+        assert.deepEqual(error, {
+          code: "upstream_error",
+          message: "The provider request failed.",
+          provider: "openai",
+          retryable: true,
+        });
+        assert.doesNotMatch(JSON.stringify(error), /private connection failure/);
+        return true;
+      },
+    );
+    assert.equal(requests.length, expectedRequests);
+    assert.deepEqual(delays, expectedDelays);
   }
 });
 
