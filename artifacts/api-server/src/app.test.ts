@@ -763,6 +763,98 @@ test("normalizes provider generation response shapes through the public API", as
   assert.match(serializedLogs, /"classification":"malformed_response"/);
 });
 
+test("keeps ambiguous generation provider output safe through the API", async () => {
+  const privateValues = {
+    resume: "private ambiguous resume source",
+    credential: "private ambiguous provider credential",
+    prompt: "private ambiguous provider prompt",
+    firstPayload: "private first ambiguous provider payload",
+    secondPayload: "private second ambiguous provider payload",
+  };
+  const parsedJD = {
+    requiredKeywords: ["TypeScript"],
+    preferredKeywords: ["React"],
+    industry: "Technology",
+    seniorityLevel: "Senior",
+  };
+  const profile = {
+    id: "profile-ambiguous-generation",
+    name: "Ambiguous Candidate",
+    skills: ["TypeScript"],
+    workHistory: [],
+    achievements: [],
+    education: [],
+    createdAt: "2026-09-05T12:00:00.000Z",
+    updatedAt: "2026-09-05T12:00:00.000Z",
+  };
+  let providerContent = "";
+  const adapter = createOpenAIAdapter({
+    maxRetries: 0,
+    fetch: async () =>
+      new Response(
+        JSON.stringify({
+          choices: [
+            {
+              message: {
+                role: "assistant",
+                content: providerContent,
+              },
+            },
+          ],
+        }),
+        { status: 200, headers: { "content-type": "application/json" } },
+      ),
+    sleep: async () => {},
+  });
+
+  await withServer(
+    createServer(
+      createApp(createProductRouter(new ProviderAdapterRegistry([adapter]))),
+    ),
+    async (baseUrl) => {
+      for (const type of ["resume", "coverLetter"] as const) {
+        providerContent = [
+          privateValues.prompt,
+          JSON.stringify({ type, content: privateValues.firstPayload }),
+          JSON.stringify({ type, content: privateValues.secondPayload }),
+        ].join("\n");
+        const requestId = `ambiguous-generation-${type}`;
+        const response = await post(
+          baseUrl,
+          "/api/generate",
+          JSON.stringify({
+            type,
+            ...(type === "resume" ? { profile } : {}),
+            resumeText: privateValues.resume,
+            parsedJD,
+            provider: "openai",
+            apiKey: privateValues.credential,
+            options: { format: "markdown" },
+          }),
+          { "x-request-id": requestId },
+        );
+
+        assert.equal(response.status, 502);
+        assert.deepEqual(JSON.parse(response.body), {
+          error: {
+            code: "provider_error",
+            message: "The provider returned an invalid response.",
+            requestId,
+          },
+        });
+        assert.equal(response.headers["x-request-id"], requestId);
+        for (const privateValue of Object.values(privateValues)) {
+          assert.equal(
+            response.body.includes(privateValue),
+            false,
+            `${type} ambiguous response must not expose ${privateValue}`,
+          );
+        }
+      }
+    },
+  );
+});
+
 test("keeps malformed and refused cover-letter provider failures safe through the API", async () => {
   const privateValues = {
     resume: "Private cover-letter resume source.",
