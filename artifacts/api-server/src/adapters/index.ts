@@ -242,6 +242,13 @@ export {
   type ProviderFixtureAdapter,
 } from "./provider-fixture";
 export {
+  PROVIDER_RESPONSE_FIXTURES,
+  providerErrorResponseBody,
+  providerResponseBody,
+  type ProviderResponseFixture,
+  type ProviderTestResponse,
+} from "./provider-test-fixtures";
+export {
   createAnthropicAdapter,
   createAnthropicTransport,
   AnthropicAdapter,

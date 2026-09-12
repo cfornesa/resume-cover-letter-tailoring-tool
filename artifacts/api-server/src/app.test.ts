@@ -22,6 +22,8 @@ import {
   createOpenAIAdapter,
   createOpenCodeGoAdapter,
   createProviderFixtureAdapter,
+  providerErrorResponseBody,
+  providerResponseBody,
   type ConfiguredProvider,
   ProviderAdapterRegistry,
   providerError,
@@ -1086,7 +1088,7 @@ test("forwards null and omitted generation profiles as explicit null to every pr
       const provider = new URL(
         request.url ?? "/",
         "http://provider-fixture",
-      ).pathname.split("/")[1];
+      ).pathname.split("/")[1] as ConfiguredProvider;
       const body = JSON.parse(
         Buffer.concat(chunks).toString("utf8"),
       ) as Record<string, any>;
@@ -1131,31 +1133,11 @@ test("forwards null and omitted generation profiles as explicit null to every pr
       });
       response.statusCode = 200;
       response.setHeader("content-type", "application/json");
-      if (provider === "anthropic") {
-        response.end(
-          JSON.stringify({
-            content: [{ type: "text", text: content }],
-            stop_reason: "end_turn",
-          }),
-        );
-      } else if (provider === "gemini") {
-        response.end(
-          JSON.stringify({
-            candidates: [
-              {
-                content: { parts: [{ text: content }] },
-                finishReason: "STOP",
-              },
-            ],
-          }),
-        );
-      } else {
-        response.end(
-          JSON.stringify({
-            choices: [{ message: { role: "assistant", content } }],
-          }),
-        );
-      }
+      response.end(
+        JSON.stringify(
+          providerResponseBody(provider, { kind: "content", content }),
+        ),
+      );
     });
   });
 
@@ -1951,84 +1933,33 @@ test("keeps every provider's generated formats safe across transport failures", 
               : '{"type":"resume","content":"private incomplete"';
           response.end(
             JSON.stringify(
-              upstreamProvider === "anthropic"
-                ? {
-                    content: [
-                      {
-                        type: "text",
-                        text: generatedContent,
-                      },
-                    ],
-                    stop_reason: "end_turn",
-                  }
-                : upstreamProvider === "gemini"
-                  ? {
-                      candidates: [
-                        {
-                          content: {
-                            parts: [
-                              {
-                                text: generatedContent,
-                              },
-                            ],
-                          },
-                          finishReason: "STOP",
-                        },
-                      ],
-                    }
-                  : {
-                      choices: [
-                        {
-                          message: {
-                            role: "assistant",
-                            content: generatedContent,
-                          },
-                        },
-                      ],
-                    },
+              providerResponseBody(upstreamProvider, {
+                kind: "content",
+                content: generatedContent,
+              }),
             ),
           );
         } else if (upstreamMode === "refused") {
           response.end(
             JSON.stringify(
-              upstreamProvider === "anthropic"
-                ? {
-                    content: [
-                      {
-                        type: "refusal",
-                        text: "private refusal details private generated text",
-                      },
-                    ],
-                    stop_reason: "refusal",
-                  }
-                : upstreamProvider === "gemini"
-                  ? { promptFeedback: { blockReason: "SAFETY" } }
-                  : {
-                      choices: [
-                        {
-                          message: {
-                            refusal: "private refusal details private generated text",
-                            content: null,
-                          },
-                        },
-                      ],
-                    },
+              providerResponseBody(upstreamProvider, {
+                kind: "refusal",
+                text: "private refusal details private generated text",
+              }),
             ),
           );
         } else {
           response.end(
-            JSON.stringify({
-              error: {
-                message:
-                  "private upstream detail with private-provider-key and private request text private generated text",
-                code:
-                  upstreamMode === "timeout"
-                    ? "request_timeout"
-                    : upstreamMode === "rate-limited"
-                      ? "rate_limit_exceeded"
-                      : "internal_failure",
-              },
-            }),
+            JSON.stringify(
+              providerErrorResponseBody(
+                upstreamMode === "timeout"
+                  ? "request_timeout"
+                  : upstreamMode === "rate-limited"
+                    ? "rate_limit_exceeded"
+                    : "internal_failure",
+                "private upstream detail with private-provider-key and private request text private generated text",
+              ),
+            ),
           );
         }
       };

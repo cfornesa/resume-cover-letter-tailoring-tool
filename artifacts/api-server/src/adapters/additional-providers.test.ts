@@ -6,6 +6,8 @@ import { MistralAdapter, MistralTransport } from "./mistral";
 import { OpenCodeGoAdapter, OpenCodeGoTransport } from "./opencode-go";
 import {
   CONFIGURED_PROVIDERS,
+  providerErrorResponseBody,
+  providerResponseBody,
   type ConfiguredProvider,
   type ProviderAdapter,
 } from "./index";
@@ -60,27 +62,14 @@ function providerResponse(
   status = 200,
 ): Response {
   if (status >= 300) {
-    return jsonResponse({ error: { code: "private_upstream_detail" } }, status);
+    return jsonResponse(
+      providerErrorResponseBody("private_upstream_detail"),
+      status,
+    );
   }
-  if (provider === "anthropic") {
-    return jsonResponse({
-      content: [{ type: "text", text: content }],
-      stop_reason: "end_turn",
-    });
-  }
-  if (provider === "gemini") {
-    return jsonResponse({
-      candidates: [
-        {
-          content: { parts: [{ text: content }] },
-          finishReason: "STOP",
-        },
-      ],
-    });
-  }
-  return jsonResponse({
-    choices: [{ message: { role: "assistant", content } }],
-  });
+  return jsonResponse(
+    providerResponseBody(provider, { kind: "content", content }),
+  );
 }
 
 const cases: Array<{
@@ -101,10 +90,12 @@ const cases: Array<{
           sleep: sleep ?? (async () => {}),
         }),
       }),
-    refusal: jsonResponse({
-      content: [{ type: "refusal", text: "private refusal" }],
-      stop_reason: "refusal",
-    }),
+    refusal: jsonResponse(
+      providerResponseBody("anthropic", {
+        kind: "refusal",
+        text: "private refusal",
+      }),
+    ),
   },
   {
     provider: "gemini",
@@ -119,9 +110,12 @@ const cases: Array<{
           sleep: sleep ?? (async () => {}),
         }),
       }),
-    refusal: jsonResponse({
-      promptFeedback: { blockReason: "SAFETY" },
-    }),
+    refusal: jsonResponse(
+      providerResponseBody("gemini", {
+        kind: "refusal",
+        text: "private refusal",
+      }),
+    ),
   },
   {
     provider: "mistral",
@@ -136,13 +130,12 @@ const cases: Array<{
           sleep: sleep ?? (async () => {}),
         }),
       }),
-    refusal: jsonResponse({
-      choices: [
-        {
-          message: { refusal: "private refusal", content: "" },
-        },
-      ],
-    }),
+    refusal: jsonResponse(
+      providerResponseBody("mistral", {
+        kind: "refusal",
+        text: "private refusal",
+      }),
+    ),
   },
   {
     provider: "opencode-go",
@@ -157,13 +150,12 @@ const cases: Array<{
           sleep: sleep ?? (async () => {}),
         }),
       }),
-    refusal: jsonResponse({
-      choices: [
-        {
-          message: { refusal: "private refusal", content: "" },
-        },
-      ],
-    }),
+    refusal: jsonResponse(
+      providerResponseBody("opencode-go", {
+        kind: "refusal",
+        text: "private refusal",
+      }),
+    ),
   },
 ];
 
