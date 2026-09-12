@@ -4,6 +4,7 @@
   "private": true,
   "type": "module",
   "scripts": {
+    "typecheck": "tsc -b tsconfig.json",
     "test": "tsx --test src/*.test.ts"
   },
   "exports": {
