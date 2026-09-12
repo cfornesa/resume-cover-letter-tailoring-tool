@@ -636,6 +636,31 @@ for (const providerCase of cases) {
       },
     );
 
+    const unclosedAtsFence = providerCase.createAdapter(() =>
+      providerResponse(
+        providerCase.provider,
+        ' \n ```json\n{"matchScore":82,"missingCritical":["private ATS gap"],"missingPreferred":[],"inferredIndustryGaps":[]}\nprivate-ats-provider-response-marker',
+      ),
+    );
+    await assert.rejects(
+      async () => {
+        await unclosedAtsFence.checkAts(atsRequest(providerCase.provider));
+      },
+      (error: unknown) => {
+        assert.deepEqual(error, {
+          code: "malformed_response",
+          message: "The provider returned an invalid response.",
+          provider: providerCase.provider,
+          retryable: false,
+        });
+        assert.doesNotMatch(
+          JSON.stringify(error),
+          /private-provider-key|private ATS gap|private generated content|private-ats-provider-response-marker/,
+        );
+        return true;
+      },
+    );
+
     const refusalTemplate = providerCase.refusal.clone();
     const refused = providerCase.createAdapter(() => refusalTemplate.clone());
     await assert.rejects(

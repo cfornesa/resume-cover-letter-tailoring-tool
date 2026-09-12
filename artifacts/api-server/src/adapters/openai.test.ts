@@ -649,6 +649,35 @@ test("rejects malformed structured output without exposing response text", async
       return true;
     },
   );
+
+  const unclosedAtsFence = new OpenAIAdapter({
+    transport: transportFor(
+      completion(
+        ' \n ```json\n{"matchScore":82,"missingCritical":["private ATS gap"],"missingPreferred":[],"inferredIndustryGaps":[]}\nprivate-ats-provider-response-marker',
+      ),
+    ),
+  });
+  await assert.rejects(
+    unclosedAtsFence.checkAts({
+      generatedContent: "private generated content",
+      parsedJD,
+      provider: "openai",
+      apiKey: "private-key",
+    }),
+    (error: unknown) => {
+      assert.deepEqual(error, {
+        code: "malformed_response",
+        message: "The provider returned an invalid response.",
+        provider: "openai",
+        retryable: false,
+      });
+      assert.doesNotMatch(
+        JSON.stringify(error),
+        /private-key|private ATS gap|private generated content|private-ats-provider-response-marker/,
+      );
+      return true;
+    },
+  );
 });
 
 test("maps authentication, refusal, rate-limit, upstream, and timeout failures", async () => {
