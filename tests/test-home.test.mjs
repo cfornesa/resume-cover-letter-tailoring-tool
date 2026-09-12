@@ -15082,8 +15082,10 @@ async function runRealProviderGenerationAndAtsScenario(
               )
             : operation === "generate"
               ? JSON.stringify({
-                  type: "coverLetter",
-                  content: "Recovered cover letter after provider outage",
+                  type: prompt.includes("cover letter") ? "coverLetter" : "resume",
+                  content: prompt.includes("cover letter")
+                    ? "Recovered cover letter after provider outage"
+                    : `Tailored resume ${PRIVATE_GENERATED_CONTENT}`,
                 })
             : JSON.stringify({
                 matchScore: 92,
@@ -15568,6 +15570,17 @@ async function runRealProviderGenerationAndAtsScenario(
       ),
       "Recovered cover letter after provider outage",
       "the successful generation retry should persist the recovered result",
+    );
+
+    upstreamMode = "success";
+    await clickTestId(client, sessionId, "button-generate-resume");
+    await waitForTestId(client, sessionId, "textarea-generated-resume");
+    await waitForTestIdText(
+      client,
+      sessionId,
+      "generation-feedback-resume",
+      "saved in this browser",
+      15_000,
     );
 
     upstreamMode = "failure";

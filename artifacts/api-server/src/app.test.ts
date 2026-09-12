@@ -1706,7 +1706,7 @@ test("keeps every provider's generated formats safe across transport failures", 
                     content: [
                       {
                         type: "text",
-                        text: "not-json private malformed provider payload private generated text",
+                          text: '{"type":"resume","content":"private incomplete"',
                       },
                     ],
                     stop_reason: "end_turn",
@@ -1718,7 +1718,7 @@ test("keeps every provider's generated formats safe across transport failures", 
                           content: {
                             parts: [
                               {
-                                text: "not-json private malformed provider payload private generated text",
+                                text: '{"type":"resume","content":"private incomplete"',
                               },
                             ],
                           },
@@ -1731,7 +1731,7 @@ test("keeps every provider's generated formats safe across transport failures", 
                         {
                           message: {
                             role: "assistant",
-                            content: "not-json private malformed provider payload private generated text",
+                            content: '{"type":"resume","content":"private incomplete"',
                           },
                         },
                       ],

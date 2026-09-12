@@ -15,6 +15,7 @@ import {
   endpointFor,
   MAX_PROVIDER_RETRIES,
   operationPrompt,
+  parseGeneratedContent,
   parseStructured,
   requestJson,
   safePositiveInteger,
@@ -206,7 +207,7 @@ export class GeminiAdapter implements ProviderAdapter {
         options: request.options,
       }),
     });
-    return parseStructured("gemini", content, GenerateResponseSchema);
+    return parseGeneratedContent("gemini", request.type, content);
   }
 
   async checkAts(request: AtsCheckRequest): Promise<AtsCheckResponse> {

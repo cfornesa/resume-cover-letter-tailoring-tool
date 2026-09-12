@@ -1644,6 +1644,8 @@ function Home() {
       return;
     }
 
+    const requestProviderProfileId =
+      providerSettingsStore.getActiveProfileId();
     const parsedRequest = fixtureSettings
       ? ProviderFixtureAtsCheckRequestSchema.safeParse({
           generatedContent,
@@ -1674,7 +1676,9 @@ function Home() {
     const providerRequestStillCurrent = () =>
       requestEpoch === providerRequestEpochRef.current &&
       (Boolean(fixtureSettings) ||
-        providerSettingsStore.hasTransientProviderRequestAccess(record.profileId));
+        providerSettingsStore.hasTransientProviderRequestAccess(
+          requestProviderProfileId,
+        ));
     atsGenerationRef.current[type] = record;
     setAtsFeedback((current) => {
       const next = { ...current };

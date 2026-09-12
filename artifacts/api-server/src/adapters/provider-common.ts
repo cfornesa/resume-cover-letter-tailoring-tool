@@ -1,7 +1,10 @@
 import {
+  GenerateResponseSchema,
   ProviderErrorSchema,
   type Provider,
   type ProviderError,
+  type GenerationType,
+  type GenerateResponse,
 } from "@workspace/api-zod";
 import { providerError } from "./errors";
 
@@ -210,6 +213,62 @@ export function parseStructured<T>(
     throw providerError(provider, "malformed_response", false);
   }
   const parsed = schema.safeParse(value);
+  if (!parsed.success) {
+    throw providerError(provider, "malformed_response", false);
+  }
+  return parsed.data;
+}
+
+function parseJsonCandidate(content: string): unknown | undefined {
+  const trimmed = content.trim();
+  const candidates = [trimmed];
+  const fenced = trimmed.match(/^```(?:json)?\s*([\s\S]*?)\s*```$/i);
+  if (fenced?.[1]) candidates.push(fenced[1].trim());
+
+  const objectStart = trimmed.indexOf("{");
+  const objectEnd = trimmed.lastIndexOf("}");
+  if (objectStart >= 0 && objectEnd > objectStart) {
+    candidates.push(trimmed.slice(objectStart, objectEnd + 1));
+  }
+
+  for (const candidate of candidates) {
+    try {
+      return JSON.parse(candidate);
+    } catch {
+      // Try the next safe candidate before treating the output as plain text.
+    }
+  }
+  return undefined;
+}
+
+/**
+ * Generated drafts are user-facing prose, so providers may return useful
+ * content without honoring the requested JSON envelope. Prefer the envelope
+ * when present, accept fenced or surrounding JSON, and otherwise normalize
+ * non-JSON prose into the canonical response shape. Inputs that look like
+ * broken JSON remain malformed instead of being silently saved as a draft.
+ */
+export function parseGeneratedContent(
+  provider: Provider,
+  type: GenerationType,
+  content: string,
+): GenerateResponse {
+  const trimmed = content.trim();
+  const structured = parseJsonCandidate(trimmed);
+  if (structured !== undefined) {
+    const parsed = GenerateResponseSchema.safeParse(structured);
+    if (parsed.success) return parsed.data;
+    throw providerError(provider, "malformed_response", false);
+  }
+
+  if (/^[\[{]/.test(trimmed)) {
+    throw providerError(provider, "malformed_response", false);
+  }
+
+  const parsed = GenerateResponseSchema.safeParse({
+    type,
+    content: trimmed,
+  });
   if (!parsed.success) {
     throw providerError(provider, "malformed_response", false);
   }

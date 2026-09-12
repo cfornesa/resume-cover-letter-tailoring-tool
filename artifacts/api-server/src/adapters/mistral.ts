@@ -17,6 +17,7 @@ import {
   type OpenAICompatibleTransportOptions,
 } from "./openai-compatible";
 import {
+  parseGeneratedContent,
   parseStructured,
   type ProviderTransportOptions,
 } from "./provider-common";
@@ -114,7 +115,7 @@ export class MistralAdapter implements ProviderAdapter {
         options: request.options,
       }),
     });
-    return parseStructured("mistral", content, GenerateResponseSchema);
+    return parseGeneratedContent("mistral", request.type, content);
   }
 
   async checkAts(request: AtsCheckRequest): Promise<AtsCheckResponse> {

@@ -588,10 +588,26 @@ for (const providerCase of cases) {
     );
 
     for (const type of ["resume", "coverLetter"] as const) {
+      const plainGeneration = providerCase.createAdapter(() =>
+        providerResponse(
+          providerCase.provider,
+          "Private generated prose that is still a usable draft.",
+        ),
+      );
+      assert.deepEqual(
+        await plainGeneration.generate(
+          generationRequest(providerCase.provider, type),
+        ),
+        {
+          type,
+          content: "Private generated prose that is still a usable draft.",
+        },
+      );
+
       const malformedGeneration = providerCase.createAdapter(() =>
         providerResponse(
           providerCase.provider,
-          "not-json private response private generated text",
+          '{"type":"resume","content":"private incomplete"',
         ),
       );
       await assert.rejects(

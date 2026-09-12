@@ -17,6 +17,7 @@ import {
   type OpenAICompatibleTransportOptions,
 } from "./openai-compatible";
 import {
+  parseGeneratedContent,
   parseStructured,
   type ProviderTransportOptions,
 } from "./provider-common";
@@ -121,7 +122,7 @@ export class OpenCodeGoAdapter implements ProviderAdapter {
         options: request.options,
       }),
     });
-    return parseStructured("opencode-go", content, GenerateResponseSchema);
+    return parseGeneratedContent("opencode-go", request.type, content);
   }
 
   async checkAts(request: AtsCheckRequest): Promise<AtsCheckResponse> {

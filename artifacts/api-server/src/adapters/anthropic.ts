@@ -15,6 +15,7 @@ import {
   configuredNumber,
   endpointFor,
   MAX_PROVIDER_RETRIES,
+  parseGeneratedContent,
   parseStructured,
   requestJson,
   safePositiveInteger,
@@ -214,7 +215,7 @@ export class AnthropicAdapter implements ProviderAdapter {
         options: request.options,
       }),
     });
-    return parseStructured("anthropic", content, GenerateResponseSchema);
+    return parseGeneratedContent("anthropic", request.type, content);
   }
 
   async checkAts(request: AtsCheckRequest): Promise<AtsCheckResponse> {

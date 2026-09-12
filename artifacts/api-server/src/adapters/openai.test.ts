@@ -249,9 +249,19 @@ test("keeps direct generated-format failures safe and actionable", async () => {
   };
 
   for (const type of ["resume", "coverLetter"] as const) {
+    const plainText = new OpenAIAdapter({
+      transport: transportFor(
+        completion("Private generated prose that is still a usable draft."),
+      ),
+    });
+    assert.deepEqual(await plainText.generate(requests[type]), {
+      type,
+      content: "Private generated prose that is still a usable draft.",
+    });
+
     const malformed = new OpenAIAdapter({
       transport: transportFor(
-        completion("not-json private response private generated text"),
+        completion('{"type":"resume","content":"private incomplete"'),
       ),
     });
     await assert.rejects(

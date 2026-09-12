@@ -95,10 +95,14 @@ function browserStorage(): SettingsStorage | undefined {
     try {
       const parsed = JSON.parse(storage.getItem(secretsKey) ?? "{}");
       if (typeof parsed !== "object" || parsed === null) return {};
-      return Object.fromEntries(
-        Object.entries(parsed).filter(
-          ([, value]) => typeof value === "string" && value.length > 0,
-        ),
+      return Object.entries(parsed).reduce<Record<string, string>>(
+        (secrets, [profileId, value]) => {
+          if (typeof value === "string" && value.length > 0) {
+            secrets[profileId] = value;
+          }
+          return secrets;
+        },
+        {},
       );
     } catch {
       return {};

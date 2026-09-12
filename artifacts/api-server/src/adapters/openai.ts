@@ -15,7 +15,11 @@ import {
   providerError,
   type ProviderAdapter,
 } from "./index";
-import { MAX_PROVIDER_RETRIES } from "./provider-common";
+import {
+  MAX_PROVIDER_RETRIES,
+  parseGeneratedContent,
+  parseStructured,
+} from "./provider-common";
 
 const DEFAULT_BASE_URL = "https://api.openai.com/v1";
 const DEFAULT_MODEL = "gpt-4o-mini";
@@ -285,23 +289,6 @@ function extractContent(body: unknown): string {
   return content;
 }
 
-function parseStructured<T>(
-  content: string,
-  schema: { safeParse(value: unknown): { success: true; data: T } | { success: false } },
-): T {
-  let value: unknown;
-  try {
-    value = JSON.parse(content);
-  } catch {
-    throw providerError("openai", "malformed_response", false);
-  }
-  const parsed = schema.safeParse(value);
-  if (!parsed.success) {
-    throw providerError("openai", "malformed_response", false);
-  }
-  return parsed.data;
-}
-
 function operationMessages(
   operation: string,
   input: string,
@@ -351,7 +338,11 @@ export class OpenAIAdapter implements ProviderAdapter {
         }),
       ),
     });
-    return parseStructured(content, ParseJobDescriptionResponseSchema);
+    return parseStructured(
+      "openai",
+      content,
+      ParseJobDescriptionResponseSchema,
+    );
   }
 
   async generate(request: GenerateRequest): Promise<GenerateResponse> {
@@ -375,7 +366,7 @@ export class OpenAIAdapter implements ProviderAdapter {
         }),
       ),
     });
-    return parseStructured(content, GenerateResponseSchema);
+    return parseGeneratedContent("openai", request.type, content);
   }
 
   async checkAts(request: AtsCheckRequest): Promise<AtsCheckResponse> {
@@ -400,7 +391,7 @@ export class OpenAIAdapter implements ProviderAdapter {
         }),
       ),
     });
-    return parseStructured(content, AtsCheckResponseSchema);
+    return parseStructured("openai", content, AtsCheckResponseSchema);
   }
 }
 
