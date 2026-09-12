@@ -427,6 +427,22 @@ function generationPrompt(
   return JSON.parse(prompt) as Record<string, unknown>;
 }
 
+function generationResponseContent(
+  type: "resume" | "coverLetter",
+  shape: "fenced" | "surrounding",
+): string {
+  const response = JSON.stringify({
+    type,
+    content:
+      type === "resume"
+        ? "A tailored resume"
+        : "A tailored cover letter",
+  });
+  return shape === "fenced"
+    ? `\`\`\`json\n${response}\n\`\`\``
+    : `Here is the requested draft:\n${response}\n`;
+}
+
 for (const providerCase of cases) {
   test(`${providerCase.provider} normalizes parse, generation, and ATS results`, async () => {
     const content = [
@@ -603,6 +619,27 @@ for (const providerCase of cases) {
           content: "Private generated prose that is still a usable draft.",
         },
       );
+
+      for (const shape of ["fenced", "surrounding"] as const) {
+        const shapedGeneration = providerCase.createAdapter(() =>
+          providerResponse(
+            providerCase.provider,
+            generationResponseContent(type, shape),
+          ),
+        );
+        assert.deepEqual(
+          await shapedGeneration.generate(
+            generationRequest(providerCase.provider, type),
+          ),
+          {
+            type,
+            content:
+              type === "resume"
+                ? "A tailored resume"
+                : "A tailored cover letter",
+          },
+        );
+      }
 
       const malformedGeneration = providerCase.createAdapter(() =>
         providerResponse(

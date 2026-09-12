@@ -63,6 +63,22 @@ function transportFor(
   });
 }
 
+function generationResponseContent(
+  type: "resume" | "coverLetter",
+  shape: "fenced" | "surrounding",
+): string {
+  const response = JSON.stringify({
+    type,
+    content:
+      type === "resume"
+        ? "A tailored resume"
+        : "A tailored cover letter",
+  });
+  return shape === "fenced"
+    ? `\`\`\`json\n${response}\n\`\`\``
+    : `Here is the requested draft:\n${response}\n`;
+}
+
 test("constructs an OpenAI-compatible request from configured settings", async () => {
   const requests: RequestInit[] = [];
   const transport = transportFor(completion('{"ok":true}'), requests);
@@ -336,6 +352,39 @@ test("keeps direct generated-format failures safe and actionable", async () => {
         return true;
       },
     );
+  }
+});
+
+test("normalizes fenced and surrounding generated responses for each type", async () => {
+  for (const type of ["resume", "coverLetter"] as const) {
+    for (const shape of ["fenced", "surrounding"] as const) {
+      const adapter = new OpenAIAdapter({
+        transport: transportFor(
+          completion(generationResponseContent(type, shape)),
+        ),
+      });
+
+      assert.deepEqual(
+        await adapter.generate({
+          type,
+          profile,
+          resumeText: "Candidate resume source material.",
+          parsedJD,
+          ...(type === "coverLetter"
+            ? { options: { format: "markdown" as const } }
+            : {}),
+          provider: "openai",
+          apiKey: "private-provider-key",
+        }),
+        {
+          type,
+          content:
+            type === "resume"
+              ? "A tailored resume"
+              : "A tailored cover letter",
+        },
+      );
+    }
   }
 });
 
