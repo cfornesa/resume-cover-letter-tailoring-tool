@@ -28,7 +28,6 @@ import {
   ProviderFixtureParseRequestSchema,
   ProviderFixtureOperationSchema,
   ParseJobDescriptionRequestSchema,
-  PROVIDER_ERROR_MESSAGES,
   ResumePasteInputSchema,
   type AtsReport,
   type Generation,
@@ -100,6 +99,7 @@ import {
   setProviderFixtureEnabled,
   setProviderFixtureMode,
 } from '@/lib/provider-fixture';
+import { safeProviderErrorMessage } from '@/lib/provider-errors';
 
 import {
   ArrowUpRight,
@@ -133,34 +133,6 @@ import {
 const providerFixtureOperation = ProviderFixtureOperationSchema.enum;
 
 const queryClient = new QueryClient();
-
-const PUBLIC_PROVIDER_ERROR_MESSAGES = new Set<string>(
-  Object.values(PROVIDER_ERROR_MESSAGES),
-);
-
-function safeProviderErrorMessage(
-  error: unknown,
-  fallback = 'The provider request could not be completed. Check your settings and try again.',
-): string {
-  if (typeof error === 'object' && error !== null && 'data' in error) {
-    const data = (error as { data?: unknown }).data;
-    if (
-      typeof data === 'object' &&
-      data !== null &&
-      'error' in data &&
-      typeof (data as { error?: unknown }).error === 'object' &&
-      (data as { error: { message?: unknown } }).error !== null &&
-      typeof (data as { error: { message?: unknown } }).error.message ===
-        'string'
-    ) {
-      const message = (data as { error: { message: string } }).error.message;
-      if (PUBLIC_PROVIDER_ERROR_MESSAGES.has(message)) {
-        return message;
-      }
-    }
-  }
-  return fallback;
-}
 
 type StorageRecoveryCategory =
   | 'draft'

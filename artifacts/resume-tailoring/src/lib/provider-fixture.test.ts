@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import type { ProviderFixtureOperation } from "@workspace/api-zod";
 import { requestProviderFixture } from "./provider-fixture";
+import { safeProviderErrorMessage } from "./provider-errors";
 
 const fixtureProfile = {
   id: "fixture-profile",
@@ -158,6 +159,62 @@ test("preserves safe error payloads from non-OK fixture responses", async () => 
   } finally {
     globalThis.fetch = originalFetch;
   }
+});
+
+test("keeps ambiguous generation feedback stable without exposing provider data", () => {
+  const privateValues = [
+    "private ambiguous provider payload",
+    "private ambiguous prompt",
+    "private ambiguous resume source",
+    "private ambiguous provider credential",
+  ];
+  const fallback =
+    "This draft could not be generated. Your source inputs are still here to retry.";
+  const error = {
+    data: {
+      error: {
+        code: "provider_error",
+        message: "The provider returned an invalid response.",
+        requestId: "ambiguous-generation-request",
+        providerPayload: privateValues[0],
+        prompt: privateValues[1],
+      },
+      resumeText: privateValues[2],
+      apiKey: privateValues[3],
+    },
+    message: `HTTP 502: ${privateValues.join(" ")}`,
+  };
+
+  const feedback = safeProviderErrorMessage(error, fallback);
+
+  assert.equal(feedback, "The provider returned an invalid response.");
+  for (const privateValue of privateValues) {
+    assert.equal(
+      feedback.includes(privateValue),
+      false,
+      `feedback must not expose ${privateValue}`,
+    );
+  }
+});
+
+test("uses the retry-safe fallback for unrecognized provider messages", () => {
+  const fallback =
+    "This draft could not be generated. Your source inputs are still here to retry.";
+
+  assert.equal(
+    safeProviderErrorMessage(
+      {
+        data: {
+          error: {
+            code: "provider_error",
+            message: "private raw provider payload",
+          },
+        },
+      },
+      fallback,
+    ),
+    fallback,
+  );
 });
 
 test("does not expose unexpected non-OK fixture response bodies", async () => {

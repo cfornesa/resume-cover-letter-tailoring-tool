@@ -3594,6 +3594,19 @@ async function installProviderMock(client, sessionId) {
             },
           }, 502);
         }
+        if (mode === "ambiguous") {
+          return response({
+            error: {
+              code: "provider_error",
+              message: "The provider returned an invalid response.",
+              requestId: "ambiguous-generation-request",
+              providerPayload: "private ambiguous provider payload",
+              prompt: "private ambiguous provider prompt",
+              credential: "private ambiguous provider credential",
+            },
+            resumeText: "private ambiguous resume source",
+          }, 502);
+        }
         if (operation === "parse") {
           if (mode === "loading") {
             init?.signal?.addEventListener("abort", () => {
@@ -13790,64 +13803,87 @@ test("keeps unsafe real generation provider messages out of browser feedback", a
     await clickTestId(client, sessionId, "button-parse-job-description");
     await waitForTestId(client, sessionId, "parsed-job-description");
 
-    await setProviderMockModes(client, sessionId, {
-      generateMode: "failure",
-    });
-    const expectedMessage =
-      "This draft could not be generated. Your source inputs are still here to retry.";
+    for (const [mode, expectedMessage] of [
+      [
+        "failure",
+        "This draft could not be generated. Your source inputs are still here to retry.",
+      ],
+      ["ambiguous", "The provider returned an invalid response."],
+    ]) {
+      await setProviderMockModes(client, sessionId, {
+        generateMode: mode,
+      });
+      for (const type of ["resume", "coverLetter"]) {
+        await clickTestId(client, sessionId, `button-generate-${type}`);
+        await waitForTestIdText(
+          client,
+          sessionId,
+          `generation-feedback-${type}`,
+          expectedMessage,
+        );
+        const state = await evaluate(
+          client,
+          sessionId,
+          `(() => {
+            const feedback = document.querySelector(
+              '[data-testid="generation-feedback-${type}"]',
+            );
+            const action = document.querySelector(
+              '[data-testid="button-generate-${type}"]',
+            );
+            return {
+              feedback: feedback?.textContent ?? "",
+              feedbackMarkup: feedback?.outerHTML ?? "",
+              actionText: action?.textContent ?? "",
+              actionDisabled:
+                action instanceof HTMLButtonElement ? action.disabled : null,
+              resumeText: document.querySelector(
+                '[data-testid="textarea-resume"]',
+              )?.value ?? "",
+              jobDescriptionText: document.querySelector(
+                '[data-testid="textarea-job-description"]',
+              )?.value ?? "",
+            };
+          })()`,
+        );
+        assert.equal(state.feedback, expectedMessage);
+        assert.match(state.actionText, new RegExp(`Retry ${type === "resume" ? "resume" : "cover letter"}`));
+        assert.equal(state.actionDisabled, false);
+        assert.equal(state.resumeText, privateResume);
+        assert.equal(state.jobDescriptionText, privateJobDescription);
+        assert.doesNotMatch(
+          `${state.feedback}\n${state.feedbackMarkup}`,
+          new RegExp(
+            [
+              "Mock generation provider unavailable",
+              "private ambiguous provider payload",
+              "private ambiguous provider prompt",
+              "private ambiguous provider credential",
+              "private ambiguous resume source",
+              RAW_UPSTREAM_PAYLOAD,
+              PRIVATE_BROWSER_INPUT,
+              TEST_API_KEY,
+              "credential",
+              "prompt",
+            ].join("|"),
+            "i",
+          ),
+          `${type} generation feedback must not expose provider details or credentials`,
+        );
+      }
+    }
 
+    await setProviderMockModes(client, sessionId, {
+      generateMode: "success",
+    });
     for (const type of ["resume", "coverLetter"]) {
       await clickTestId(client, sessionId, `button-generate-${type}`);
+      await waitForTestId(client, sessionId, `textarea-generated-${type}`);
       await waitForTestIdText(
         client,
         sessionId,
         `generation-feedback-${type}`,
-        expectedMessage,
-      );
-      const state = await evaluate(
-        client,
-        sessionId,
-        `(() => {
-          const feedback = document.querySelector(
-            '[data-testid="generation-feedback-${type}"]',
-          );
-          const action = document.querySelector(
-            '[data-testid="button-generate-${type}"]',
-          );
-          return {
-            feedback: feedback?.textContent ?? "",
-            feedbackMarkup: feedback?.outerHTML ?? "",
-            actionText: action?.textContent ?? "",
-            actionDisabled:
-              action instanceof HTMLButtonElement ? action.disabled : null,
-            resumeText: document.querySelector(
-              '[data-testid="textarea-resume"]',
-            )?.value ?? "",
-            jobDescriptionText: document.querySelector(
-              '[data-testid="textarea-job-description"]',
-            )?.value ?? "",
-          };
-        })()`,
-      );
-      assert.equal(state.feedback, expectedMessage);
-      assert.match(state.actionText, new RegExp(`Retry ${type === "resume" ? "resume" : "cover letter"}`));
-      assert.equal(state.actionDisabled, false);
-      assert.equal(state.resumeText, privateResume);
-      assert.equal(state.jobDescriptionText, privateJobDescription);
-      assert.doesNotMatch(
-        `${state.feedback}\n${state.feedbackMarkup}`,
-        new RegExp(
-          [
-            "Mock generation provider unavailable",
-            RAW_UPSTREAM_PAYLOAD,
-            PRIVATE_BROWSER_INPUT,
-            TEST_API_KEY,
-            "credential",
-            "prompt",
-          ].join("|"),
-          "i",
-        ),
-        `${type} generation feedback must not expose provider details or credentials`,
+        "saved in this browser",
       );
     }
   } finally {
