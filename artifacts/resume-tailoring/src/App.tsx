@@ -267,6 +267,9 @@ function Home() {
   const generationBaselineRef = useRef<
     Partial<Record<GenerationType, Generation>>
   >({});
+  const generationRetryReplacementRef = useRef<
+    Partial<Record<GenerationType, Generation>>
+  >({});
   const generationsRef = useRef<Generation[]>([]);
   const generatedDraftsRef = useRef<
     Partial<Record<GenerationType, string>>
@@ -1398,6 +1401,15 @@ function Home() {
       return;
     }
 
+    const pendingReplacement = generationRetryReplacementRef.current[type];
+    if (
+      pendingReplacement &&
+      (pendingReplacement.profileId !== activeProfileId ||
+        pendingReplacement.jdId !== jobDescriptionId)
+    ) {
+      delete generationRetryReplacementRef.current[type];
+    }
+
     const parsedRequest = fixtureSettings
       ? ProviderFixtureGenerateRequestSchema.safeParse({
           type,
@@ -1480,6 +1492,15 @@ function Home() {
       let savedGeneration:
         | Awaited<ReturnType<typeof createGeneration>>
         | undefined;
+      const retryReplacement =
+        generationRetryReplacementRef.current[type];
+      const shouldReplaceRetry =
+        retryReplacement &&
+        retryReplacement.profileId === activeProfileId &&
+        retryReplacement.jdId === jobDescriptionId &&
+        generationsRef.current.some(
+          (generation) => generation.id === retryReplacement.id,
+        );
       const saveGeneratedRecord = async () => {
         if (
           generationAttemptRef.current[type] !== attempt ||
@@ -1488,12 +1509,18 @@ function Home() {
           return;
         const record =
           savedGeneration ??
-          (await createGeneration({
-            ...(profile ? { profileId: profile.id } : {}),
-            jdId: jobDescriptionId,
-            type,
-            content: normalized.content,
-          }));
+          (shouldReplaceRetry
+            ? await updateGeneration(
+                retryReplacement.id,
+                { content: normalized.content },
+                { expectedRecord: retryReplacement },
+              )
+            : await createGeneration({
+                ...(profile ? { profileId: profile.id } : {}),
+                jdId: jobDescriptionId,
+                type,
+                content: normalized.content,
+              }));
         savedGeneration = record;
         if (
           generationAttemptRef.current[type] !== attempt ||
@@ -1527,6 +1554,7 @@ function Home() {
             message: `${type === 'resume' ? 'Tailored resume' : 'Cover letter'} saved in this browser.`,
           },
         }));
+        delete generationRetryReplacementRef.current[type];
         clearStorageRecovery('generation');
       };
       localSaveRetry = {
@@ -1551,6 +1579,14 @@ function Home() {
           },
         }));
         return;
+      }
+      const retryReplacement = generationRecord(type);
+      if (
+        retryReplacement &&
+        retryReplacement.profileId === activeProfileId &&
+        retryReplacement.jdId === jobDescriptionId
+      ) {
+        generationRetryReplacementRef.current[type] = retryReplacement;
       }
       setGenerationFeedback((current) => ({
         ...current,

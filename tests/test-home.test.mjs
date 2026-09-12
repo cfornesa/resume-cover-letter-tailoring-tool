@@ -13641,6 +13641,7 @@ test("keeps existing generated drafts when the provider returns an unclosed fenc
       coverLetter: "Existing saved cover-letter draft",
     };
     for (const type of ["resume", "coverLetter"]) {
+      await setMalformedProviderFixtureOperation(client, sessionId, "generate");
       await clickTestId(client, sessionId, `button-reset-generated-${type}`);
       await waitForTestId(client, sessionId, `button-generate-${type}`);
       await clickTestId(client, sessionId, `button-generate-${type}`);
@@ -13681,6 +13682,41 @@ test("keeps existing generated drafts when the provider returns an unclosed fenc
         /private-invalid-provider-fixture-response|```json/,
         `${type} feedback must not expose malformed provider text`,
       );
+      assert.deepEqual(
+        await evaluate(
+          client,
+          sessionId,
+          `import("/src/lib/indexed-db.ts").then(async ({ createLocalStore }) =>
+            (await createLocalStore().listGenerations())
+              .filter(({ type }) => type === ${JSON.stringify(type)})
+              .map(({ id, content }) => ({ id, content }))
+          )`,
+        ),
+        [
+          {
+            id: sourceRecords.generationIds[type],
+            content: existingDrafts[type],
+          },
+        ],
+        `${type} storage must remain unchanged after the malformed response`,
+      );
+
+      await setMalformedProviderFixtureOperation(client, sessionId, null);
+      await clickTestId(client, sessionId, `button-generate-${type}`);
+      await waitForGeneratedValue(
+        client,
+        sessionId,
+        type,
+        type === "resume"
+          ? "Fixture tailored resume for Alex Candidate"
+          : "Fixture cover letter for Alex Candidate",
+      );
+      await waitForTestIdText(
+        client,
+        sessionId,
+        `generation-feedback-${type}`,
+        "saved in this browser",
+      );
     }
 
     await reloadPage(client, sessionId, {
@@ -13691,13 +13727,13 @@ test("keeps existing generated drafts when the provider returns an unclosed fenc
     await waitForTestId(client, sessionId, "textarea-generated-coverLetter");
     assert.equal(
       await readGeneratedValue(client, sessionId, "resume"),
-      existingDrafts.resume,
-      "the saved resume draft must remain unchanged after malformed regeneration",
+      "Fixture tailored resume for Alex Candidate",
+      "the successful resume retry must replace the saved draft",
     );
     assert.equal(
       await readGeneratedValue(client, sessionId, "coverLetter"),
-      existingDrafts.coverLetter,
-      "the saved cover-letter draft must remain unchanged after malformed regeneration",
+      "Fixture cover letter for Alex Candidate",
+      "the successful cover-letter retry must replace the saved draft",
     );
 
     const generations = await evaluate(
@@ -13723,17 +13759,32 @@ test("keeps existing generated drafts when the provider returns an unclosed fenc
           profileId: sourceRecords.profileId,
           jdId: sourceRecords.jobId,
           type: "coverLetter",
-          content: existingDrafts.coverLetter,
+          content: "Fixture cover letter for Alex Candidate",
         },
         {
           id: sourceRecords.generationIds.resume,
           profileId: sourceRecords.profileId,
           jdId: sourceRecords.jobId,
           type: "resume",
-          content: existingDrafts.resume,
+          content: "Fixture tailored resume for Alex Candidate",
         },
       ],
-      "malformed generation responses must not replace or add saved drafts",
+      "a successful retry must replace each saved draft exactly once without preserving malformed or duplicate records",
+    );
+    assert.equal(
+      generations.filter(({ type }) => type === "resume").length,
+      1,
+      "the successful resume retry must not create a duplicate saved record",
+    );
+    assert.equal(
+      generations.filter(({ type }) => type === "coverLetter").length,
+      1,
+      "the successful cover-letter retry must not create a duplicate saved record",
+    );
+    assert.doesNotMatch(
+      JSON.stringify(generations),
+      /private-invalid-provider-fixture-response|```json/,
+      "malformed provider text must never be persisted",
     );
   } finally {
     await client?.close();
