@@ -4675,7 +4675,7 @@ function SettingsPageV2() {
         <div className="enter-up max-w-2xl">
           <p className="label-caps">Configuration / AI profiles</p>
           <h1 className="mt-3 font-serif text-5xl font-semibold tracking-[-0.04em]">Keep your connections in your hands.</h1>
-          <p className="mt-5 text-base leading-7 text-muted-foreground">Save separate provider and key combinations in this browser. You can keep multiple keys for the same vendor and choose which connection powers the next request.</p>
+          <p className="mt-5 text-base leading-7 text-muted-foreground">Save separate provider and key combinations in this browser. They survive refreshes and republish updates, while remaining masked and local until you start a request.</p>
         </div>
         <section className="enter-up-delay mt-10 rounded-2xl border border-border bg-card/75 p-5 shadow-[var(--shadow-soft)] sm:p-7">
           <div className="flex flex-wrap items-start justify-between gap-4">
@@ -4719,7 +4719,7 @@ function SettingsPageV2() {
               <div>
                 <label htmlFor="api-key-v2" className="mb-2 block text-xs font-bold uppercase tracking-[0.12em] text-muted-foreground">API key</label>
                 <input id="api-key-v2" data-testid="input-api-key-v2" type="password" autoComplete="off" value={form.apiKey} onChange={(event) => updateField('apiKey', event.target.value)} placeholder={active?.hasApiKey ? `${maskApiKey('saved')} · enter a new key to replace it` : 'Enter a key for this profile'} className="h-11 w-full rounded-xl border border-input bg-background px-3 text-sm text-foreground outline-none focus:border-primary focus:ring-4 focus:ring-primary/10" />
-                <p className="mt-2 text-xs leading-5 text-muted-foreground">{active?.hasApiKey ? 'A saved key is masked. Leave this blank to keep it unchanged.' : 'This key stays masked and local to this browser.'}</p>
+                 <p className="mt-2 text-xs leading-5 text-muted-foreground">{active?.hasApiKey ? 'A saved key is masked. Leave this blank to keep it unchanged.' : 'This key stays masked and local to this browser, including after refreshes and republish updates.'}</p>
               </div>
               <div className="grid gap-5 sm:grid-cols-2">
                 <div><label htmlFor="model-v2" className="mb-2 block text-xs font-bold uppercase tracking-[0.12em] text-muted-foreground">Model <span className="font-normal normal-case tracking-normal">(optional)</span></label><input id="model-v2" value={form.model ?? ''} onChange={(event) => updateField('model', event.target.value)} className="h-11 w-full rounded-xl border border-input bg-background px-3 text-sm text-foreground outline-none focus:border-primary focus:ring-4 focus:ring-primary/10" /></div>
@@ -4735,7 +4735,7 @@ function SettingsPageV2() {
             </div>
           </form>
         </section>
-        <div className="mt-5 rounded-2xl border border-dashed border-border bg-background/45 p-5"><div className="flex items-start gap-3"><LockKeyhole className="mt-0.5 h-4 w-4 shrink-0 text-primary" /><div><h2 className="text-sm font-bold">Privacy by default</h2><p className="mt-1 text-xs leading-5 text-muted-foreground">Keys are masked in the interface and excluded from logs, history, URLs, API responses, and server persistence. They are used only for the provider request you start.</p></div></div></div>
+        <div className="mt-5 rounded-2xl border border-dashed border-border bg-background/45 p-5"><div className="flex items-start gap-3"><LockKeyhole className="mt-0.5 h-4 w-4 shrink-0 text-primary" /><div><h2 className="text-sm font-bold">Private browser storage</h2><p className="mt-1 text-xs leading-5 text-muted-foreground">Keys are masked in the interface and excluded from logs, history, URLs, API responses, and server persistence. They stay in this browser so refreshes and republish updates do not make you enter them again.</p></div></div></div>
         <Link href="/" data-testid="link-back-workspace" className="mt-9 inline-flex items-center gap-2 text-sm font-bold text-primary hover:gap-3 transition">Back to workspace <ChevronRight className="h-4 w-4" /></Link>
       </main>
     </AppFrame>

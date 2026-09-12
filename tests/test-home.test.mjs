@@ -17673,7 +17673,7 @@ test("revokes provider access in every open tab when browser data is cleared", a
             parsedMetadata?.profiles?.map((profile) => profile.id) ?? [],
           profileNames:
             parsedMetadata?.profiles?.map((profile) => profile.name) ?? [],
-          sessionKeys: sessionStorage.getItem("draftline-provider-settings:keys"),
+          persistentKeys: localStorage.getItem("draftline-provider-settings:keys"),
         };
       })()`,
     );
@@ -17760,7 +17760,7 @@ test("revokes provider access in every open tab when browser data is cleared", a
     await waitForTestId(client, secondSessionId, "link-settings");
     await clickTestId(client, secondSessionId, "link-settings");
     await waitForPageText(client, secondSessionId, firstProfileName);
-    await waitForPageText(client, secondSessionId, "openai · No key saved");
+    await waitForPageText(client, secondSessionId, "openai · ••••••••");
     await setControlValue(
       client,
       secondSessionId,
@@ -17788,15 +17788,7 @@ test("revokes provider access in every open tab when browser data is cleared", a
     await clickTestId(client, firstSessionId, "button-save-settings");
     await waitForPageText(client, firstSessionId, "AI profile saved");
     await waitForPageText(client, secondSessionId, secondProfileName);
-    await waitForPageText(client, secondSessionId, "openai · No key saved");
-    await setControlValue(
-      client,
-      secondSessionId,
-      "input-api-key-v2",
-      TEST_API_KEY,
-    );
-    await clickTestId(client, secondSessionId, "button-save-settings");
-    await waitForPageText(client, secondSessionId, "AI profile updated");
+    await waitForPageText(client, secondSessionId, "openai · ••••••••");
 
     const firstStorageBeforeClear = await readProviderStorage(firstSessionId);
     const secondStorageBeforeClear = await readProviderStorage(secondSessionId);
@@ -17830,14 +17822,14 @@ test("revokes provider access in every open tab when browser data is cleared", a
         `${tabName} tab must have provider metadata before the clear`,
       );
       assert.match(
-        storage.sessionKeys ?? "",
+        storage.persistentKeys ?? "",
         new RegExp(TEST_API_KEY),
-        `${tabName} tab must have its first tab-scoped provider key before the clear`,
+        `${tabName} tab must have its first persistent provider key before the clear`,
       );
       assert.match(
-        storage.sessionKeys ?? "",
+        storage.persistentKeys ?? "",
         new RegExp(SECOND_TEST_API_KEY),
-        `${tabName} tab must have its second tab-scoped provider key before the clear`,
+        `${tabName} tab must have its second persistent provider key before the clear`,
       );
     }
 
@@ -17957,7 +17949,7 @@ test("revokes provider access in every open tab when browser data is cleared", a
       assert.equal(storageAfterClear.metadata, null);
       assert.deepEqual(storageAfterClear.profileIds, []);
       assert.deepEqual(storageAfterClear.profileNames, []);
-      assert.equal(storageAfterClear.sessionKeys, null);
+      assert.equal(storageAfterClear.persistentKeys, null);
     }
 
     await clickTestId(client, firstSessionId, "link-back-workspace");
@@ -18041,7 +18033,7 @@ test("revokes provider access in every open tab when browser data is cleared", a
   }
 });
 
-test("restores saved provider profiles after reload without sharing tab keys", async () => {
+test("restores saved provider profiles after reload and in a new tab", async () => {
   const appPort = await getFreePort();
   const appProcess = spawn(
     "pnpm",
@@ -18075,6 +18067,9 @@ test("restores saved provider profiles after reload without sharing tab keys", a
         url: location.href,
         referrer: document.referrer,
         historyState: JSON.stringify(history.state),
+        metadata: localStorage.getItem("draftline-provider-settings") ?? "",
+        persistentKeyVault:
+          localStorage.getItem("draftline-provider-settings:keys") ?? "",
         localStorage: Array.from({ length: localStorage.length }, (_, index) =>
           localStorage.getItem(localStorage.key(index)) ?? ""
         ).join("\\n"),
@@ -18136,9 +18131,14 @@ test("restores saved provider profiles after reload without sharing tab keys", a
       firstSessionId,
     );
     assert.doesNotMatch(
-      storedBeforeReload.localStorage,
+      storedBeforeReload.metadata,
       new RegExp(TEST_API_KEY),
-      "the provider key must not be written to localStorage",
+      "the provider key must stay out of the visible provider metadata record",
+    );
+    assert.match(
+      storedBeforeReload.persistentKeyVault,
+      new RegExp(TEST_API_KEY),
+      "the provider key must persist in the browser key vault",
     );
     assert.equal(
       storedBeforeReload.url.includes(TEST_API_KEY),
@@ -18207,7 +18207,7 @@ test("restores saved provider profiles after reload without sharing tab keys", a
     await waitForTestId(client, secondSessionId, "link-settings");
     await clickTestId(client, secondSessionId, "link-settings");
     await waitForPageText(client, secondSessionId, profileName);
-    await waitForPageText(client, secondSessionId, "openai · No key saved");
+    await waitForPageText(client, secondSessionId, "openai · ••••••••");
     assert.equal(
       await evaluate(
         client,
@@ -18215,14 +18215,15 @@ test("restores saved provider profiles after reload without sharing tab keys", a
         `document.querySelector('[data-testid="input-api-key"]')?.value`,
       ),
       "",
-      "a new tab must not inherit the first tab's key",
+      "a new tab must restore the saved browser key without placing it in the form",
     );
 
     await clickTestId(client, secondSessionId, "link-back-workspace");
-    await waitForTestId(client, secondSessionId, "provider-setup-notice");
+    await waitForTestId(client, secondSessionId, "button-parse-job-description");
+    await waitForMissingTestId(client, secondSessionId, "provider-setup-notice");
 
-    // Supplying a key in the second tab should unlock only that tab's
-    // provider-backed controls.
+    // Replacing a saved key remains a deliberate profile edit and updates the
+    // persistent browser key vault for future tabs and refreshes.
     await clickTestId(client, secondSessionId, "link-settings");
     await waitForTestId(client, secondSessionId, "input-api-key");
     await setControlValue(
@@ -18252,9 +18253,9 @@ test("restores saved provider profiles after reload without sharing tab keys", a
     for (const sessionId of [firstSessionId, secondSessionId]) {
       const pageState = await readProviderProfileStorage(sessionId);
       assert.doesNotMatch(
-        pageState.localStorage,
+        pageState.metadata,
         new RegExp(`${TEST_API_KEY}|${SECOND_TEST_API_KEY}`),
-        "provider keys must not appear in localStorage",
+        "provider keys must stay out of the visible provider metadata record",
       );
       assert.doesNotMatch(
         `${pageState.url}\n${pageState.referrer}\n${pageState.historyState}`,
@@ -18379,7 +18380,7 @@ test("rehydrates saved provider profiles when an open tab returns to focus", asy
     await waitForTestId(client, secondSessionId, "link-settings");
     await clickTestId(client, secondSessionId, "link-settings");
     await waitForPageText(client, secondSessionId, "Primary profile");
-    await waitForPageText(client, secondSessionId, "openai · No key saved");
+    await waitForPageText(client, secondSessionId, "openai · ••••••••");
     assert.equal(
       await evaluate(
         client,
@@ -18387,7 +18388,7 @@ test("rehydrates saved provider profiles when an open tab returns to focus", asy
         `document.querySelector('[data-testid="input-api-key-v2"]')?.value`,
       ),
       "",
-      "an existing tab must not receive another tab's provider key",
+      "an existing tab must restore the shared browser provider key",
     );
     await evaluate(
       client,
@@ -18456,7 +18457,7 @@ test("rehydrates saved provider profiles when an open tab returns to focus", asy
     );
     await focusTab(secondSessionId);
     await waitForPageText(client, secondSessionId, "Secondary profile");
-    await waitForPageText(client, secondSessionId, "anthropic · No key saved");
+    await waitForPageText(client, secondSessionId, "anthropic · ••••••••");
     assert.equal(
       await evaluate(
         client,
@@ -18484,7 +18485,7 @@ test("rehydrates saved provider profiles when an open tab returns to focus", asy
         `document.querySelector('[data-testid="input-api-key-v2"]')?.value`,
       ),
       "",
-      "metadata refreshes must not copy the first tab's new provider key",
+      "metadata refreshes must keep the restored provider key out of the form",
     );
 
     // Rename the selected profile in the first tab. The open second tab must
@@ -18579,13 +18580,13 @@ test("rehydrates saved provider profiles when an open tab returns to focus", asy
     assert.ok(renamedProfileButton);
 
     // The conflict tab must not need to type its provider key to exercise the
-    // overwrite decision. Seed only its tab-scoped test key before saving.
+    // overwrite decision. The persistent browser key is already available.
     await evaluate(
       client,
       secondSessionId,
       `import("/src/lib/provider-settings.ts").then(({ PROVIDER_SETTINGS_STORAGE_KEY }) => {
         const profileId = ${JSON.stringify(renamedProfileButton.replace("button-select-provider-profile-", ""))};
-        sessionStorage.setItem(
+        localStorage.setItem(
           \`\${PROVIDER_SETTINGS_STORAGE_KEY}:keys\`,
           JSON.stringify({ [profileId]: ${JSON.stringify(TEST_API_KEY)} }),
         );
@@ -18604,15 +18605,15 @@ test("rehydrates saved provider profiles when an open tab returns to focus", asy
       "button-select-provider-profile-",
       "",
     );
-    const sessionKeysBeforeDiscard = await evaluate(
+    const persistentKeysBeforeDiscard = await evaluate(
       client,
       secondSessionId,
-      `Object.values(sessionStorage).join("\\n")`,
+      `Object.values(localStorage).join("\\n")`,
     );
     assert.match(
-      sessionKeysBeforeDiscard,
+      persistentKeysBeforeDiscard,
       new RegExp(TEST_API_KEY),
-      "the conflict tab should have its own provider key before discarding",
+      "the conflict tab should have the persistent provider key before discarding",
     );
     assert.equal(
       latestProfileId.length > 0,
@@ -18642,9 +18643,9 @@ test("rehydrates saved provider profiles when an open tab returns to focus", asy
       await evaluate(
         client,
         secondSessionId,
-        `Object.values(sessionStorage).join("\\n")`,
+        `Object.values(localStorage).join("\\n")`,
       ),
-      sessionKeysBeforeDiscard,
+      persistentKeysBeforeDiscard,
       "discarding a stale edit must not change or transfer provider keys",
     );
     assert.equal(

@@ -88,11 +88,40 @@ function browserStorage(): SettingsStorage | undefined {
   const secretsKey = `${PROVIDER_SETTINGS_STORAGE_KEY}:keys`;
   const getStorages = () => ({
     metadataStorage: window.localStorage,
-    keyStorage: window.sessionStorage,
+    keyStorage: window.localStorage,
+    legacyKeyStorage: window.sessionStorage,
   });
+  const readSecrets = (storage: SettingsStorage): Record<string, string> => {
+    try {
+      const parsed = JSON.parse(storage.getItem(secretsKey) ?? "{}");
+      if (typeof parsed !== "object" || parsed === null) return {};
+      return Object.fromEntries(
+        Object.entries(parsed).filter(
+          ([, value]) => typeof value === "string" && value.length > 0,
+        ),
+      );
+    } catch {
+      return {};
+    }
+  };
+  const readPersistentSecrets = () => {
+    const { keyStorage, legacyKeyStorage } = getStorages();
+    const persistentSecrets = readSecrets(keyStorage);
+    const legacySecrets = readSecrets(legacyKeyStorage);
+    const mergedSecrets = { ...legacySecrets, ...persistentSecrets };
+    if (Object.keys(legacySecrets).some((id) => !(id in persistentSecrets))) {
+      try {
+        keyStorage.setItem(secretsKey, JSON.stringify(mergedSecrets));
+      } catch {
+        // Keep the migrated key available in this tab if persistent storage is
+        // temporarily unavailable; the next successful write will retry it.
+      }
+    }
+    return mergedSecrets;
+  };
   return {
     getItem(key) {
-      const { metadataStorage, keyStorage } = getStorages();
+      const { metadataStorage } = getStorages();
       const metadata = metadataStorage.getItem(key);
       if (!metadata) return null;
       if (key !== PROVIDER_SETTINGS_STORAGE_KEY) return metadata;
@@ -101,10 +130,7 @@ function browserStorage(): SettingsStorage | undefined {
           profiles?: Array<Record<string, unknown>>;
           activeProfileId?: string;
         };
-        const secrets = JSON.parse(keyStorage.getItem(secretsKey) ?? "{}") as Record<
-          string,
-          unknown
-        >;
+        const secrets = readPersistentSecrets();
         return JSON.stringify({
           ...parsed,
           profiles: (parsed.profiles ?? []).map((profile) => ({
@@ -120,7 +146,7 @@ function browserStorage(): SettingsStorage | undefined {
       }
     },
     setItem(key, value) {
-      const { metadataStorage, keyStorage } = getStorages();
+      const { metadataStorage, keyStorage, legacyKeyStorage } = getStorages();
       if (key !== PROVIDER_SETTINGS_STORAGE_KEY) {
         metadataStorage.setItem(key, value);
         return;
@@ -130,6 +156,7 @@ function browserStorage(): SettingsStorage | undefined {
         activeProfileId?: string;
       };
       const secrets: Record<string, string> = {};
+      Object.assign(secrets, readPersistentSecrets());
       const profiles = (parsed.profiles ?? []).map((profile) => {
         const { apiKey, ...metadata } = profile;
         if (typeof apiKey === "string" && apiKey) {
@@ -137,16 +164,40 @@ function browserStorage(): SettingsStorage | undefined {
         }
         return metadata;
       });
+      const profileIds = new Set(
+        profiles
+          .map((profile) => profile.id)
+          .filter(
+            (profileId): profileId is string => typeof profileId === "string",
+          ),
+      );
+      for (const profileId of Object.keys(secrets)) {
+        if (!profileIds.has(profileId)) delete secrets[profileId];
+      }
+      // Write the key vault first so another tab that receives the metadata
+      // storage event can immediately rehydrate the matching credentials.
+      keyStorage.setItem(secretsKey, JSON.stringify(secrets));
       metadataStorage.setItem(
         key,
         JSON.stringify({ profiles, activeProfileId: parsed.activeProfileId }),
       );
-      keyStorage.setItem(secretsKey, JSON.stringify(secrets));
+      try {
+        legacyKeyStorage.removeItem(secretsKey);
+      } catch {
+        // Legacy session storage cleanup is best-effort after migration.
+      }
     },
     removeItem(key) {
-      const { metadataStorage, keyStorage } = getStorages();
+      const { metadataStorage, keyStorage, legacyKeyStorage } = getStorages();
       metadataStorage.removeItem(key);
-      if (key === PROVIDER_SETTINGS_STORAGE_KEY) keyStorage.removeItem(secretsKey);
+      if (key === PROVIDER_SETTINGS_STORAGE_KEY) {
+        keyStorage.removeItem(secretsKey);
+        try {
+          legacyKeyStorage.removeItem(secretsKey);
+        } catch {
+          // Legacy session storage cleanup is best-effort.
+        }
+      }
     },
     subscribe(listener) {
       const handleStorage = (event: StorageEvent) => {
