@@ -429,7 +429,7 @@ function generationPrompt(
 
 function generationResponseContent(
   type: "resume" | "coverLetter",
-  shape: "fenced" | "surrounding",
+  shape: "fenced" | "surrounding" | "whitespace",
 ): string {
   const response = JSON.stringify({
     type,
@@ -438,9 +438,13 @@ function generationResponseContent(
         ? "A tailored resume"
         : "A tailored cover letter",
   });
-  return shape === "fenced"
-    ? `\`\`\`json\n${response}\n\`\`\``
-    : `Here is the requested draft:\n${response}\n`;
+  if (shape === "fenced") {
+    return ` \n \`\`\`JSON\n${response}\n\`\`\` \n `;
+  }
+  if (shape === "whitespace") {
+    return ` \n\t${response}\n \t`;
+  }
+  return `Here is the requested draft:\n${response}\n`;
 }
 
 for (const providerCase of cases) {
@@ -620,7 +624,7 @@ for (const providerCase of cases) {
         },
       );
 
-      for (const shape of ["fenced", "surrounding"] as const) {
+      for (const shape of ["fenced", "surrounding", "whitespace"] as const) {
         const shapedGeneration = providerCase.createAdapter(() =>
           providerResponse(
             providerCase.provider,
@@ -663,6 +667,33 @@ for (const providerCase of cases) {
           assert.doesNotMatch(
             JSON.stringify(error),
             /private-provider-key|private response|private generated text/,
+          );
+          return true;
+        },
+      );
+
+      const brokenWrapperGeneration = providerCase.createAdapter(() =>
+        providerResponse(
+          providerCase.provider,
+          ' \n ```JSON\n{"type":"resume","content":"private incomplete"\n``` \n ',
+        ),
+      );
+      await assert.rejects(
+        async () => {
+          await brokenWrapperGeneration.generate(
+            generationRequest(providerCase.provider, type),
+          );
+        },
+        (error: unknown) => {
+          assert.deepEqual(error, {
+            code: "malformed_response",
+            message: "The provider returned an invalid response.",
+            provider: providerCase.provider,
+            retryable: false,
+          });
+          assert.doesNotMatch(
+            JSON.stringify(error),
+            /private-provider-key|private incomplete/,
           );
           return true;
         },

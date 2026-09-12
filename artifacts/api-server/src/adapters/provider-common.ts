@@ -221,14 +221,17 @@ export function parseStructured<T>(
 
 function parseJsonCandidate(content: string): unknown | undefined {
   const trimmed = content.trim();
+  const isFenced = trimmed.startsWith("```");
   const candidates = [trimmed];
   const fenced = trimmed.match(/^```(?:json)?\s*([\s\S]*?)\s*```$/i);
   if (fenced?.[1]) candidates.push(fenced[1].trim());
 
-  const objectStart = trimmed.indexOf("{");
-  const objectEnd = trimmed.lastIndexOf("}");
-  if (objectStart >= 0 && objectEnd > objectStart) {
-    candidates.push(trimmed.slice(objectStart, objectEnd + 1));
+  if (!isFenced) {
+    const objectStart = trimmed.indexOf("{");
+    const objectEnd = trimmed.lastIndexOf("}");
+    if (objectStart >= 0 && objectEnd > objectStart) {
+      candidates.push(trimmed.slice(objectStart, objectEnd + 1));
+    }
   }
 
   for (const candidate of candidates) {
@@ -261,7 +264,7 @@ export function parseGeneratedContent(
     throw providerError(provider, "malformed_response", false);
   }
 
-  if (/^[\[{]/.test(trimmed)) {
+  if (/^[\[{`]/.test(trimmed)) {
     throw providerError(provider, "malformed_response", false);
   }
 

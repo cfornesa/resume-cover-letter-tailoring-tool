@@ -65,7 +65,7 @@ function transportFor(
 
 function generationResponseContent(
   type: "resume" | "coverLetter",
-  shape: "fenced" | "surrounding",
+  shape: "fenced" | "surrounding" | "whitespace",
 ): string {
   const response = JSON.stringify({
     type,
@@ -74,9 +74,13 @@ function generationResponseContent(
         ? "A tailored resume"
         : "A tailored cover letter",
   });
-  return shape === "fenced"
-    ? `\`\`\`json\n${response}\n\`\`\``
-    : `Here is the requested draft:\n${response}\n`;
+  if (shape === "fenced") {
+    return ` \n \`\`\`JSON\n${response}\n\`\`\` \n `;
+  }
+  if (shape === "whitespace") {
+    return ` \n\t${response}\n \t`;
+  }
+  return `Here is the requested draft:\n${response}\n`;
 }
 
 test("constructs an OpenAI-compatible request from configured settings", async () => {
@@ -297,6 +301,30 @@ test("keeps direct generated-format failures safe and actionable", async () => {
       },
     );
 
+    const brokenWrapper = new OpenAIAdapter({
+      transport: transportFor(
+        completion(
+          ' \n ```JSON\n{"type":"resume","content":"private incomplete"\n``` \n ',
+        ),
+      ),
+    });
+    await assert.rejects(
+      brokenWrapper.generate(requests[type]),
+      (error: unknown) => {
+        assert.deepEqual(error, {
+          code: "malformed_response",
+          message: "The provider returned an invalid response.",
+          provider: "openai",
+          retryable: false,
+        });
+        assert.doesNotMatch(
+          JSON.stringify(error),
+          /private-provider-key|private incomplete/,
+        );
+        return true;
+      },
+    );
+
     const refused = new OpenAIAdapter({
       transport: transportFor(
         new Response(
@@ -357,7 +385,7 @@ test("keeps direct generated-format failures safe and actionable", async () => {
 
 test("normalizes fenced and surrounding generated responses for each type", async () => {
   for (const type of ["resume", "coverLetter"] as const) {
-    for (const shape of ["fenced", "surrounding"] as const) {
+    for (const shape of ["fenced", "surrounding", "whitespace"] as const) {
       const adapter = new OpenAIAdapter({
         transport: transportFor(
           completion(generationResponseContent(type, shape)),
