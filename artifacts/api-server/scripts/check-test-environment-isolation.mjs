@@ -33,13 +33,20 @@ async function findTestFiles(directory) {
   return files;
 }
 
-const environmentMutation = /(?:process\.env(?:\.[A-Za-z_$][\w$]*|\[[^\]]+\])\s*=|delete\s+process\.env(?:\.[A-Za-z_$][\w$]*|\[[^\]]+\]))/;
+const environmentMutationPatterns = [
+  // Direct property/index writes and deletes.
+  /process\s*\.\s*env(?:\s*\.\s*[A-Za-z_$][\w$]*|\s*\[[^\]]+\])\s*=/,
+  /delete\s+process\s*\.\s*env(?:\s*\.\s*[A-Za-z_$][\w$]*|\s*\[[^\]]+\])/,
+  // Indirect writes that still mutate the process environment in place.
+  /Object\s*\.\s*assign\s*\(\s*process\s*\.\s*env\s*,/,
+  /Reflect\s*\.\s*set\s*\(\s*process\s*\.\s*env\s*,/,
+];
 const testFiles = await findTestFiles(join(packageDirectory, "src"));
 const mutatingFiles = [];
 
 for (const file of testFiles) {
   const source = await readFile(file, "utf8");
-  if (environmentMutation.test(source)) {
+  if (environmentMutationPatterns.some((pattern) => pattern.test(source))) {
     mutatingFiles.push(relative(packageDirectory, file));
   }
 }
