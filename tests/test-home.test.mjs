@@ -2831,6 +2831,76 @@ async function seedSourceRecords(client, sessionId, basePath = "/") {
   );
 }
 
+async function seedMalformedGenerationWorkspace(
+  client,
+  sessionId,
+  basePath = "/",
+) {
+  const modulePath = JSON.stringify(`${basePath}src/lib/indexed-db.ts`);
+  return evaluate(
+    client,
+    sessionId,
+    `import(${modulePath}).then(async ({ createLocalStore }) => {
+      const store = createLocalStore();
+      const profile = await store.createProfile({
+        name: "Alex Candidate",
+        skills: ["TypeScript", "React"],
+        workHistory: [{
+          company: "Example Labs",
+          title: "Frontend Engineer",
+          startDate: "2021",
+          current: true,
+          bullets: ["Built reliable web products"],
+        }],
+        achievements: ["Improved product reliability"],
+        education: [],
+      });
+      const resume = await store.createResume({
+        profileId: profile.id,
+        rawText: "Alex Candidate\\nFrontend Engineer\\nTypeScript and React",
+        source: "paste",
+      });
+      const job = await store.createJobDescription({
+        jdText: "Senior frontend engineer for a reliable web platform",
+        parsedResult: {
+          requiredKeywords: ["TypeScript", "React"],
+          preferredKeywords: ["GraphQL"],
+          industry: "Technology",
+          seniorityLevel: "Senior",
+        },
+      });
+      const generatedResume = await store.createGeneration({
+        profileId: profile.id,
+        jdId: job.id,
+        type: "resume",
+        content: "Existing saved resume draft",
+      });
+      const generatedCoverLetter = await store.createGeneration({
+        profileId: profile.id,
+        jdId: job.id,
+        type: "coverLetter",
+        content: "Existing saved cover-letter draft",
+      });
+      await store.saveWorkspaceDraft({
+        profileId: profile.id,
+        resumeId: resume.id,
+        jdId: job.id,
+        resumeText: resume.rawText,
+        jobDescriptionText: job.jdText,
+      });
+      return {
+        profileId: profile.id,
+        resumeId: resume.id,
+        jobId: job.id,
+        generationIds: {
+          resume: generatedResume.id,
+          coverLetter: generatedCoverLetter.id,
+        },
+      };
+    })`,
+  );
+}
+
 async function seedLibrarySearchScenario(client, sessionId, basePath = "/") {
   const modulePath = JSON.stringify(`${basePath}src/lib/indexed-db.ts`);
   return evaluate(
@@ -3747,7 +3817,8 @@ async function installMalformedProviderFixtureResponse(client, sessionId) {
           operation === window.__malformedProviderFixture.operation
         ) {
           return new Response(
-            "private-invalid-provider-fixture-response",
+            String.fromCharCode(96).repeat(3) + "json\\n" +
+              '{"type":"resume","content":"private-invalid-provider-fixture-response"}',
             { status: 200 },
           );
         }
@@ -13473,6 +13544,183 @@ test("runs provider flows through the local fixture route without credentials", 
       pageMarkup.includes(sourceRecords.profileId),
       true,
       "the real fixture flow should use the seeded local profile",
+    );
+  } finally {
+    await client?.close();
+    await stopProcess(browser);
+    await stopProcess(appProcess);
+    await stopProcess(apiProcess);
+    await rm(browserProfile, {
+      recursive: true,
+      force: true,
+      maxRetries: 10,
+      retryDelay: 100,
+    });
+  }
+});
+
+test("keeps existing generated drafts when the provider returns an unclosed fence", async () => {
+  const apiPort = await getFreePort();
+  const appPort = await getFreePort();
+  const apiProcess = spawn(
+    "pnpm",
+    ["--filter", "@workspace/api-server", "run", "dev"],
+    {
+      env: {
+        ...process.env,
+        PORT: String(apiPort),
+        NODE_ENV: "development",
+        DRAFTLINE_PROVIDER_FIXTURE: "1",
+      },
+      detached: true,
+      stdio: "ignore",
+    },
+  );
+  const appProcess = spawn(
+    "pnpm",
+    ["--filter", "@workspace/resume-tailoring", "run", "dev"],
+    {
+      env: {
+        ...process.env,
+        BASE_PATH: "/",
+        PORT: String(appPort),
+        API_SERVER_PORT: String(apiPort),
+        NODE_ENV: "development",
+        VITE_DRAFTLINE_PROVIDER_FIXTURE: "1",
+      },
+      detached: true,
+      stdio: "ignore",
+    },
+  );
+  const browserProfile = await mkdtemp(
+    join(tmpdir(), "malformed-generation-draft-browser-"),
+  );
+  let browser;
+  let client;
+  let sessionId;
+
+  try {
+    await waitForHttp(`http://127.0.0.1:${apiPort}/api/healthz`);
+    const appUrl = `http://127.0.0.1:${appPort}/`;
+    await waitForHttp(appUrl);
+    ({ browser, client, sessionId } = await launchBrowser(
+      appUrl,
+      browserProfile,
+    ));
+
+    const sourceRecords = await seedMalformedGenerationWorkspace(
+      client,
+      sessionId,
+    );
+    await reloadPage(client, sessionId, {
+      resumeText: "Alex Candidate\nFrontend Engineer\nTypeScript and React",
+      jobDescriptionText: "Senior frontend engineer for a reliable web platform",
+    });
+    await waitForTestId(client, sessionId, "provider-fixture-panel");
+    await waitForTestId(client, sessionId, "textarea-generated-resume");
+    await waitForTestId(client, sessionId, "textarea-generated-coverLetter");
+    await clickTestId(client, sessionId, "checkbox-provider-fixture");
+    await installMalformedProviderFixtureResponse(client, sessionId);
+    await setMalformedProviderFixtureOperation(client, sessionId, "generate");
+
+    const existingDrafts = {
+      resume: "Existing saved resume draft",
+      coverLetter: "Existing saved cover-letter draft",
+    };
+    for (const type of ["resume", "coverLetter"]) {
+      await clickTestId(client, sessionId, `button-reset-generated-${type}`);
+      await waitForTestId(client, sessionId, `button-generate-${type}`);
+      await clickTestId(client, sessionId, `button-generate-${type}`);
+      await waitForTestIdText(
+        client,
+        sessionId,
+        `generation-feedback-${type}`,
+        "The provider returned an invalid response.",
+      );
+      const state = await evaluate(
+        client,
+        sessionId,
+        `(() => {
+          const feedback = document.querySelector(
+            '[data-testid="generation-feedback-${type}"]',
+          );
+          return {
+            feedback: feedback?.textContent ?? "",
+            generated: document.querySelector(
+              '[data-testid="textarea-generated-${type}"]',
+            )?.value ?? null,
+            feedbackMarkup: feedback?.outerHTML ?? "",
+          };
+        })()`,
+      );
+      assert.equal(
+        state.feedback,
+        "The provider returned an invalid response.",
+        `${type} should show safe malformed-response feedback`,
+      );
+      assert.equal(
+        state.generated,
+        null,
+        `${type} should not render malformed provider text as a draft`,
+      );
+      assert.doesNotMatch(
+        state.feedbackMarkup,
+        /private-invalid-provider-fixture-response|```json/,
+        `${type} feedback must not expose malformed provider text`,
+      );
+    }
+
+    await reloadPage(client, sessionId, {
+      resumeText: "Alex Candidate\nFrontend Engineer\nTypeScript and React",
+      jobDescriptionText: "Senior frontend engineer for a reliable web platform",
+    });
+    await waitForTestId(client, sessionId, "textarea-generated-resume");
+    await waitForTestId(client, sessionId, "textarea-generated-coverLetter");
+    assert.equal(
+      await readGeneratedValue(client, sessionId, "resume"),
+      existingDrafts.resume,
+      "the saved resume draft must remain unchanged after malformed regeneration",
+    );
+    assert.equal(
+      await readGeneratedValue(client, sessionId, "coverLetter"),
+      existingDrafts.coverLetter,
+      "the saved cover-letter draft must remain unchanged after malformed regeneration",
+    );
+
+    const generations = await evaluate(
+      client,
+      sessionId,
+      `import("/src/lib/indexed-db.ts").then(async ({ createLocalStore }) =>
+        (await createLocalStore().listGenerations())
+          .map(({ id, profileId, jdId, type, content }) => ({
+            id,
+            profileId,
+            jdId,
+            type,
+            content,
+          }))
+          .sort((left, right) => left.type.localeCompare(right.type))
+      )`,
+    );
+    assert.deepEqual(
+      generations,
+      [
+        {
+          id: sourceRecords.generationIds.coverLetter,
+          profileId: sourceRecords.profileId,
+          jdId: sourceRecords.jobId,
+          type: "coverLetter",
+          content: existingDrafts.coverLetter,
+        },
+        {
+          id: sourceRecords.generationIds.resume,
+          profileId: sourceRecords.profileId,
+          jdId: sourceRecords.jobId,
+          type: "resume",
+          content: existingDrafts.resume,
+        },
+      ],
+      "malformed generation responses must not replace or add saved drafts",
     );
   } finally {
     await client?.close();
