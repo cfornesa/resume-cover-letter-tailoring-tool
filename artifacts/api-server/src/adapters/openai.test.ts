@@ -440,6 +440,49 @@ test("normalizes fenced and surrounding generated responses for each type", asyn
   }
 });
 
+test("rejects ambiguous generated objects for each type", async () => {
+  for (const type of ["resume", "coverLetter"] as const) {
+    const validResponse = JSON.stringify({
+      type,
+      content: type === "resume" ? "A tailored resume" : "A tailored cover letter",
+    });
+    const ambiguousResponses = [
+      `Here is the requested draft:\n${validResponse}\n${validResponse}`,
+      `Here is the requested draft:\n${validResponse}\n{not-valid-json}`,
+    ];
+
+    for (const response of ambiguousResponses) {
+      const adapter = new OpenAIAdapter({
+        transport: transportFor(completion(response)),
+      });
+
+      await assert.rejects(
+        adapter.generate({
+          type,
+          profile,
+          resumeText: "Candidate resume source material.",
+          parsedJD,
+          ...(type === "coverLetter"
+            ? { options: { format: "markdown" as const } }
+            : {}),
+          provider: "openai",
+          apiKey: "private-provider-key",
+        }),
+        (error: unknown) => {
+          assert.deepEqual(error, {
+            code: "malformed_response",
+            message: "The provider returned an invalid response.",
+            provider: "openai",
+            retryable: false,
+          });
+          assert.doesNotMatch(JSON.stringify(error), /private-provider-key/);
+          return true;
+        },
+      );
+    }
+  }
+});
+
 test("maps retryable direct generated-format failures safely", async () => {
   const requests = {
     resume: {

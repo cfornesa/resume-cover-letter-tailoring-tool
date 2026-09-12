@@ -645,6 +645,37 @@ for (const providerCase of cases) {
         );
       }
 
+      const validResponse = JSON.stringify({
+        type,
+        content:
+          type === "resume" ? "A tailored resume" : "A tailored cover letter",
+      });
+      for (const response of [
+        `Here is the requested draft:\n${validResponse}\n${validResponse}`,
+        `Here is the requested draft:\n${validResponse}\n{not-valid-json}`,
+      ]) {
+        const ambiguousGeneration = providerCase.createAdapter(() =>
+          providerResponse(providerCase.provider, response),
+        );
+        await assert.rejects(
+          async () => {
+            await ambiguousGeneration.generate(
+              generationRequest(providerCase.provider, type),
+            );
+          },
+          (error: unknown) => {
+            assert.deepEqual(error, {
+              code: "malformed_response",
+              message: "The provider returned an invalid response.",
+              provider: providerCase.provider,
+              retryable: false,
+            });
+            assert.doesNotMatch(JSON.stringify(error), /private-provider-key/);
+            return true;
+          },
+        );
+      }
+
       const malformedGeneration = providerCase.createAdapter(() =>
         providerResponse(
           providerCase.provider,

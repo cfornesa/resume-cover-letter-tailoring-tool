@@ -219,29 +219,115 @@ export function parseStructured<T>(
   return parsed.data;
 }
 
-function parseJsonCandidate(content: string): unknown | undefined {
+type JsonCandidateResult =
+  | { kind: "none" }
+  | { kind: "parsed"; value: unknown }
+  | { kind: "invalid" }
+  | { kind: "ambiguous" };
+
+type JsonObjectCandidate = {
+  content: string;
+  complete: boolean;
+};
+
+function looksLikeJsonObject(candidate: string): boolean {
+  const body = candidate.slice(1, candidate.endsWith("}") ? -1 : undefined).trim();
+  return (
+    body === "" ||
+    body.startsWith('"') ||
+    /^(?:[A-Za-z_$][\w$-]*|"[^"]+")\s*:/.test(body)
+  );
+}
+
+function findJsonObjectCandidates(content: string): JsonObjectCandidate[] {
+  const candidates: JsonObjectCandidate[] = [];
+  let start = -1;
+  let depth = 0;
+  let inString = false;
+  let escaped = false;
+
+  for (let index = 0; index < content.length; index += 1) {
+    const character = content[index];
+
+    if (inString) {
+      if (escaped) {
+        escaped = false;
+      } else if (character === "\\") {
+        escaped = true;
+      } else if (character === '"') {
+        inString = false;
+      }
+      continue;
+    }
+
+    if (character === '"') {
+      inString = true;
+      continue;
+    }
+
+    if (character === "{" && depth === 0) {
+      start = index;
+      depth = 1;
+      continue;
+    }
+
+    if (depth === 0) continue;
+
+    if (character === "{") {
+      depth += 1;
+    } else if (character === "}") {
+      depth -= 1;
+      if (depth === 0 && start >= 0) {
+        const candidate = content.slice(start, index + 1);
+        candidates.push({ content: candidate, complete: true });
+        start = -1;
+      }
+    }
+  }
+
+  if (depth > 0 && start >= 0) {
+    const candidate = content.slice(start);
+    candidates.push({ content: candidate, complete: false });
+  }
+
+  return candidates;
+}
+
+function parseJsonCandidate(content: string): JsonCandidateResult {
   const trimmed = content.trim();
-  const isFenced = trimmed.startsWith("```");
-  const candidates = [trimmed];
   const fenced = trimmed.match(/^```(?:json)?\s*([\s\S]*?)\s*```$/i);
-  if (fenced?.[1]) candidates.push(fenced[1].trim());
-
-  if (!isFenced) {
-    const objectStart = trimmed.indexOf("{");
-    const objectEnd = trimmed.lastIndexOf("}");
-    if (objectStart >= 0 && objectEnd > objectStart) {
-      candidates.push(trimmed.slice(objectStart, objectEnd + 1));
-    }
+  if (trimmed.startsWith("```") && !fenced) {
+    return { kind: "invalid" };
   }
+  const sources = fenced?.[1] ? [fenced[1].trim()] : [trimmed];
 
-  for (const candidate of candidates) {
+  for (const source of sources) {
     try {
-      return JSON.parse(candidate);
+      return { kind: "parsed", value: JSON.parse(source) };
     } catch {
-      // Try the next safe candidate before treating the output as plain text.
+      // Continue with object extraction so surrounding prose can be supported.
     }
   }
-  return undefined;
+
+  const candidates = findJsonObjectCandidates(sources[0] ?? "");
+  const jsonLikeCandidates = candidates.filter(({ content }) =>
+    looksLikeJsonObject(content),
+  );
+  if (
+    jsonLikeCandidates.length > 0 &&
+    (candidates.length > 1 ||
+      jsonLikeCandidates.some(({ complete }) => !complete))
+  ) {
+    return { kind: "ambiguous" };
+  }
+  const candidate = jsonLikeCandidates[0];
+  if (!candidate) return { kind: "none" };
+
+  try {
+    return { kind: "parsed", value: JSON.parse(candidate.content) };
+  } catch {
+    return { kind: "invalid" };
+  }
 }
 
 /**
@@ -258,9 +344,12 @@ export function parseGeneratedContent(
 ): GenerateResponse {
   const trimmed = content.trim();
   const structured = parseJsonCandidate(trimmed);
-  if (structured !== undefined) {
-    const parsed = GenerateResponseSchema.safeParse(structured);
+  if (structured.kind === "parsed") {
+    const parsed = GenerateResponseSchema.safeParse(structured.value);
     if (parsed.success) return parsed.data;
+    throw providerError(provider, "malformed_response", false);
+  }
+  if (structured.kind !== "none") {
     throw providerError(provider, "malformed_response", false);
   }
 
