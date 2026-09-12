@@ -642,6 +642,8 @@ test("normalizes provider generation response shapes through the public API", as
     updatedAt: "2026-09-05T12:00:00.000Z",
   };
   const privateCredential = "private-public-generation-credential";
+  const privateProviderBody = "private-unclosed-fence-provider-body";
+  const privateProviderMarker = "private-unclosed-fence-provider-marker";
   let providerContent = "";
   const adapter = createOpenAIAdapter({
     maxRetries: 0,
@@ -661,10 +663,21 @@ test("normalizes provider generation response shapes through the public API", as
       ),
     sleep: async () => {},
   });
+  const logOutput = new PassThrough();
+  const logLines: string[] = [];
+  logOutput.on("data", (chunk: Buffer) => {
+    logLines.push(chunk.toString());
+  });
+  const diagnosticLogger = createLogger({
+    production: true,
+    destination: logOutput as unknown as pino.DestinationStream,
+  });
 
   await withServer(
     createServer(
-      createApp(createProductRouter(new ProviderAdapterRegistry([adapter]))),
+      createApp(createProductRouter(new ProviderAdapterRegistry([adapter])), {
+        logger: diagnosticLogger,
+      }),
     ),
     async (baseUrl) => {
       for (const shape of ["fenced", "surrounding"] as const) {
@@ -703,8 +716,11 @@ test("normalizes provider generation response shapes through the public API", as
       }
 
       for (const type of ["resume", "coverLetter"] as const) {
-        const malformedResponse = `{"type":"${type}","content":"private-malformed-provider-output`;
-        providerContent = malformedResponse;
+        providerContent = [
+          "```json",
+          JSON.stringify({ type, content: privateProviderBody }),
+          privateProviderMarker,
+        ].join("\n");
         const requestId = `public-generation-malformed-${type}`;
         const response = await post(
           baseUrl,
@@ -731,11 +747,20 @@ test("normalizes provider generation response shapes through the public API", as
         });
         assert.doesNotMatch(
           response.body,
-          /private-malformed-provider-output|private-public-generation-credential/,
+          /private-unclosed-fence-provider-body|private-unclosed-fence-provider-marker|private-public-generation-credential/,
         );
       }
     },
   );
+
+  diagnosticLogger.flush();
+  const serializedLogs = logLines.join("");
+  assert.doesNotMatch(
+    serializedLogs,
+    /private-unclosed-fence-provider-body|private-unclosed-fence-provider-marker|private-public-generation-credential/,
+  );
+  assert.match(serializedLogs, /"operation":"generate"/);
+  assert.match(serializedLogs, /"classification":"malformed_response"/);
 });
 
 test("keeps malformed and refused cover-letter provider failures safe through the API", async () => {
