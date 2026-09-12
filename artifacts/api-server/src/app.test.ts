@@ -1898,12 +1898,22 @@ test("keeps every provider's generated formats safe across transport failures", 
   const upstreamRequests: Array<{ mode: string; body: string }> = [];
   let upstreamMode:
     | "malformed"
+    | "unclosed-fence"
     | "refused"
     | "authentication"
     | "timeout"
     | "rate-limited"
     | "upstream" = "rate-limited";
   let upstreamProvider: ConfiguredProvider = "openai";
+  const logOutput = new PassThrough();
+  const logLines: string[] = [];
+  logOutput.on("data", (chunk: Buffer) => {
+    logLines.push(chunk.toString());
+  });
+  const diagnosticLogger = createLogger({
+    production: true,
+    destination: logOutput as unknown as pino.DestinationStream,
+  });
   const upstreamServer = createServer((request, response) => {
     const chunks: Buffer[] = [];
     request.on("data", (chunk: Buffer) => chunks.push(chunk));
@@ -1925,11 +1935,20 @@ test("keeps every provider's generated formats safe across transport failures", 
               ? 504
               : upstreamMode === "rate-limited"
                 ? 429
-                : upstreamMode === "malformed" || upstreamMode === "refused"
+                : upstreamMode === "malformed" ||
+                    upstreamMode === "unclosed-fence" ||
+                    upstreamMode === "refused"
                   ? 200
                   : 500;
         response.setHeader("content-type", "application/json");
-        if (upstreamMode === "malformed") {
+        if (
+          upstreamMode === "malformed" ||
+          upstreamMode === "unclosed-fence"
+        ) {
+          const generatedContent =
+            upstreamMode === "unclosed-fence"
+              ? ' \n ```json\n{"type":"resume","content":"private unclosed fence"}\nprivate-provider-response-marker'
+              : '{"type":"resume","content":"private incomplete"';
           response.end(
             JSON.stringify(
               upstreamProvider === "anthropic"
@@ -1937,7 +1956,7 @@ test("keeps every provider's generated formats safe across transport failures", 
                     content: [
                       {
                         type: "text",
-                          text: '{"type":"resume","content":"private incomplete"',
+                        text: generatedContent,
                       },
                     ],
                     stop_reason: "end_turn",
@@ -1949,7 +1968,7 @@ test("keeps every provider's generated formats safe across transport failures", 
                           content: {
                             parts: [
                               {
-                                text: '{"type":"resume","content":"private incomplete"',
+                                text: generatedContent,
                               },
                             ],
                           },
@@ -1962,7 +1981,7 @@ test("keeps every provider's generated formats safe across transport failures", 
                         {
                           message: {
                             role: "assistant",
-                            content: '{"type":"resume","content":"private incomplete"',
+                            content: generatedContent,
                           },
                         },
                       ],
@@ -2034,12 +2053,17 @@ test("keeps every provider's generated formats safe across transport failures", 
     );
 
     await withServer(
-      createServer(createApp(createProductRouter(adapters))),
+      createServer(
+        createApp(createProductRouter(adapters), {
+          logger: diagnosticLogger,
+        }),
+      ),
       async (productBaseUrl) => {
         for (const provider of adapters.providers) {
           upstreamProvider = provider;
           for (const mode of [
             "malformed",
+            "unclosed-fence",
             "refused",
             "authentication",
             "timeout",
@@ -2110,7 +2134,7 @@ test("keeps every provider's generated formats safe across transport failures", 
                       code: "configuration_error",
                       message: "Provider configuration is invalid.",
                     }
-                  : mode === "malformed"
+                  : mode === "malformed" || mode === "unclosed-fence"
                     ? {
                         status: 502,
                         code: "provider_error",
@@ -2146,7 +2170,11 @@ test("keeps every provider's generated formats safe across transport failures", 
               );
               const error = JSON.parse(response.body).error;
               assert.equal(error.code, expectedFailure.code);
-              assert.equal(error.message, expectedFailure.message);
+              assert.equal(
+                error.message,
+                expectedFailure.message,
+                `${provider} ${mode} ${request.operation} returned an unexpected provider message`,
+              );
               assert.match(String(error.requestId), /.+/);
               assert.doesNotMatch(
                 response.body,
@@ -2156,6 +2184,8 @@ test("keeps every provider's generated formats safe across transport failures", 
                     "private request text",
                     privateRequestText,
                     "private malformed provider payload",
+                    "private unclosed fence",
+                    "private-provider-response-marker",
                     "private refusal details",
                     "private upstream detail",
                     "private generated text",
@@ -2172,9 +2202,16 @@ test("keeps every provider's generated formats safe across transport failures", 
     );
   });
 
+  diagnosticLogger.flush();
+  const serializedLogs = logLines.join("");
+  assert.doesNotMatch(
+    serializedLogs,
+    /private-provider-key|private-[a-z-]+-request|private unclosed fence|private-provider-response-marker|private incomplete|private refusal details|private upstream detail|private generated text|rate_limit_exceeded|request_timeout/,
+    "provider diagnostics must not expose upstream, response, or request details",
+  );
   assert.equal(
     upstreamRequests.length,
-    60,
+    70,
     "each provider should reach the local upstream fixture for every failure and generated format",
   );
 });
