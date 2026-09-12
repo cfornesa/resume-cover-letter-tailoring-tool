@@ -440,6 +440,33 @@ test("normalizes fenced and surrounding generated responses for each type", asyn
   }
 });
 
+test("normalizes brace-heavy plain prose for each generation type", async () => {
+  for (const type of ["resume", "coverLetter"] as const) {
+    const draft =
+      type === "resume"
+        ? "Summary for {candidate_name}: Built {years_experience}+ years of {top_skill} experience across {company_name}."
+        : "Dear {hiring_manager}, I am excited to bring my {top_skill} experience to {company_name} for the {role_title} role.";
+    const adapter = new OpenAIAdapter({
+      transport: transportFor(completion(` \n${draft}\n `)),
+    });
+
+    assert.deepEqual(
+      await adapter.generate({
+        type,
+        profile,
+        resumeText: "Candidate resume source material.",
+        parsedJD,
+        ...(type === "coverLetter"
+          ? { options: { format: "markdown" as const } }
+          : {}),
+        provider: "openai",
+        apiKey: "private-provider-key",
+      }),
+      { type, content: draft },
+    );
+  }
+});
+
 test("rejects ambiguous generated objects for each type", async () => {
   for (const type of ["resume", "coverLetter"] as const) {
     const validResponse = JSON.stringify({

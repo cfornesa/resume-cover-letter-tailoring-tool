@@ -529,6 +529,25 @@ for (const providerCase of cases) {
     }
   });
 
+  test(`${providerCase.provider} normalizes brace-heavy plain prose for each generation type`, async () => {
+    for (const type of ["resume", "coverLetter"] as const) {
+      const draft =
+        type === "resume"
+          ? "Summary for {candidate_name}: Built {years_experience}+ years of {top_skill} experience across {company_name}."
+          : "Dear {hiring_manager}, I am excited to bring my {top_skill} experience to {company_name} for the {role_title} role.";
+      const adapter = providerCase.createAdapter(() =>
+        providerResponse(providerCase.provider, ` \n${draft}\n `),
+      );
+
+      assert.deepEqual(
+        await adapter.generate(
+          generationRequest(providerCase.provider, type),
+        ),
+        { type, content: draft },
+      );
+    }
+  });
+
   test(`${providerCase.provider} sends direct cover-letter prompts for null and omitted profiles`, async () => {
     for (const profileValue of [null, undefined] as const) {
       const requests: RequestInit[] = [];
