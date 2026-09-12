@@ -2340,6 +2340,100 @@ test("maps invalid ATS provider output and provider failures to safe errors", as
   );
 });
 
+test("keeps an unclosed ATS JSON fence safe through the public API without retrying", async () => {
+  const privateValues = {
+    generatedContent: "private ATS generated content",
+    credential: "private-ats-provider-credential",
+    gap: "private ATS gap",
+    marker: "private-ats-provider-response-marker",
+  };
+  const parsedJD = {
+    requiredKeywords: ["TypeScript"],
+    preferredKeywords: [],
+    industry: "Technology",
+    seniorityLevel: "Senior",
+  };
+  let upstreamCalls = 0;
+  let sleepCalls = 0;
+  const adapter = createOpenAIAdapter({
+    maxRetries: 2,
+    fetch: async () => {
+      upstreamCalls += 1;
+      return new Response(
+        JSON.stringify({
+          choices: [
+            {
+              message: {
+                role: "assistant",
+                content: [
+                  " ",
+                  "```json",
+                  JSON.stringify({
+                    matchScore: 82,
+                    missingCritical: [privateValues.gap],
+                    missingPreferred: [],
+                    inferredIndustryGaps: [],
+                  }),
+                  privateValues.marker,
+                ].join("\n"),
+              },
+            },
+          ],
+        }),
+        { status: 200, headers: { "content-type": "application/json" } },
+      );
+    },
+    sleep: async () => {
+      sleepCalls += 1;
+    },
+  });
+  const request = {
+    generatedContent: privateValues.generatedContent,
+    parsedJD,
+    provider: "openai",
+    apiKey: privateValues.credential,
+  };
+  const requestId = "ats-unclosed-fence-boundary";
+
+  await withServer(
+    createServer(
+      createApp(createProductRouter(new ProviderAdapterRegistry([adapter]))),
+    ),
+    async (baseUrl) => {
+      const response = await post(
+        baseUrl,
+        "/api/ats-check",
+        JSON.stringify(request),
+        { "x-request-id": requestId },
+      );
+
+      assert.equal(response.status, 502);
+      assert.deepEqual(JSON.parse(response.body), {
+        error: {
+          code: "provider_error",
+          message: "The provider returned an invalid response.",
+          requestId,
+        },
+      });
+      assert.equal(response.headers["x-request-id"], requestId);
+      assert.equal(upstreamCalls, 1);
+      assert.equal(sleepCalls, 0);
+      for (const privateValue of Object.values(privateValues)) {
+        assert.equal(
+          response.body.includes(privateValue),
+          false,
+          `ATS boundary response must not expose ${privateValue}`,
+        );
+      }
+      assert.doesNotMatch(
+        response.body,
+        /retryable|malformed_response|providerCode|rawProviderPayload/,
+        "ATS boundary response must contain only public error fields",
+      );
+    },
+  );
+});
+
 test("maps malformed JSON and oversized fixture bodies to safe errors", async () => {
   await withServer(createServer(createApp()), async (baseUrl) => {
     for (const operation of PROVIDER_FIXTURE_OPERATIONS) {
