@@ -1,0 +1,328 @@
+import { useEffect, useMemo, useState } from 'react';
+import { EditorContent, useEditor, type Editor } from '@tiptap/react';
+import StarterKit from '@tiptap/starter-kit';
+import Link from '@tiptap/extension-link';
+import {
+  Bold,
+  Check,
+  Italic,
+  Link2,
+  List,
+  ListOrdered,
+  Quote,
+  Redo2,
+  RotateCcw,
+  Save,
+  Strikethrough,
+  Undo2,
+  X,
+} from 'lucide-react';
+import {
+  richDocumentToEditorHtml,
+  serializeRichDocument,
+} from '@/lib/rich-document';
+import type { GenerationType } from '@workspace/api-zod';
+
+type RichDraftEditorProps = {
+  type: GenerationType;
+  title: string;
+  content: string;
+  onSave: (content: string) => Promise<boolean>;
+  onClose: () => void;
+};
+
+function ToolbarButton({
+  label,
+  active,
+  disabled,
+  onClick,
+  children,
+}: {
+  label: string;
+  active?: boolean;
+  disabled?: boolean;
+  onClick: () => void;
+  children: React.ReactNode;
+}) {
+  return (
+    <button
+      type="button"
+      title={label}
+      aria-label={label}
+      aria-pressed={active}
+      disabled={disabled}
+      onMouseDown={(event) => event.preventDefault()}
+      onClick={onClick}
+      className={`inline-flex h-9 min-w-9 items-center justify-center rounded-md border px-2 text-xs font-bold transition ${
+        active
+          ? 'border-primary bg-primary text-primary-foreground'
+          : 'border-border bg-background text-foreground hover:bg-secondary'
+      } disabled:cursor-not-allowed disabled:opacity-40`}
+    >
+      {children}
+    </button>
+  );
+}
+
+function EditorToolbar({
+  editor,
+  type,
+}: {
+  editor: Editor;
+  type: GenerationType;
+}) {
+  const [linkOpen, setLinkOpen] = useState(false);
+  const [linkUrl, setLinkUrl] = useState(
+    editor.getAttributes('link').href ?? '',
+  );
+
+  const applyLink = () => {
+    const value = linkUrl.trim();
+    if (!value) {
+      editor.chain().focus().unsetLink().run();
+      setLinkOpen(false);
+      return;
+    }
+    if (!/^(https?:\/\/|mailto:)/i.test(value)) return;
+    editor.chain().focus().setLink({ href: value }).run();
+    setLinkOpen(false);
+  };
+
+  return (
+    <div className="flex flex-wrap items-center gap-1.5" role="toolbar" aria-label="Text formatting">
+      <label className="sr-only" htmlFor="draft-heading-style">
+        Text style
+      </label>
+      <select
+        id="draft-heading-style"
+        aria-label="Text style"
+        value={
+          editor.isActive('heading', { level: 1 })
+            ? 'h1'
+            : editor.isActive('heading', { level: 2 })
+              ? 'h2'
+              : editor.isActive('heading', { level: 3 })
+                ? 'h3'
+                : 'body'
+        }
+        onChange={(event) => {
+          const value = event.target.value;
+          if (value === 'body') editor.chain().focus().setParagraph().run();
+          else editor.chain().focus().toggleHeading({ level: Number(value.slice(1)) as 1 | 2 | 3 }).run();
+        }}
+        className="h-9 rounded-md border border-border bg-background px-2 text-xs font-bold text-foreground"
+      >
+        <option value="body">Body</option>
+        <option value="h1">Heading 1</option>
+        <option value="h2">Heading 2</option>
+        <option value="h3">Heading 3</option>
+      </select>
+      <span className="mx-1 h-6 w-px bg-border" aria-hidden="true" />
+      <ToolbarButton label="Bold" active={editor.isActive('bold')} onClick={() => editor.chain().focus().toggleBold().run()}>
+        <Bold className="h-4 w-4" />
+      </ToolbarButton>
+      <ToolbarButton label="Italic" active={editor.isActive('italic')} onClick={() => editor.chain().focus().toggleItalic().run()}>
+        <Italic className="h-4 w-4" />
+      </ToolbarButton>
+      <ToolbarButton label="Strikethrough" active={editor.isActive('strike')} onClick={() => editor.chain().focus().toggleStrike().run()}>
+        <Strikethrough className="h-4 w-4" />
+      </ToolbarButton>
+      <ToolbarButton label="Bulleted list" active={editor.isActive('bulletList')} onClick={() => editor.chain().focus().toggleBulletList().run()}>
+        <List className="h-4 w-4" />
+      </ToolbarButton>
+      <ToolbarButton label="Numbered list" active={editor.isActive('orderedList')} onClick={() => editor.chain().focus().toggleOrderedList().run()}>
+        <ListOrdered className="h-4 w-4" />
+      </ToolbarButton>
+      <ToolbarButton label="Blockquote" active={editor.isActive('blockquote')} onClick={() => editor.chain().focus().toggleBlockquote().run()}>
+        <Quote className="h-4 w-4" />
+      </ToolbarButton>
+      <div className="relative">
+        <ToolbarButton
+          label="Add or edit link"
+          active={editor.isActive('link')}
+          onClick={() => {
+            setLinkUrl(editor.getAttributes('link').href ?? '');
+            setLinkOpen((current) => !current);
+          }}
+        >
+          <Link2 className="h-4 w-4" />
+        </ToolbarButton>
+        {linkOpen && (
+          <div className="absolute left-0 top-11 z-10 flex w-72 gap-2 rounded-lg border border-border bg-card p-2 shadow-xl">
+            <input
+              autoFocus
+              value={linkUrl}
+              onChange={(event) => setLinkUrl(event.target.value)}
+              onKeyDown={(event) => {
+                if (event.key === 'Enter') {
+                  event.preventDefault();
+                  applyLink();
+                }
+                if (event.key === 'Escape') setLinkOpen(false);
+              }}
+              aria-label="Link URL"
+              data-testid={`input-rich-editor-link-${type}`}
+              placeholder="https://example.com"
+              className="min-w-0 flex-1 rounded-md border border-input bg-background px-2 py-1.5 text-xs text-foreground"
+            />
+            <button type="button" onClick={applyLink} data-testid={`button-apply-rich-editor-link-${type}`} className="rounded-md bg-primary px-2 text-xs font-bold text-primary-foreground">
+              Apply
+            </button>
+          </div>
+        )}
+      </div>
+      <span className="mx-1 h-6 w-px bg-border" aria-hidden="true" />
+      <ToolbarButton label="Undo" disabled={!editor.can().undo()} onClick={() => editor.chain().focus().undo().run()}>
+        <Undo2 className="h-4 w-4" />
+      </ToolbarButton>
+      <ToolbarButton label="Redo" disabled={!editor.can().redo()} onClick={() => editor.chain().focus().redo().run()}>
+        <Redo2 className="h-4 w-4" />
+      </ToolbarButton>
+      <ToolbarButton label="Clear formatting" onClick={() => editor.chain().focus().clearNodes().unsetAllMarks().run()}>
+        <RotateCcw className="h-4 w-4" />
+      </ToolbarButton>
+    </div>
+  );
+}
+
+export function RichDraftEditor({
+  type,
+  title,
+  content,
+  onSave,
+  onClose,
+}: RichDraftEditorProps) {
+  const initialHtml = useMemo(() => richDocumentToEditorHtml(content), [content]);
+  const [savedHtml, setSavedHtml] = useState(initialHtml);
+  const [currentHtml, setCurrentHtml] = useState(initialHtml);
+  const [closePromptOpen, setClosePromptOpen] = useState(false);
+  const [saving, setSaving] = useState(false);
+  const isDirty = currentHtml.trim() !== savedHtml.trim();
+  const editor = useEditor({
+    extensions: [
+      StarterKit.configure({
+        heading: { levels: [1, 2, 3] },
+      }),
+      Link.configure({
+        openOnClick: false,
+        autolink: true,
+        linkOnPaste: true,
+      }),
+    ],
+    content: initialHtml,
+    immediatelyRender: false,
+    onUpdate: ({ editor: nextEditor }) => setCurrentHtml(nextEditor.getHTML()),
+    editorProps: {
+      attributes: {
+        class: 'tiptap rich-editor-content',
+        'aria-label': `${title} rich editor`,
+      },
+    },
+  });
+
+  useEffect(() => {
+    const previousOverflow = document.body.style.overflow;
+    document.body.style.overflow = 'hidden';
+    return () => {
+      document.body.style.overflow = previousOverflow;
+    };
+  }, []);
+
+  useEffect(() => {
+    editor?.commands.focus('start');
+  }, [editor]);
+
+  useEffect(() => {
+    const handleKeyDown = (event: KeyboardEvent) => {
+      if (event.key !== 'Escape') return;
+      event.preventDefault();
+      if (isDirty) setClosePromptOpen(true);
+      else onClose();
+    };
+    window.addEventListener('keydown', handleKeyDown);
+    return () => window.removeEventListener('keydown', handleKeyDown);
+  }, [isDirty, onClose]);
+
+  if (!editor) return null;
+
+  const save = async (closeAfter = false) => {
+    setSaving(true);
+    const didSave = await onSave(serializeRichDocument(currentHtml));
+    setSaving(false);
+    if (!didSave) return;
+    setSavedHtml(currentHtml);
+    setClosePromptOpen(false);
+    if (closeAfter) onClose();
+  };
+
+  const reset = () => {
+    editor.commands.setContent(savedHtml, { emitUpdate: false });
+    setCurrentHtml(savedHtml);
+  };
+
+  const requestClose = () => {
+    if (isDirty) setClosePromptOpen(true);
+    else onClose();
+  };
+
+  return (
+    <div
+      className="fixed inset-0 z-[70] flex h-[100dvh] w-screen flex-col bg-background text-foreground"
+      data-testid={`rich-editor-${type}`}
+    >
+      <header className="flex shrink-0 items-center justify-between gap-4 border-b border-border bg-card px-4 py-3 sm:px-7">
+        <div className="min-w-0">
+          <p className="label-caps">Rich editor</p>
+          <h2 className="truncate font-serif text-xl font-semibold sm:text-2xl">{title}</h2>
+        </div>
+        <div className="flex shrink-0 items-center gap-2">
+          <span className={`hidden rounded-full px-2 py-1 text-[10px] font-bold uppercase tracking-[0.12em] sm:inline ${
+            isDirty ? 'bg-accent/15 text-accent' : 'bg-primary/10 text-primary'
+          }`}>
+            {isDirty ? 'Unsaved changes' : 'Saved'}
+          </span>
+          <button type="button" onClick={requestClose} aria-label="Close editor" title="Close editor" data-testid={`button-close-rich-editor-${type}`} className="inline-flex h-10 w-10 items-center justify-center rounded-lg border border-border text-muted-foreground transition hover:bg-secondary hover:text-foreground">
+            <X className="h-5 w-5" />
+          </button>
+        </div>
+      </header>
+      <div className="shrink-0 border-b border-border bg-background px-4 py-3 sm:px-7">
+        <EditorToolbar editor={editor} type={type} />
+      </div>
+      <main className="min-h-0 flex-1 overflow-y-auto bg-muted/30 px-4 py-5 sm:px-10 sm:py-8">
+        <div className="mx-auto min-h-full max-w-4xl rounded-xl border border-border bg-card shadow-sm">
+          <EditorContent editor={editor} className="min-h-full p-5 sm:p-10" />
+        </div>
+      </main>
+      <footer className="flex shrink-0 flex-wrap items-center justify-between gap-3 border-t border-border bg-card px-4 py-3 sm:px-7">
+        <p className="text-xs text-muted-foreground">
+          {type === 'resume' ? 'Resume' : 'Cover letter'} · Formatting is saved locally in this browser.
+        </p>
+        <div className="flex flex-wrap gap-2">
+          <button type="button" onClick={reset} disabled={!isDirty || saving} data-testid={`button-reset-rich-editor-${type}`} className="inline-flex items-center gap-2 rounded-lg border border-border px-3 py-2 text-xs font-bold text-foreground transition hover:bg-secondary disabled:cursor-not-allowed disabled:opacity-40">
+            <RotateCcw className="h-3.5 w-3.5" /> Reset
+          </button>
+          <button type="button" onClick={() => void save()} disabled={!isDirty || saving} data-testid={`button-save-rich-editor-${type}`} className="inline-flex items-center gap-2 rounded-lg bg-primary px-3 py-2 text-xs font-bold text-primary-foreground transition hover:bg-primary/90 disabled:cursor-not-allowed disabled:opacity-40">
+            <Save className="h-3.5 w-3.5" /> {saving ? 'Saving…' : 'Save changes'}
+          </button>
+          <button type="button" onClick={requestClose} className="inline-flex items-center gap-2 rounded-lg border border-border px-3 py-2 text-xs font-bold text-foreground transition hover:bg-secondary">
+            Done <Check className="h-3.5 w-3.5" />
+          </button>
+        </div>
+      </footer>
+      {closePromptOpen && (
+        <div className="absolute inset-0 z-20 flex items-center justify-center bg-foreground/35 p-4 backdrop-blur-sm" role="dialog" aria-modal="true" aria-labelledby="rich-editor-close-title" data-testid={`rich-editor-close-dialog-${type}`}>
+          <div className="w-full max-w-md rounded-xl border border-border bg-card p-5 shadow-2xl">
+            <h3 id="rich-editor-close-title" className="font-serif text-xl font-semibold">Save your changes?</h3>
+            <p className="mt-2 text-sm leading-6 text-muted-foreground">You have unsaved formatting or text changes.</p>
+            <div className="mt-5 flex flex-wrap justify-end gap-2">
+              <button type="button" onClick={() => setClosePromptOpen(false)} data-testid={`button-keep-editing-${type}`} className="rounded-lg border border-border px-3 py-2 text-xs font-bold text-foreground hover:bg-secondary">Keep editing</button>
+              <button type="button" onClick={() => void save(true)} disabled={saving} data-testid={`button-save-and-close-${type}`} className="rounded-lg bg-primary px-3 py-2 text-xs font-bold text-primary-foreground disabled:opacity-50">Save and close</button>
+              <button type="button" onClick={onClose} data-testid={`button-discard-rich-editor-${type}`} className="rounded-lg border border-destructive/30 px-3 py-2 text-xs font-bold text-destructive hover:bg-destructive/10">Discard changes</button>
+            </div>
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}

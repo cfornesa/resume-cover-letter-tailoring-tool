@@ -82,6 +82,7 @@ import {
   type WorkspaceDraft,
 } from '@/lib/indexed-db';
 import { ExportGateDialog } from '@/components/export-gate';
+import { RichDraftEditor } from '@/components/rich-draft-editor';
 import {
   createExportFile,
   downloadBlob,
@@ -105,6 +106,7 @@ import {
   setProviderFixtureMode,
 } from '@/lib/provider-fixture';
 import { safeProviderErrorMessage } from '@/lib/provider-errors';
+import { richDocumentToPlainText } from '@/lib/rich-document';
 
 import {
   ArrowUpRight,
@@ -196,6 +198,7 @@ function Home() {
     Awaited<ReturnType<typeof listJobDescriptions>>
   >([]);
   const [generations, setGenerations] = useState<Generation[]>([]);
+  const [richEditorType, setRichEditorType] = useState<GenerationType>();
   const [generatedDrafts, setGeneratedDrafts] = useState<
     Partial<Record<GenerationType, string>>
   >({});
@@ -1664,7 +1667,10 @@ function Home() {
     const providerSettings =
       providerSettingsStore.getTransientProviderRequestSettings();
     const record = generationRecord(type);
-    const generatedContent = generatedDrafts[type]?.trim();
+    const storedGeneratedContent = generatedDrafts[type]?.trim();
+    const generatedContent = storedGeneratedContent
+      ? richDocumentToPlainText(storedGeneratedContent)
+      : undefined;
 
     if (!providerReady) {
       setAtsFeedback((current) => ({
@@ -1677,7 +1683,7 @@ function Home() {
       }));
       return;
     }
-    if (!record || !generatedContent || !parsedJobDescription) {
+    if (!record || !storedGeneratedContent || !generatedContent || !parsedJobDescription) {
       setAtsFeedback((current) => ({
         ...current,
         [type]: {
@@ -1688,7 +1694,7 @@ function Home() {
       }));
       return;
     }
-    if (record.content !== generatedContent) {
+    if (record.content !== storedGeneratedContent) {
       setAtsFeedback((current) => ({
         ...current,
         [type]: {
@@ -1901,11 +1907,14 @@ function Home() {
     }
   };
 
-  const saveGeneratedEdit = async (type: GenerationType) => {
+  const saveGeneratedEdit = async (
+    type: GenerationType,
+    contentOverride?: string,
+  ): Promise<boolean> => {
     const record =
       generationBaselineRef.current[type] ?? generationRecord(type);
-    const content = generatedDrafts[type]?.trim();
-    if (!record || !content) return;
+    const content = (contentOverride ?? generatedDrafts[type])?.trim();
+    if (!record || !content) return false;
     const retry: StorageRecoveryAction = {
       category: 'generation',
       label: `Retry save ${type === 'resume' ? 'resume' : 'cover letter'} edits`,
@@ -1936,6 +1945,7 @@ function Home() {
     };
     try {
       await retry.retry();
+      return true;
     } catch (caught) {
       if (caught instanceof LibraryRecordConflictError) {
         const currentRecord = caught.currentRecord;
@@ -1961,7 +1971,7 @@ function Home() {
               'This saved result changed in another browser tab. Your edits are still here; review the newer version before saving.',
           },
         }));
-        return;
+        return false;
       }
       retainStorageRecovery(caught, retry);
       setGenerationFeedback((current) => ({
@@ -1971,6 +1981,7 @@ function Home() {
           message: 'Your edits could not be saved in this browser.',
         },
       }));
+      return false;
     }
   };
 
@@ -3216,12 +3227,27 @@ function Home() {
                     [type]: value,
                   }));
                 }}
-                onSave={saveGeneratedEdit}
+                 onSave={saveGeneratedEdit}
+                 onOpenEditor={setRichEditorType}
                 onReset={resetGeneratedDraft}
                 onUseNewer={useNewerGeneratedDraft}
                 onAddResume={focusResume}
                 onExport={exportGeneratedDraft}
               />
+              {richEditorType && generatedDrafts[richEditorType] && (
+                <RichDraftEditor
+                  key={`${richEditorType}-${generationRecord(richEditorType)?.id ?? 'draft'}`}
+                  type={richEditorType}
+                  title={
+                    richEditorType === 'resume'
+                      ? 'Resume, tuned to the role'
+                      : 'Letter, written for the role'
+                  }
+                  content={generatedDrafts[richEditorType]}
+                  onSave={(content) => saveGeneratedEdit(richEditorType, content)}
+                  onClose={() => setRichEditorType(undefined)}
+                />
+              )}
               <div className="rounded-2xl border border-border bg-card/75 p-5 shadow-[var(--shadow-soft)]">
                 <div className="flex items-start justify-between gap-4">
                   <div>
@@ -3509,6 +3535,7 @@ function OutputCard({
   onCancelAts,
   onEdit,
   onSave,
+  onOpenEditor,
   onReset,
   onUseNewer,
   onAddResume,
@@ -3540,7 +3567,8 @@ function OutputCard({
   onCancelGenerate: (type: GenerationType) => void;
   onCancelAts: (type: GenerationType) => void;
   onEdit: (type: GenerationType, value: string) => void;
-  onSave: (type: GenerationType) => Promise<void>;
+  onSave: (type: GenerationType) => Promise<boolean>;
+  onOpenEditor: (type: GenerationType) => void;
   onReset: (type: GenerationType) => void;
   onUseNewer: (type: GenerationType) => void;
   onAddResume: () => void;
@@ -3649,7 +3677,10 @@ function OutputCard({
     atsFeedback: { kind: 'success' | 'error'; message: string } | undefined,
     atsLoading: boolean,
     atsCancelable: boolean,
-  ) => (
+  ) => {
+    const visibleResult = result ? richDocumentToPlainText(result) : '';
+
+    return (
     <article
       className="rounded-xl border border-primary-foreground/20 bg-primary-foreground/[0.08] p-4"
       data-testid={`generation-card-${type}`}
@@ -3670,14 +3701,23 @@ function OutputCard({
       {result ? (
         <>
             <textarea
-            value={result}
+             value={visibleResult}
             onChange={(event) => onEdit(type, event.target.value)}
             aria-label={`${label} result`}
               aria-describedby={`generation-feedback-${type}`}
             data-testid={`textarea-generated-${type}`}
             className="mt-4 min-h-48 w-full resize-y rounded-lg border border-primary-foreground/20 bg-background/95 p-3 text-sm leading-6 text-foreground outline-none focus:border-primary-foreground/60 focus:ring-4 focus:ring-primary-foreground/20"
           />
-          <div className="mt-3 flex flex-wrap gap-2">
+           <div className="mt-3 flex flex-wrap gap-2">
+             <button
+               type="button"
+               onClick={() => onOpenEditor(type)}
+               data-testid={`button-open-editor-${type}`}
+               className="inline-flex items-center gap-2 rounded-lg bg-primary-foreground px-3 py-2 text-xs font-bold text-primary transition hover:bg-primary-foreground/90"
+             >
+               <PenLine className="h-3.5 w-3.5" />
+               Open editor
+             </button>
             <button
               type="button"
               onClick={() => void onSave(type)}
@@ -3742,7 +3782,7 @@ function OutputCard({
                     Newer saved version
                   </p>
                   <pre className="mt-2 max-h-64 overflow-auto whitespace-pre-wrap break-words text-sm leading-6">
-                    {conflict.content}
+                     {richDocumentToPlainText(conflict.content)}
                   </pre>
                   <p className="mt-3 text-xs leading-5 text-muted-foreground">
                     Your current edits remain in the editor above until you
@@ -3850,7 +3890,8 @@ function OutputCard({
         </p>
       )}
     </article>
-  );
+    );
+  };
 
   return (
     <article className="relative overflow-hidden rounded-2xl border border-primary/25 bg-primary p-6 text-primary-foreground shadow-[0_20px_60px_hsl(var(--primary)/.18)] sm:p-7">

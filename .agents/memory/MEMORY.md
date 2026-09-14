@@ -36,3 +36,4 @@
 - [Published provider smoke checks](published-provider-smoke.md) — production fixtures are unavailable; live generation requires an approved upstream credential, while health and privacy checks remain provider-independent.
 - [Database status side effects](database-status-side-effects.md) — database reachability checks may update root toolchain configuration; restore unrelated config before finishing verification.
 - [Credential rotation schema](provider-credential-rotation.md) — apply additive credential encryption columns before restarting code that selects them.
+- [TipTap package targeting](tiptap-package-targeting.md) — add editor dependencies to the frontend workspace package, not the monorepo root.

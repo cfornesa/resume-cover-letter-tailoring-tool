@@ -1,4 +1,8 @@
 import type { GenerationType } from '@workspace/api-zod';
+import {
+  richDocumentToMarkdown,
+  richDocumentToPlainText,
+} from '@/lib/rich-document';
 
 export type ExportFormat = 'markdown' | 'pdf' | 'docx';
 
@@ -62,7 +66,7 @@ export function serializeMarkdown(
   type: GenerationType,
   content: string,
 ): string {
-  const normalized = normalizeDocumentText(content);
+  const normalized = normalizeDocumentText(richDocumentToMarkdown(content));
   return `# ${exportLabel(type)}\n\n${normalized}\n`;
 }
 
@@ -250,7 +254,7 @@ function createPdfBlob(title: string, content: string): Blob {
   const sourceLines = [
     title,
     '',
-    ...normalizeDocumentText(content)
+    ...normalizeDocumentText(richDocumentToPlainText(content))
       .split('\n')
       .flatMap((line) => wrapText(line, 94)),
   ];
@@ -333,7 +337,7 @@ function wordParagraph(value: string): string {
 }
 
 function createDocxBlob(title: string, content: string): Blob {
-  const paragraphs = normalizeDocumentText(content)
+  const paragraphs = normalizeDocumentText(richDocumentToPlainText(content))
     .split('\n')
     .map((line) => wordParagraph(line))
     .join('');

@@ -1,0 +1,53 @@
+import { describe, test } from 'node:test';
+import assert from 'node:assert/strict';
+import {
+  isRichDocument,
+  plainTextToEditorHtml,
+  richDocumentToEditorHtml,
+  richDocumentToMarkdown,
+  richDocumentToPlainText,
+  serializeRichDocument,
+} from './rich-document';
+
+describe('rich document conversion', () => {
+  test('hydrates legacy plain text into editable paragraphs', () => {
+    const html = plainTextToEditorHtml('First line\nSecond line\n\nNext paragraph');
+    assert.equal(
+      html,
+      '<p>First line<br>Second line</p><p>Next paragraph</p>',
+    );
+    assert.equal(richDocumentToEditorHtml('Legacy draft'), '<p>Legacy draft</p>');
+    assert.equal(isRichDocument('Legacy draft'), false);
+  });
+
+  test('stores formatted HTML behind a backwards-compatible marker', () => {
+    const stored = serializeRichDocument(
+      '<h2>Experience</h2><p><strong>Built</strong> products</p>',
+    );
+    assert.equal(isRichDocument(stored), true);
+    assert.equal(
+      richDocumentToEditorHtml(stored),
+      '<h2>Experience</h2><p><strong>Built</strong> products</p>',
+    );
+  });
+
+  test('converts formatted content to ATS-safe visible text', () => {
+    const stored = serializeRichDocument(
+      '<h2>Experience</h2><p><strong>Built</strong> products<br>with <a href="https://example.com">measurable results</a>.</p><ul><li>Improved reliability</li></ul>',
+    );
+    assert.equal(
+      richDocumentToPlainText(stored),
+      'Experience\nBuilt products\nwith measurable results (https://example.com).\n- Improved reliability',
+    );
+  });
+
+  test('preserves basic formatting in Markdown exports', () => {
+    const stored = serializeRichDocument(
+      '<h2>Experience</h2><p><strong>Built</strong> <em>reliable</em> products</p><ol><li>Improved <a href="https://example.com">delivery</a></li></ol>',
+    );
+    assert.equal(
+      richDocumentToMarkdown(stored),
+      '## Experience\n\n**Built** *reliable* products\n\n1. Improved [delivery](https://example.com)',
+    );
+  });
+});

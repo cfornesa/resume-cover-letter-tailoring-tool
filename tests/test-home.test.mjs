@@ -12378,6 +12378,180 @@ test("preserves unsaved workspace edits while deleting a copied generated result
   }
 });
 
+test("supports full-screen rich editing with save, reset, close protection, and reload persistence", async () => {
+  const appPort = await getFreePort();
+  const appProcess = spawn(
+    "pnpm",
+    ["--filter", "@workspace/resume-tailoring", "run", "dev"],
+    {
+      env: {
+        ...process.env,
+        BASE_PATH: "/",
+        PORT: String(appPort),
+        NODE_ENV: "test",
+      },
+      detached: true,
+      stdio: "ignore",
+    },
+  );
+  const browserProfile = await mkdtemp(
+    join(tmpdir(), "rich-editor-browser-"),
+  );
+  let browser;
+  let client;
+  let sessionId;
+
+  try {
+    const appUrl = `http://127.0.0.1:${appPort}/`;
+    await waitForHttp(appUrl);
+    ({ browser, client, sessionId } = await launchBrowser(
+      appUrl,
+      browserProfile,
+    ));
+
+    const seeded = await seedMalformedGenerationWorkspace(client, sessionId);
+    await reloadBrowserPage(client, sessionId);
+    await waitForTestId(client, sessionId, "textarea-generated-resume");
+    await clickTestId(client, sessionId, "button-open-editor-resume");
+    await waitForTestId(client, sessionId, "rich-editor-resume");
+
+    await evaluate(
+      client,
+      sessionId,
+      `(() => {
+        const editor = document.querySelector(".ProseMirror");
+        if (!(editor instanceof HTMLElement)) throw new Error("Rich editor was not mounted");
+        const paragraph = editor.querySelector("p");
+        if (!paragraph?.firstChild) throw new Error("Rich editor has no seeded paragraph");
+        const selection = window.getSelection();
+        const range = document.createRange();
+        range.selectNodeContents(paragraph);
+        selection?.removeAllRanges();
+        selection?.addRange(range);
+        document.querySelector('[aria-label="Bold"]')?.click();
+        return editor.innerHTML;
+      })()`,
+    );
+    await evaluate(
+      client,
+      sessionId,
+      `(() => {
+        const editor = document.querySelector(".ProseMirror");
+        return Boolean(editor && document.querySelector('[aria-label="Bold"]'));
+      })()`,
+    ).then((hasToolbar) => assert.equal(hasToolbar, true));
+
+    await evaluate(
+      client,
+      sessionId,
+      `(() => {
+        const editor = document.querySelector(".ProseMirror");
+        if (!(editor instanceof HTMLElement)) throw new Error("Rich editor was not mounted");
+        editor.innerHTML = '<p><strong>Existing saved resume draft</strong> with <a href="https://example.com">portfolio</a></p>';
+        editor.dispatchEvent(new InputEvent("input", {
+          bubbles: true,
+          inputType: "insertText",
+          data: "portfolio",
+        }));
+        return editor.innerHTML;
+      })()`,
+    );
+
+    await clickTestId(client, sessionId, "button-save-rich-editor-resume");
+    await waitForTestIdText(
+      client,
+      sessionId,
+      "generation-feedback-resume",
+      "Your edits were saved locally.",
+    );
+    const persisted = await evaluate(
+      client,
+      sessionId,
+      `import("/src/lib/indexed-db.ts").then(async ({ createLocalStore }) =>
+        (await createLocalStore().getGeneration(${JSON.stringify(seeded.generationIds.resume)}))?.content
+      )`,
+    );
+    assert.match(persisted, /draftline-rich-document:v1/);
+    assert.match(persisted, /<strong>/);
+    assert.match(persisted, /https:\/\/example.com/);
+
+    await evaluate(
+      client,
+      sessionId,
+      `(() => {
+        const editor = document.querySelector(".ProseMirror");
+        if (!(editor instanceof HTMLElement)) throw new Error("Rich editor was not mounted");
+        editor.innerHTML = "<p>Temporary unsaved text</p>";
+        editor.dispatchEvent(new InputEvent("input", {
+          bubbles: true,
+          inputType: "insertText",
+          data: "Temporary unsaved text",
+        }));
+        return true;
+      })()`,
+    );
+    await waitForEnabledTestId(
+      client,
+      sessionId,
+      "button-reset-rich-editor-resume",
+    );
+    await clickTestId(client, sessionId, "button-reset-rich-editor-resume");
+    assert.equal(
+      await evaluate(
+        client,
+        sessionId,
+        `Boolean(document.querySelector(".ProseMirror strong") && document.querySelector('.ProseMirror a[href="https://example.com"]'))`,
+      ),
+      true,
+      "reset should restore the last saved formatted document",
+    );
+
+    await evaluate(
+      client,
+      sessionId,
+      `(() => {
+        const editor = document.querySelector(".ProseMirror");
+        if (!(editor instanceof HTMLElement)) throw new Error("Rich editor was not mounted");
+        editor.innerHTML = "<p>Unsaved before close</p>";
+        editor.dispatchEvent(new InputEvent("input", {
+          bubbles: true,
+          inputType: "insertText",
+          data: "Unsaved before close",
+        }));
+        return true;
+      })()`,
+    );
+    await clickTestId(client, sessionId, "button-close-rich-editor-resume");
+    await waitForTestId(client, sessionId, "rich-editor-close-dialog-resume");
+    await clickTestId(client, sessionId, "button-discard-rich-editor-resume");
+    await waitForMissingTestId(client, sessionId, "rich-editor-resume");
+
+    await reloadBrowserPage(client, sessionId);
+    await waitForTestId(client, sessionId, "button-open-editor-resume");
+    await clickTestId(client, sessionId, "button-open-editor-resume");
+    await waitForTestId(client, sessionId, "rich-editor-resume");
+    assert.equal(
+      await evaluate(
+        client,
+        sessionId,
+        `Boolean(document.querySelector(".ProseMirror strong") && document.querySelector('.ProseMirror a[href="https://example.com"]'))`,
+      ),
+      true,
+      "saved formatting should survive reload",
+    );
+  } finally {
+    await client?.close();
+    await stopProcess(browser);
+    await stopProcess(appProcess);
+    await rm(browserProfile, {
+      recursive: true,
+      force: true,
+      maxRetries: 10,
+      retryDelay: 100,
+    });
+  }
+});
+
 test("preserves unrelated workspace content while deleting a restored saved job description", async () => {
   const appPort = await getFreePort();
   const appProcess = spawn(
