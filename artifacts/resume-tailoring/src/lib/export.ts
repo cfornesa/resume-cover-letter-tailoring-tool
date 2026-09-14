@@ -617,6 +617,15 @@ function wordRichParagraph(
   return `<w:p>${paragraphProperties}${runs || '<w:r><w:t></w:t></w:r>'}</w:p>`;
 }
 
+function wordNumberingLevels(ordered: boolean): string {
+  return Array.from({ length: 9 }, (_, level) => {
+    const left = (level + 1) * 720;
+    const marker = ordered ? `%${level + 1}.` : '•';
+    const format = ordered ? 'decimal' : 'bullet';
+    return `<w:lvl w:ilvl="${level}"><w:numFmt w:val="${format}"/><w:lvlText w:val="${marker}"/><w:pPr><w:ind w:left="${left}" w:hanging="360"/></w:pPr></w:lvl>`;
+  }).join('');
+}
+
 function createDocxBlob(title: string, content: string): Blob {
   const richBlocks = richDocumentToBlocks(content);
   const links = new Map<string, string>();
@@ -675,7 +684,7 @@ function createDocxBlob(title: string, content: string): Blob {
       ? [
           {
             name: 'word/numbering.xml',
-            data: `<?xml version="1.0" encoding="UTF-8" standalone="yes"?><w:numbering xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:abstractNum w:abstractNumId="0"><w:lvl w:ilvl="0"><w:numFmt w:val="bullet"/><w:lvlText w:val="•"/><w:pPr><w:ind w:left="720" w:hanging="360"/></w:pPr></w:lvl></w:abstractNum><w:abstractNum w:abstractNumId="1"><w:lvl w:ilvl="0"><w:numFmt w:val="decimal"/><w:lvlText w:val="%1."/><w:pPr><w:ind w:left="720" w:hanging="360"/></w:pPr></w:lvl></w:abstractNum><w:num w:numId="1"><w:abstractNumId w:val="0"/></w:num><w:num w:numId="2"><w:abstractNumId w:val="1"/></w:num></w:numbering>`,
+            data: `<?xml version="1.0" encoding="UTF-8" standalone="yes"?><w:numbering xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:abstractNum w:abstractNumId="0">${wordNumberingLevels(false)}</w:abstractNum><w:abstractNum w:abstractNumId="1">${wordNumberingLevels(true)}</w:abstractNum><w:num w:numId="1"><w:abstractNumId w:val="0"/></w:num><w:num w:numId="2"><w:abstractNumId w:val="1"/></w:num></w:numbering>`,
           },
         ]
       : []),

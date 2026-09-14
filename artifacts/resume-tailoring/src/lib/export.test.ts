@@ -10,6 +10,10 @@ import {
 } from './export';
 import { serializeRichDocument } from './rich-document';
 
+const nestedListContent = serializeRichDocument(
+  '<ul><li>Primary bullet<ul><li>Nested bullet</li></ul></li></ul><ol><li>Primary number<ol><li>Nested number</li></ol></li></ol>',
+);
+
 test('sanitizes unsafe names deterministically', () => {
   assert.equal(
     sanitizeFilename('  Résumé: Senior/Staff? 2026  '),
@@ -121,6 +125,41 @@ test('keeps rich formatting in DOCX downloads for resumes and cover letters', as
     assert.ok(text.includes('<w:numPr>'));
     assert.ok(text.includes('<w:hyperlink r:id="rId2">'));
     assert.ok(text.includes('Target="https://example.com"'));
+  }
+});
+
+test('keeps nested list levels and indentation in PDF downloads', async () => {
+  for (const type of ['resume', 'coverLetter'] as const) {
+    const file = createExportFile(type, 'pdf', nestedListContent);
+    const text = new TextDecoder().decode(await file.blob.arrayBuffer());
+
+    assert.match(text, /1 0 0 1 70\.0 [\d.]+ Tm \(\\225 /);
+    assert.match(text, /1 0 0 1 84\.0 [\d.]+ Tm \(\\225 /);
+    assert.match(text, /1 0 0 1 70\.0 [\d.]+ Tm \(1\. \) Tj/);
+    assert.match(text, /1 0 0 1 84\.0 [\d.]+ Tm \(1\. \) Tj/);
+    assert.ok(text.includes('Primary bullet'));
+    assert.ok(text.includes('Nested bullet'));
+    assert.ok(text.includes('Primary number'));
+    assert.ok(text.includes('Nested number'));
+  }
+});
+
+test('keeps nested list levels and indentation in DOCX downloads', async () => {
+  for (const type of ['resume', 'coverLetter'] as const) {
+    const file = createExportFile(type, 'docx', nestedListContent);
+    const text = new TextDecoder().decode(await file.blob.arrayBuffer());
+
+    assert.ok(text.includes('<w:ilvl w:val="0"/>'));
+    assert.ok((text.match(/<w:ilvl w:val="1"\/>/g) ?? []).length >= 2);
+    assert.ok(text.includes('<w:abstractNum w:abstractNumId="0">'));
+    assert.ok(text.includes('<w:abstractNum w:abstractNumId="1">'));
+    assert.ok(text.includes('<w:lvl w:ilvl="1"><w:numFmt w:val="bullet"/>'));
+    assert.ok(text.includes('<w:lvl w:ilvl="1"><w:numFmt w:val="decimal"/>'));
+    assert.ok(text.includes('<w:ind w:left="1440" w:hanging="360"/>'));
+    assert.ok(text.includes('Primary bullet'));
+    assert.ok(text.includes('Nested bullet'));
+    assert.ok(text.includes('Primary number'));
+    assert.ok(text.includes('Nested number'));
   }
 });
 
