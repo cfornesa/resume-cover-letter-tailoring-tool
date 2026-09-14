@@ -13,6 +13,9 @@ import { serializeRichDocument } from './rich-document';
 const nestedListContent = serializeRichDocument(
   '<ul><li>Primary bullet<ul><li>Nested bullet</li></ul></li></ul><ol><li>Primary number<ol><li>Nested number</li></ol></li></ol>',
 );
+const formattedNestedListContent = serializeRichDocument(
+  '<ul><li>Primary <strong>bullet</strong><ul><li><a href="https://example.com/nested">Nested link</a> with <em>emphasis</em><br><strong>continued</strong></li></ul></li></ul><ol><li>Primary <em>number</em><ol><li><strong>Nested number</strong> with <a href="https://example.com/step">step link</a></li></ol></li></ol>',
+);
 const mixedNestedListContent = serializeRichDocument(
   '<ul><li>Primary bullet<ol><li>Nested number</li></ol></li></ul><ol><li>Primary number<ul><li>Nested bullet</li></ul></li></ol>',
 );
@@ -43,6 +46,13 @@ test('keeps nested list hierarchy in downloadable Markdown', () => {
   assert.equal(
     serializeMarkdown('resume', nestedListContent),
     '# Tailored Resume\n\n- Primary bullet\n  - Nested bullet\n\n1. Primary number\n  1. Nested number\n',
+  );
+});
+
+test('keeps nested inline formatting and line breaks in downloadable Markdown', () => {
+  assert.equal(
+    serializeMarkdown('resume', formattedNestedListContent),
+    '# Tailored Resume\n\n- Primary **bullet**\n  - [Nested link](https://example.com/nested) with *emphasis*\n    **continued**\n\n1. Primary *number*\n  1. **Nested number** with [step link](https://example.com/step)\n',
   );
 });
 

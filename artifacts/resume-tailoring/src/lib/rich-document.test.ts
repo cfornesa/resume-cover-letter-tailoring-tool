@@ -62,6 +62,16 @@ describe('rich document conversion', () => {
     );
   });
 
+  test('preserves inline formatting and line-break indentation in nested Markdown items', () => {
+    const stored = serializeRichDocument(
+      '<ul><li>Primary <strong>bullet</strong><ul><li><a href="https://example.com/nested">Nested link</a> with <em>emphasis</em><br><strong>continued</strong></li></ul></li></ul><ol><li>Primary <em>number</em><ol><li><strong>Nested number</strong> with <a href="https://example.com/step">step link</a></li></ol></li></ol>',
+    );
+    assert.equal(
+      richDocumentToMarkdown(stored),
+      '- Primary **bullet**\n  - [Nested link](https://example.com/nested) with *emphasis*\n    **continued**\n\n1. Primary *number*\n  1. **Nested number** with [step link](https://example.com/step)',
+    );
+  });
+
   test('preserves custom ordered-list numbering in Markdown exports', () => {
     const stored = serializeRichDocument(
       '<ol start="4"><li>Fourth step</li><li>Fifth step</li></ol>',

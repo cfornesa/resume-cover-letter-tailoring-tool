@@ -419,7 +419,15 @@ export function richDocumentToMarkdown(value: string): string {
           : previousItemNumber + 1;
       listIndexes.set(listKey, itemNumber);
       const marker = block.ordered ? `${itemNumber}.` : '-';
-      lines.push(`${'  '.repeat(block.level ?? 0)}${marker} ${text}`);
+      const prefix = `${'  '.repeat(block.level ?? 0)}${marker} `;
+      lines.push(
+        ...text
+          .split('\n')
+          .map(
+            (line, index) =>
+              `${index === 0 ? prefix : ' '.repeat(prefix.length)}${line}`,
+          ),
+      );
     } else {
       lines.push(text);
     }
