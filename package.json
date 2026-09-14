@@ -6,7 +6,7 @@
     "preinstall": "sh -c 'rm -f package-lock.json yarn.lock; case \"$npm_config_user_agent\" in pnpm/*) ;; *) echo \"Use pnpm instead\" >&2; exit 1 ;; esac'",
     "test": "pnpm -r --if-present test && pnpm run test:browser",
     "test:browser": "pnpm --filter @workspace/resume-tailoring exec tsx --test ../../tests/test-home.test.mjs && pnpm --filter @workspace/resume-tailoring exec tsx --test ../../tests/test-indexed-db.mjs",
-    "test:browser:published": "node ./tests/run-published-smoke.mjs",
+    "test:browser:published": "node ./tests/run-published-smoke.mjs --release-config-version 1",
     "build": "pnpm run typecheck && pnpm -r --if-present run build",
     "github:parity": "pnpm --filter @workspace/scripts run github:parity",
     "github:tasks": "pnpm --filter @workspace/scripts run github:tasks",

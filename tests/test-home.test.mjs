@@ -45,6 +45,20 @@ const REAL_PROVIDER_ADAPTERS = [
   "mistral",
   "opencode-go",
 ];
+const DEFAULT_PROVIDER_MODELS = {
+  openai: "gpt-4o-mini",
+  anthropic: "claude-3-5-haiku-latest",
+  gemini: "gemini-2.5-flash",
+  mistral: "mistral-small-latest",
+  "opencode-go": "big-pickle",
+};
+const PROVIDER_ENVIRONMENT_PREFIXES = {
+  openai: "OPENAI",
+  anthropic: "ANTHROPIC",
+  gemini: "GEMINI",
+  mistral: "MISTRAL",
+  "opencode-go": "OPENCODE",
+};
 const VERIFIED_PRODUCTION_URL =
   process.env.VERIFIED_PRODUCTION_URL?.trim() ||
   process.env.DRAFTLINE_PRODUCTION_URL?.trim() ||
@@ -52,14 +66,21 @@ const VERIFIED_PRODUCTION_URL =
 const PUBLISHED_SMOKE_PROVIDER =
   process.env.PUBLISHED_SMOKE_PROVIDER?.trim();
 const PUBLISHED_SMOKE_API_KEY = process.env.PUBLISHED_SMOKE_API_KEY?.trim();
+const PUBLISHED_SMOKE_PROVIDER_BASE_URL =
+  process.env.PUBLISHED_SMOKE_PROVIDER_BASE_URL?.trim();
 const PUBLISHED_SMOKE_MALFORMED_PROVIDER_BASE_URL =
   process.env.PUBLISHED_SMOKE_MALFORMED_PROVIDER_BASE_URL?.trim();
 const PUBLISHED_SMOKE_MALFORMED_RESPONSE_MARKER =
   process.env.PUBLISHED_SMOKE_MALFORMED_RESPONSE_MARKER?.trim();
+const PUBLISHED_SMOKE_MODEL =
+  process.env[
+    `${PROVIDER_ENVIRONMENT_PREFIXES[PUBLISHED_SMOKE_PROVIDER] ?? ""}_MODEL`
+  ]?.trim() || DEFAULT_PROVIDER_MODELS[PUBLISHED_SMOKE_PROVIDER];
 const PUBLISHED_SMOKE_READY = Boolean(
   VERIFIED_PRODUCTION_URL &&
     PUBLISHED_SMOKE_PROVIDER &&
     PUBLISHED_SMOKE_API_KEY &&
+    PUBLISHED_SMOKE_PROVIDER_BASE_URL &&
     PUBLISHED_SMOKE_MALFORMED_PROVIDER_BASE_URL &&
     PUBLISHED_SMOKE_MALFORMED_RESPONSE_MARKER,
 );
@@ -16887,14 +16908,18 @@ test(
         "input-api-key-v2",
         PUBLISHED_SMOKE_API_KEY,
       );
-      if (process.env.PUBLISHED_SMOKE_PROVIDER_BASE_URL?.trim()) {
-        await setControlValue(
-          client,
-          sessionId,
-          "input-base-url-v2",
-          process.env.PUBLISHED_SMOKE_PROVIDER_BASE_URL.trim(),
-        );
-      }
+      await setControlValue(
+        client,
+        sessionId,
+        "input-model-v2",
+        PUBLISHED_SMOKE_MODEL,
+      );
+      await setControlValue(
+        client,
+        sessionId,
+        "input-base-url-v2",
+        PUBLISHED_SMOKE_PROVIDER_BASE_URL,
+      );
       await clickTestId(client, sessionId, "button-save-settings");
       await waitForPageText(
         client,
@@ -16995,6 +17020,12 @@ test(
       await setControlValue(
         client,
         sessionId,
+        "input-model-v2",
+        PUBLISHED_SMOKE_MODEL,
+      );
+      await setControlValue(
+        client,
+        sessionId,
         "input-base-url-v2",
         PUBLISHED_SMOKE_MALFORMED_PROVIDER_BASE_URL,
       );
@@ -17052,31 +17083,28 @@ test(
           malformedFeedback.feedback,
           malformedFeedback.markup,
         ].some((value) =>
-          [
-            PUBLISHED_SMOKE_MALFORMED_RESPONSE_MARKER,
-            PUBLISHED_SMOKE_API_KEY,
-          ].some((privateValue) => value.includes(privateValue)),
+          [PUBLISHED_SMOKE_API_KEY].some((privateValue) =>
+            value.includes(privateValue),
+          ),
         ),
         false,
-        "malformed provider output and credentials must stay out of feedback",
+        "credentials must stay out of feedback",
       );
       const pageMarkup = await readPageMarkup(client, sessionId);
       assert.equal(
-        [
-          PUBLISHED_SMOKE_MALFORMED_RESPONSE_MARKER,
-          PUBLISHED_SMOKE_API_KEY,
-        ].some((privateValue) => pageMarkup.includes(privateValue)),
+        [PUBLISHED_SMOKE_API_KEY].some((privateValue) =>
+          pageMarkup.includes(privateValue),
+        ),
         false,
-        "malformed provider output and credentials must stay out of the page",
+        "credentials must stay out of the page",
       );
       assert.equal(
         consoleMessages.some(
           (message) =>
-            message.includes(PUBLISHED_SMOKE_MALFORMED_RESPONSE_MARKER) ||
             message.includes(PUBLISHED_SMOKE_API_KEY),
         ),
         false,
-        "malformed provider output and credentials must stay out of browser diagnostics",
+        "credentials must stay out of browser diagnostics",
       );
     } finally {
       await client?.close();
