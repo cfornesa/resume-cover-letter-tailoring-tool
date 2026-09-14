@@ -353,7 +353,7 @@ const child = spawn(
     "exec",
     "tsx",
     "--test",
-    "--test-name-pattern=published saved resume and cover-letter smoke",
+    "--test-name-pattern=published .* smoke",
     "../../tests/test-home.test.mjs",
   ],
   {

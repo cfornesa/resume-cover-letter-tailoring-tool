@@ -3958,6 +3958,115 @@ async function captureProviderCredentialResponses(client, sessionId) {
   };
 }
 
+const PROVIDER_CREDENTIAL_STORAGE_FIELDS = [
+  "apiKey",
+  "ciphertext",
+  "iv",
+  "tag",
+  "ownerId",
+  "encryptionVersion",
+  "encryptionStatus",
+];
+
+function objectContainsKey(value, field) {
+  if (Array.isArray(value)) {
+    return value.some((item) => objectContainsKey(item, field));
+  }
+  if (typeof value !== "object" || value === null) return false;
+  return Object.entries(value).some(
+    ([key, child]) => key === field || objectContainsKey(child, field),
+  );
+}
+
+async function assertPublishedProviderCredentialResponsesAreSafe(
+  capture,
+  providerKeys,
+) {
+  await capture.flush();
+  const responses = capture.responses.filter(({ operation }) =>
+    ["list", "create", "update", "reveal"].includes(operation),
+  );
+  const expectedStatuses = {
+    list: 200,
+    create: 201,
+    update: 200,
+    reveal: 200,
+  };
+
+  for (const [operation, status] of Object.entries(expectedStatuses)) {
+    assert.equal(
+      responses.some(
+        (response) =>
+          response.operation === operation && response.status === status,
+      ),
+      true,
+      `published provider credential ${operation} response metadata was not captured`,
+    );
+  }
+
+  let plaintextBoundaryObserved = false;
+  for (const response of responses) {
+    assert.equal(
+      typeof response.body,
+      "string",
+      `published provider credential ${response.operation} response body was not readable`,
+    );
+    const body = response.body ?? "";
+    const containsProviderKey = providerKeys.some((key) => body.includes(key));
+
+    if (containsProviderKey) {
+      plaintextBoundaryObserved = true;
+      assert.equal(
+        response.operation,
+        "reveal",
+        "published provider credential plaintext crossed a non-reveal boundary",
+      );
+    }
+
+    let parsed;
+    try {
+      parsed = JSON.parse(body);
+    } catch {
+      parsed = undefined;
+    }
+    assert.notEqual(
+      parsed,
+      undefined,
+      `published provider credential ${response.operation} response was not JSON`,
+    );
+
+    if (response.operation === "reveal") {
+      assert.deepEqual(
+        Object.keys(parsed).sort(),
+        ["apiKey"],
+        "published provider credential reveal returned fields beyond the plaintext boundary",
+      );
+      continue;
+    }
+
+    for (const field of PROVIDER_CREDENTIAL_STORAGE_FIELDS) {
+      assert.equal(
+        objectContainsKey(parsed, field),
+        false,
+        `published provider credential ${response.operation} response exposed ${field}`,
+      );
+    }
+    for (const key of providerKeys) {
+      assert.equal(
+        body.includes(key),
+        false,
+        `published provider credential ${response.operation} response exposed a provider key`,
+      );
+    }
+  }
+
+  assert.equal(
+    plaintextBoundaryObserved,
+    true,
+    "published provider credential reveal was not the only observed plaintext boundary",
+  );
+}
+
 async function captureProductRequests(client, sessionId) {
   const requests = [];
   await client.send("Network.enable", {}, sessionId);
@@ -16989,6 +17098,10 @@ test(
           },
         ]),
       );
+      const credentialResponses = await captureProviderCredentialResponses(
+        client,
+        sessionId,
+      );
 
       await waitForTestId(client, sessionId, "link-settings");
       await clickTestId(client, sessionId, "link-settings");
@@ -17022,6 +17135,18 @@ test(
         client,
         sessionId,
         "Provider settings saved and encrypted",
+      );
+      await setControlValue(
+        client,
+        sessionId,
+        "input-provider-profile-name",
+        "Published provider smoke updated",
+      );
+      await clickTestId(client, sessionId, "button-save-settings");
+      await waitForPageText(
+        client,
+        sessionId,
+        "Provider settings updated and encrypted",
       );
       await clickTestId(client, sessionId, "link-back-workspace");
       await waitForTestId(client, sessionId, "button-parse-job-description");
@@ -17202,6 +17327,27 @@ test(
         ),
         false,
         "credentials must stay out of browser diagnostics",
+      );
+      await assertPublishedProviderCredentialResponsesAreSafe(
+        credentialResponses,
+        [PUBLISHED_SMOKE_API_KEY],
+      );
+      const browserStorage = await evaluate(
+        client,
+        sessionId,
+        `[
+          ...Array.from({ length: localStorage.length }, (_, index) =>
+            localStorage.getItem(localStorage.key(index)) ?? ""
+          ),
+          ...Array.from({ length: sessionStorage.length }, (_, index) =>
+            sessionStorage.getItem(sessionStorage.key(index)) ?? ""
+          ),
+        ].join("\\n")`,
+      );
+      assert.equal(
+        browserStorage.includes(PUBLISHED_SMOKE_API_KEY),
+        false,
+        "revealed provider credentials must not be persisted in browser storage",
       );
     } finally {
       await client?.close();

@@ -3,11 +3,11 @@ name: Browser AI profile storage
 description: The storage boundary for persistent AI provider profiles and tab-scoped credentials.
 ---
 
-Provider profile metadata and provider keys persist in separate localStorage records. Keep keys out of the metadata record, UI, logs, URLs, and server state; merge them only in memory for requests.
+Provider profile metadata persists in localStorage, while provider keys remain only in memory after a server reveal. Keep keys out of metadata, browser storage, UI, logs, URLs, and server state; merge them only in memory for requests.
 
-**Why:** sessionStorage caused saved profiles to show “No key saved” after a republish or new browser context, blocking generation even though the profile metadata remained. Separate localStorage records preserve access without putting secrets in ordinary profile metadata.
+**Why:** The encrypted server cache is the durable credential source. Persisting a plaintext key in either browser storage or the metadata record would expand the credential exposure boundary beyond the explicit reveal request.
 
-**How to apply:** migrate legacy sessionStorage keys when present, keep the key vault synchronized with profile IDs, never expose keys in summaries or logs, and treat malformed metadata or missing keys as unconfigured.
+**How to apply:** rehydrate metadata independently, reveal only when a request needs the credential, never expose keys in summaries or logs, and treat malformed metadata or missing keys as unconfigured.
 
 Temporary browser storage failures must not permanently bind the singleton to an unavailable storage handle. Resolve browser storage operations dynamically, preserve the last usable in-memory metadata when a read fails, and provide an explicit rehydrate path after storage recovers.
 
