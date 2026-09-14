@@ -12665,6 +12665,15 @@ test("autosaves rich edits after a pause and recovers from a failed write", asyn
       await evaluate(
         client,
         sessionId,
+        `document.querySelector('[data-testid="rich-editor-last-saved-resume"]')?.textContent`,
+      ),
+      /^Last saved \d{1,2}:\d{2}/,
+      "a confirmed autosave should show when the rich resume was last saved",
+    );
+    assert.match(
+      await evaluate(
+        client,
+        sessionId,
         `import("/src/lib/indexed-db.ts").then(async ({ createLocalStore }) =>
           (await createLocalStore().getGeneration(${JSON.stringify(
             seeded.generationIds.resume,
@@ -12698,6 +12707,15 @@ test("autosaves rich edits after a pause and recovers from a failed write", asyn
       "rich-editor-save-status-resume",
       "Save failed",
     );
+    assert.equal(
+      await evaluate(
+        client,
+        sessionId,
+        `document.querySelector('[data-testid="rich-editor-last-saved-resume"]')?.textContent`,
+      ),
+      "Last saved: unavailable",
+      "a failed autosave must clear the last-saved time",
+    );
     await waitForTestId(client, sessionId, "button-retry-rich-editor-resume");
     assert.equal(
       await evaluate(
@@ -12716,6 +12734,15 @@ test("autosaves rich edits after a pause and recovers from a failed write", asyn
       sessionId,
       "rich-editor-save-status-resume",
       "Saved",
+    );
+    assert.match(
+      await evaluate(
+        client,
+        sessionId,
+        `document.querySelector('[data-testid="rich-editor-last-saved-resume"]')?.textContent`,
+      ),
+      /^Last saved \d{1,2}:\d{2}/,
+      "a successful retry should restore the confirmed last-saved time",
     );
     assert.match(
       await evaluate(
@@ -13204,6 +13231,15 @@ test("supports full-screen rich editing for cover letters with save, reset, clos
 
     await clickTestId(client, sessionId, "button-open-editor-coverLetter");
     await waitForTestId(client, sessionId, "rich-editor-coverLetter");
+    assert.equal(
+      await evaluate(
+        client,
+        sessionId,
+        `document.querySelector('[data-testid="rich-editor-last-saved-coverLetter"]')?.textContent`,
+      ),
+      "Last saved: unavailable",
+      "the cover-letter editor should expose its unavailable saved-time state",
+    );
     await evaluate(
       client,
       sessionId,

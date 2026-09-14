@@ -208,6 +208,9 @@ function Home() {
   const [richEditorType, setRichEditorType] = useState<GenerationType>();
   const [richEditorDirtyType, setRichEditorDirtyType] =
     useState<GenerationType>();
+  const [generationLastSavedAt, setGenerationLastSavedAt] = useState<
+    Record<string, string>
+  >({});
   const handleRichEditorDirtyChange = useCallback(
     (isDirty: boolean) => {
       setRichEditorDirtyType((current) => {
@@ -2010,6 +2013,10 @@ function Home() {
         setGenerations((current) =>
           current.map((item) => (item.id === saved.id ? saved : item)),
         );
+        setGenerationLastSavedAt((current) => ({
+          ...current,
+          [saved.id]: new Date().toISOString(),
+        }));
         setGeneratedDrafts((current) => ({
           ...current,
           [type]: saved.content,
@@ -2025,6 +2032,12 @@ function Home() {
       await retry.retry();
       return true;
     } catch (caught) {
+      setGenerationLastSavedAt((current) => {
+        if (!(record.id in current)) return current;
+        const next = { ...current };
+        delete next[record.id];
+        return next;
+      });
       if (caught instanceof LibraryRecordConflictError) {
         const currentRecord = caught.currentRecord;
         if (
@@ -3383,10 +3396,26 @@ function Home() {
                       : 'Letter, written for the role'
                   }
                   content={generatedDrafts[richEditorType]}
+                  lastSavedAt={
+                    generationLastSavedAt[
+                      generationRecord(richEditorType)?.id ?? ''
+                    ]
+                  }
                   conflict={generationConflicts[richEditorType]}
                   onSave={(content) => saveGeneratedEdit(richEditorType, content)}
                   onDirtyChange={handleRichEditorDirtyChange}
-                  onUseNewer={() => useNewerGeneratedDraft(richEditorType)}
+                  onUseNewer={() => {
+                    const record = generationRecord(richEditorType);
+                    if (record) {
+                      setGenerationLastSavedAt((current) => {
+                        if (!(record.id in current)) return current;
+                        const next = { ...current };
+                        delete next[record.id];
+                        return next;
+                      });
+                    }
+                    useNewerGeneratedDraft(richEditorType);
+                  }}
                   onClose={() => {
                     setRichEditorType(undefined);
                     setRichEditorDirtyType(undefined);

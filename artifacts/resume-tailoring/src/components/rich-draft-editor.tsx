@@ -28,6 +28,7 @@ type RichDraftEditorProps = {
   type: GenerationType;
   title: string;
   content: string;
+  lastSavedAt?: string;
   conflict?: Generation;
   onSave: (content: string) => Promise<boolean>;
   onDirtyChange?: (isDirty: boolean) => void;
@@ -197,6 +198,7 @@ export function RichDraftEditor({
   type,
   title,
   content,
+  lastSavedAt: initialLastSavedAt,
   conflict,
   onSave,
   onDirtyChange,
@@ -208,6 +210,7 @@ export function RichDraftEditor({
   const [currentHtml, setCurrentHtml] = useState(initialHtml);
   const [closePromptOpen, setClosePromptOpen] = useState(false);
   const [saveStatus, setSaveStatus] = useState<SaveStatus>('saved');
+  const [lastSavedAt, setLastSavedAt] = useState(initialLastSavedAt);
   const currentHtmlRef = useRef(initialHtml);
   const savedHtmlRef = useRef(initialHtml);
   const saveTimerRef = useRef<number | null>(null);
@@ -264,6 +267,10 @@ export function RichDraftEditor({
     editor?.commands.focus('start');
   }, [editor]);
 
+  useEffect(() => {
+    setLastSavedAt(initialLastSavedAt);
+  }, [initialLastSavedAt]);
+
   const saveLatest = useCallback(
     async (closeAfter = false): Promise<boolean> => {
       if (saveTimerRef.current !== null) {
@@ -296,10 +303,12 @@ export function RichDraftEditor({
         try {
           const didSave = await onSave(serializeRichDocument(nextHtml));
           if (!didSave) {
+            setLastSavedAt(undefined);
             setSaveStatus('failed');
             return false;
           }
 
+          setLastSavedAt(new Date().toISOString());
           savedHtmlRef.current = nextHtml;
           setSavedHtml(nextHtml);
           const stillCurrent =
@@ -312,6 +321,7 @@ export function RichDraftEditor({
           }
           return true;
         } catch {
+          setLastSavedAt(undefined);
           setSaveStatus('failed');
           return false;
         }
@@ -426,6 +436,7 @@ export function RichDraftEditor({
     savedHtmlRef.current = newerHtml;
     setSavedHtml(newerHtml);
     setCurrentHtml(newerHtml);
+    setLastSavedAt(undefined);
     setSaveStatus('saved');
     setClosePromptOpen(false);
     onUseNewer?.();
@@ -451,18 +462,27 @@ export function RichDraftEditor({
         : saveStatus === 'pending'
           ? 'Changes pending'
           : 'Saved';
+  const formattedLastSavedAt = (() => {
+    if (!lastSavedAt) return 'Last saved: unavailable';
+    const timestamp = new Date(lastSavedAt);
+    if (Number.isNaN(timestamp.getTime())) return 'Last saved: unavailable';
+    return `Last saved ${timestamp.toLocaleTimeString([], {
+      hour: 'numeric',
+      minute: '2-digit',
+    })}`;
+  })();
 
   return (
     <div
       className="fixed inset-0 z-[70] flex h-[100dvh] w-screen flex-col bg-background text-foreground"
       data-testid={`rich-editor-${type}`}
     >
-      <header className="flex shrink-0 items-center justify-between gap-4 border-b border-border bg-card px-4 py-3 sm:px-7">
-        <div className="min-w-0">
+      <header className="flex shrink-0 flex-wrap items-center justify-between gap-x-4 gap-y-2 border-b border-border bg-card px-4 py-3 sm:px-7">
+        <div className="min-w-0 flex-1">
           <p className="label-caps">Rich editor</p>
           <h2 className="truncate font-serif text-xl font-semibold sm:text-2xl">{title}</h2>
         </div>
-        <div className="flex shrink-0 items-center gap-2">
+        <div className="flex min-w-0 max-w-full flex-wrap items-center justify-end gap-2">
           <span
             className={`rounded-full px-2 py-1 text-[10px] font-bold uppercase tracking-[0.12em] ${
               saveStatus === 'failed'
@@ -475,6 +495,13 @@ export function RichDraftEditor({
             aria-live="polite"
           >
             {statusLabel}
+          </span>
+          <span
+            className="text-right text-[11px] font-semibold text-muted-foreground"
+            data-testid={`rich-editor-last-saved-${type}`}
+            aria-label={formattedLastSavedAt}
+          >
+            {formattedLastSavedAt}
           </span>
           <button type="button" onClick={requestClose} aria-label="Close editor" title="Close editor" data-testid={`button-close-rich-editor-${type}`} className="inline-flex h-10 w-10 items-center justify-center rounded-lg border border-border text-muted-foreground transition hover:bg-secondary hover:text-foreground">
             <X className="h-5 w-5" />
