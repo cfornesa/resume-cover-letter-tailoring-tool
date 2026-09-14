@@ -1,7 +1,10 @@
 import type { GenerationType } from '@workspace/api-zod';
 import {
+  richDocumentToBlocks,
   richDocumentToMarkdown,
   richDocumentToPlainText,
+  type RichDocumentBlock,
+  type RichTextRun,
 } from '@/lib/rich-document';
 
 export type ExportFormat = 'markdown' | 'pdf' | 'docx';
@@ -250,7 +253,230 @@ function pdfSafeText(value: string): string {
   }).join('');
 }
 
+type PdfLine = {
+  runs: RichTextRun[];
+  size: number;
+  indent: number;
+  height: number;
+};
+
+function appendPdfRun(runs: RichTextRun[], run: RichTextRun): void {
+  if (!run.text) return;
+  const previous = runs[runs.length - 1];
+  if (
+    previous &&
+    previous.bold === run.bold &&
+    previous.italic === run.italic &&
+    previous.strike === run.strike &&
+    previous.href === run.href
+  ) {
+    previous.text += run.text;
+  } else {
+    runs.push({ ...run });
+  }
+}
+
+function wrapRichRuns(runs: RichTextRun[], maxCharacters: number): RichTextRun[][] {
+  const lines: RichTextRun[][] = [[]];
+  let length = 0;
+  const newLine = () => {
+    if (lines[lines.length - 1].length) {
+      lines.push([]);
+      length = 0;
+    }
+  };
+
+  for (const run of runs) {
+    const segments = run.text.split('\n');
+    for (const [segmentIndex, segment] of segments.entries()) {
+      if (segment) {
+        for (const token of segment.match(/\s+|\S+/g) ?? []) {
+          if (/^\s+$/.test(token) && length === 0) continue;
+          if (length && length + token.length > maxCharacters) {
+            newLine();
+            if (/^\s+$/.test(token)) continue;
+          }
+          let remaining = token;
+          while (remaining.length > maxCharacters) {
+            appendPdfRun(lines[lines.length - 1], {
+              ...run,
+              text: remaining.slice(0, maxCharacters),
+            });
+            remaining = remaining.slice(maxCharacters);
+            length = maxCharacters;
+            newLine();
+          }
+          if (remaining) {
+            appendPdfRun(lines[lines.length - 1], {
+              ...run,
+              text: remaining,
+            });
+            length += remaining.length;
+          }
+        }
+      }
+      if (segmentIndex < segments.length - 1) newLine();
+    }
+  }
+  return lines.length ? lines : [[]];
+}
+
+function richBlockToPdfLines(
+  block: RichDocumentBlock,
+  listIndexes: Map<string, number>,
+): PdfLine[] {
+  const runs = block.text.map((run) => ({ ...run }));
+  const level = block.level ?? 0;
+  let size = 10;
+  let indent = 0;
+  if (block.kind === 'heading') {
+    size = Math.max(11, 18 - ((block.level ?? 1) - 1) * 2);
+    for (const run of runs) run.bold = true;
+  } else if (block.kind === 'blockquote') {
+    indent = 14;
+    for (const run of runs) run.italic = true;
+    runs.unshift({ text: '│ ' });
+  } else if (block.kind === 'list-item') {
+    indent = 16 + level * 14;
+    const key = `${block.ordered ? 'ordered' : 'bullet'}:${level}`;
+    const itemNumber = (listIndexes.get(key) ?? 0) + 1;
+    listIndexes.set(key, itemNumber);
+    runs.unshift({
+      text: block.ordered ? `${itemNumber}. ` : '• ',
+      bold: true,
+    });
+  }
+
+  return wrapRichRuns(runs, Math.max(30, 94 - Math.ceil(indent / 5))).map(
+    (line) => ({
+      runs: line,
+      size,
+      indent,
+      height: size > 12 ? 20 : 14,
+    }),
+  );
+}
+
+function richDocumentToPdfLines(
+  title: string,
+  blocks: RichDocumentBlock[],
+): PdfLine[] {
+  const lines: PdfLine[] = [
+    { runs: [{ text: title, bold: true }], size: 16, indent: 0, height: 22 },
+    { runs: [], size: 10, indent: 0, height: 14 },
+  ];
+  const listIndexes = new Map<string, number>();
+  for (const block of blocks) {
+    lines.push(...richBlockToPdfLines(block, listIndexes));
+  }
+  return lines;
+}
+
+function pdfFont(run: RichTextRun): string {
+  if (run.bold && run.italic) return 'F4';
+  if (run.bold) return 'F2';
+  if (run.italic) return 'F3';
+  return 'F1';
+}
+
+function pdfRunWidth(run: RichTextRun, size: number): number {
+  return Array.from(run.text).length * size * 0.5;
+}
+
+function createRichPdfBlob(title: string, blocks: RichDocumentBlock[]): Blob {
+  const lines = richDocumentToPdfLines(title, blocks);
+  const pages: PdfLine[][] = [];
+  let page: PdfLine[] = [];
+  let pageHeight = 0;
+  for (const line of lines) {
+    if (page.length && pageHeight + line.height > 700) {
+      pages.push(page);
+      page = [];
+      pageHeight = 0;
+    }
+    page.push(line);
+    pageHeight += line.height;
+  }
+  if (page.length) pages.push(page);
+
+  const objects: string[] = [
+    '<< /Type /Catalog /Pages 2 0 R >>',
+    `<< /Type /Pages /Kids [${pages
+      .map((_, index) => `${7 + index * 2} 0 R`)
+      .join(' ')}] /Count ${pages.length} >>`,
+    '<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica /Encoding /WinAnsiEncoding >>',
+    '<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica-Bold /Encoding /WinAnsiEncoding >>',
+    '<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica-Oblique /Encoding /WinAnsiEncoding >>',
+    '<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica-BoldOblique /Encoding /WinAnsiEncoding >>',
+  ];
+  const pageAnnotations: Array<Array<{ x: number; y: number; width: number; size: number; href: string }>> = [];
+  const streams: string[] = [];
+
+  for (const pageLines of pages) {
+    let y = 756;
+    const annotations: Array<{
+      x: number;
+      y: number;
+      width: number;
+      size: number;
+      href: string;
+    }> = [];
+    const stream = ['BT'];
+    for (const line of pageLines) {
+      let x = 54 + line.indent;
+      for (const run of line.runs) {
+        const visibleText = pdfSafeText(run.text);
+        if (!visibleText) continue;
+        stream.push(
+          `${pdfFont(run)} ${line.size} Tf 1 0 0 1 ${x.toFixed(1)} ${y.toFixed(1)} Tm (${visibleText}) Tj`,
+        );
+        const width = pdfRunWidth(run, line.size);
+        if (run.href) {
+          annotations.push({
+            x,
+            y: y - 3,
+            width,
+            size: line.size,
+            href: run.href,
+          });
+        }
+        x += width;
+      }
+      y -= line.height;
+    }
+    stream.push('ET');
+    streams.push(stream.join('\n'));
+    pageAnnotations.push(annotations);
+  }
+
+  const annotationStart = 7 + pages.length * 2;
+  for (const [pageIndex, annotations] of pageAnnotations.entries()) {
+    const annotationRefs = annotations.map(
+      (_, index) => `${annotationStart + pageAnnotations
+        .slice(0, pageIndex)
+        .reduce((sum, pageItems) => sum + pageItems.length, 0) + index} 0 R`,
+    );
+    objects.push(
+      `<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Resources << /Font << /F1 3 0 R /F2 4 0 R /F3 5 0 R /F4 6 0 R >> >> /Contents ${
+        8 + pageIndex * 2
+      } 0 R${annotationRefs.length ? ` /Annots [${annotationRefs.join(' ')}]` : ''} >>`,
+      `<< /Length ${new TextEncoder().encode(streams[pageIndex]).length} >>\nstream\n${streams[pageIndex]}\nendstream`,
+    );
+  }
+  for (const annotations of pageAnnotations) {
+    for (const annotation of annotations) {
+      objects.push(
+        `<< /Type /Annot /Subtype /Link /Rect [${annotation.x.toFixed(1)} ${annotation.y.toFixed(1)} ${(annotation.x + annotation.width).toFixed(1)} ${(annotation.y + annotation.size + 2).toFixed(1)}] /Border [0 0 1] /A << /S /URI /URI (${pdfSafeText(annotation.href)}) >> >>`,
+      );
+    }
+  }
+  return serializePdfObjects(objects);
+}
+
 function createPdfBlob(title: string, content: string): Blob {
+  const richBlocks = richDocumentToBlocks(content);
+  if (richBlocks) return createRichPdfBlob(title, richBlocks);
+
   const sourceLines = [
     title,
     '',
@@ -292,10 +518,12 @@ function createPdfBlob(title: string, content: string): Blob {
     );
   }
 
+  return serializePdfObjects(objects);
+}
+
+function serializePdfObjects(objects: string[]): Blob {
   const encoder = new TextEncoder();
-  const chunks: Uint8Array[] = [
-    encoder.encode('%PDF-1.4\n%\xE2\xE3\xCF\xD3\n'),
-  ];
+  const chunks: Uint8Array[] = [encoder.encode('%PDF-1.4\n%\xE2\xE3\xCF\xD3\n')];
   const offsets: number[] = [0];
   let offset = chunks[0].length;
   objects.forEach((object, index) => {
@@ -336,17 +564,94 @@ function wordParagraph(value: string): string {
   )}</w:t></w:r></w:p>`;
 }
 
-function createDocxBlob(title: string, content: string): Blob {
-  const paragraphs = normalizeDocumentText(richDocumentToPlainText(content))
+function wordRunProperties(run: RichTextRun): string {
+  const properties = [
+    run.bold ? '<w:b/>' : '',
+    run.italic ? '<w:i/>' : '',
+    run.strike ? '<w:strike/>' : '',
+    run.href ? '<w:color w:val="0563C1"/><w:u w:val="single"/>' : '',
+  ].join('');
+  return properties ? `<w:rPr>${properties}</w:rPr>` : '';
+}
+
+function wordRun(run: RichTextRun): string {
+  const text = run.text
     .split('\n')
-    .map((line) => wordParagraph(line))
+    .map((part, index) => {
+      const preserve = /^\s|\s$/.test(part);
+      return `${index ? '<w:br/>' : ''}${part ? `<w:t${preserve ? ' xml:space="preserve"' : ''}>${xmlEscape(part)}</w:t>` : ''}`;
+    })
     .join('');
+  return `<w:r>${wordRunProperties(run)}${text || '<w:t></w:t>'}</w:r>`;
+}
+
+function wordRichRun(run: RichTextRun, links: Map<string, string>): string {
+  const rendered = wordRun(run);
+  if (!run.href) return rendered;
+  if (!links.has(run.href)) links.set(run.href, `rId${links.size + 2}`);
+  return `<w:hyperlink r:id="${links.get(run.href)}">${rendered}</w:hyperlink>`;
+}
+
+function wordRichParagraph(
+  block: RichDocumentBlock,
+  links: Map<string, string>,
+): string {
+  const properties: string[] = [];
+  if (block.kind === 'heading') {
+    properties.push(`<w:pStyle w:val="Heading${block.level ?? 1}"/>`);
+  }
+  if (block.kind === 'list-item') {
+    properties.push(
+      `<w:numPr><w:ilvl w:val="${block.level ?? 0}"/><w:numId w:val="${block.ordered ? 2 : 1}"/></w:numPr>`,
+    );
+  }
+  if (block.kind === 'blockquote') {
+    properties.push(
+      '<w:ind w:left="720"/><w:pBdr><w:left w:val="single" w:sz="8" w:space="8" w:color="B7C9D6"/></w:pBdr>',
+    );
+  }
+  const paragraphProperties = properties.length
+    ? `<w:pPr>${properties.join('')}</w:pPr>`
+    : '';
+  const runs = block.text.map((run) => wordRichRun(run, links)).join('');
+  return `<w:p>${paragraphProperties}${runs || '<w:r><w:t></w:t></w:r>'}</w:p>`;
+}
+
+function createDocxBlob(title: string, content: string): Blob {
+  const richBlocks = richDocumentToBlocks(content);
+  const links = new Map<string, string>();
+  const paragraphs = richBlocks
+    ? richBlocks.map((block) => wordRichParagraph(block, links)).join('')
+    : normalizeDocumentText(richDocumentToPlainText(content))
+        .split('\n')
+        .map((line) => wordParagraph(line))
+        .join('');
+  const documentNamespace =
+    'xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"' +
+    (richBlocks
+      ? ' xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"'
+      : '');
   const documentXml = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
-<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:body><w:p><w:pPr><w:pStyle w:val="Title"/></w:pPr><w:r><w:t>${xmlEscape(title)}</w:t></w:r></w:p>${paragraphs}<w:sectPr><w:pgSz w:w="12240" w:h="15840"/><w:pgMar w:top="1440" w:right="1440" w:bottom="1440" w:left="1440"/></w:sectPr></w:body></w:document>`;
+<w:document ${documentNamespace}><w:body><w:p><w:pPr><w:pStyle w:val="Title"/></w:pPr><w:r><w:t>${xmlEscape(title)}</w:t></w:r></w:p>${paragraphs}<w:sectPr><w:pgSz w:w="12240" w:h="15840"/><w:pgMar w:top="1440" w:right="1440" w:bottom="1440" w:left="1440"/></w:sectPr></w:body></w:document>`;
+  const relationships = [
+    '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>',
+    '<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">',
+    ...(richBlocks
+      ? [
+          '<Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/numbering" Target="numbering.xml"/>',
+        ]
+      : []),
+    ...Array.from(
+      links,
+      ([href, id]) =>
+        `<Relationship Id="${id}" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/hyperlink" Target="${xmlEscape(href)}" TargetMode="External"/>`,
+    ),
+    '</Relationships>',
+  ].join('');
   const files: ZipFile[] = [
     {
       name: '[Content_Types].xml',
-      data: `<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/><Override PartName="/word/document.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml"/><Override PartName="/word/styles.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.styles+xml"/></Types>`,
+      data: `<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/><Override PartName="/word/document.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml"/><Override PartName="/word/styles.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.styles+xml"/>${richBlocks ? '<Override PartName="/word/numbering.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.numbering+xml"/>' : ''}</Types>`,
     },
     {
       name: '_rels/.rels',
@@ -358,12 +663,22 @@ function createDocxBlob(title: string, content: string): Blob {
     },
     {
       name: 'word/_rels/document.xml.rels',
-      data: `<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"></Relationships>`,
+      data: richBlocks
+        ? relationships
+        : '<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"></Relationships>',
     },
     {
       name: 'word/styles.xml',
       data: `<?xml version="1.0" encoding="UTF-8" standalone="yes"?><w:styles xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:style w:type="paragraph" w:styleId="Title"><w:name w:val="Title"/><w:basedOn w:val="Normal"/><w:next w:val="Normal"/><w:uiPriority w:val="10"/><w:qFormat/><w:pPr><w:jc w:val="center"/></w:pPr><w:rPr><w:b/><w:sz w:val="32"/></w:rPr></w:style></w:styles>`,
     },
+    ...(richBlocks
+      ? [
+          {
+            name: 'word/numbering.xml',
+            data: `<?xml version="1.0" encoding="UTF-8" standalone="yes"?><w:numbering xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:abstractNum w:abstractNumId="0"><w:lvl w:ilvl="0"><w:numFmt w:val="bullet"/><w:lvlText w:val="•"/><w:pPr><w:ind w:left="720" w:hanging="360"/></w:pPr></w:lvl></w:abstractNum><w:abstractNum w:abstractNumId="1"><w:lvl w:ilvl="0"><w:numFmt w:val="decimal"/><w:lvlText w:val="%1."/><w:pPr><w:ind w:left="720" w:hanging="360"/></w:pPr></w:lvl></w:abstractNum><w:num w:numId="1"><w:abstractNumId w:val="0"/></w:num><w:num w:numId="2"><w:abstractNumId w:val="1"/></w:num></w:numbering>`,
+          },
+        ]
+      : []),
   ];
   return new Blob([toArrayBuffer(createZip(files))], {
     type: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document',

@@ -8,6 +8,7 @@ import {
   sanitizeFilename,
   serializeMarkdown,
 } from './export';
+import { serializeRichDocument } from './rich-document';
 
 test('sanitizes unsafe names deterministically', () => {
   assert.equal(
@@ -80,6 +81,47 @@ test('creates a DOCX zip with escaped long-document content', async () => {
   assert.ok(text.includes('word/document.xml'));
   assert.ok(text.includes('Hello &amp; welcome'));
   assert.ok(text.includes('A &lt;strong&gt;fit&lt;/strong&gt;'));
+});
+
+test('keeps rich formatting in PDF downloads for resumes and cover letters', async () => {
+  const content = serializeRichDocument(
+    '<h2>Experience</h2><p><strong>Built</strong> <em>reliable</em> products with <a href="https://example.com">measurable results</a>.</p><ul><li>Improved delivery</li></ul><ol><li>Reduced incidents</li></ol>',
+  );
+
+  for (const type of ['resume', 'coverLetter'] as const) {
+    const file = createExportFile(type, 'pdf', content);
+    const text = new TextDecoder().decode(await file.blob.arrayBuffer());
+
+    assert.equal(file.filename, type === 'resume' ? 'tailored-resume.pdf' : 'cover-letter.pdf');
+    assert.ok(text.includes('/Helvetica-Bold'));
+    assert.ok(text.includes('/Helvetica-Oblique'));
+    assert.ok(text.includes('/Helvetica-BoldOblique'));
+    assert.ok(text.includes('\\225 '));
+    assert.ok(text.includes('Improved delivery'));
+    assert.ok(text.includes('1. '));
+    assert.ok(text.includes('Reduced incidents'));
+    assert.ok(text.includes('/URI (https://example.com)'));
+  }
+});
+
+test('keeps rich formatting in DOCX downloads for resumes and cover letters', async () => {
+  const content = serializeRichDocument(
+    '<h2>Experience</h2><p><strong>Built</strong> <em>reliable</em> products with <a href="https://example.com">measurable results</a>.</p><ul><li>Improved delivery</li></ul><ol><li>Reduced incidents</li></ol>',
+  );
+
+  for (const type of ['resume', 'coverLetter'] as const) {
+    const file = createExportFile(type, 'docx', content);
+    const text = new TextDecoder().decode(await file.blob.arrayBuffer());
+
+    assert.equal(file.filename, type === 'resume' ? 'tailored-resume.docx' : 'cover-letter.docx');
+    assert.ok(text.includes('word/numbering.xml'));
+    assert.ok(text.includes('<w:pStyle w:val="Heading2"/>'));
+    assert.ok(text.includes('<w:b/>'));
+    assert.ok(text.includes('<w:i/>'));
+    assert.ok(text.includes('<w:numPr>'));
+    assert.ok(text.includes('<w:hyperlink r:id="rId2">'));
+    assert.ok(text.includes('Target="https://example.com"'));
+  }
 });
 
 test('downloadBlob fails explicitly outside a browser', async () => {

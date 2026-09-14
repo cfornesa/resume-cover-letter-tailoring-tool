@@ -1,5 +1,21 @@
 export const RICH_DOCUMENT_PREFIX = '<!-- draftline-rich-document:v1 -->';
 
+export type RichTextRun = {
+  text: string;
+  bold?: boolean;
+  italic?: boolean;
+  strike?: boolean;
+  href?: string;
+};
+
+export type RichDocumentBlock =
+  | {
+      kind: 'paragraph' | 'heading' | 'blockquote' | 'list-item';
+      level?: number;
+      ordered?: boolean;
+      text: RichTextRun[];
+    };
+
 function escapeHtml(value: string): string {
   return value
     .replace(/&/g, '&amp;')
@@ -30,6 +46,172 @@ export function serializeRichDocument(html: string): string {
 function storedHtml(value: string): string | undefined {
   if (!isRichDocument(value)) return undefined;
   return value.trimStart().slice(RICH_DOCUMENT_PREFIX.length).trim();
+}
+
+type HtmlNode = {
+  tag: string;
+  attributes: Record<string, string>;
+  children: Array<HtmlNode | string>;
+};
+
+function parseHtml(value: string): HtmlNode {
+  const root: HtmlNode = { tag: 'root', attributes: {}, children: [] };
+  const stack = [root];
+  const tokenPattern = /<!--[\s\S]*?-->|<[^>]*>|[^<]+/g;
+
+  for (const token of value.match(tokenPattern) ?? []) {
+    if (token.startsWith('<!--')) continue;
+    if (!token.startsWith('<')) {
+      stack[stack.length - 1].children.push(decodeHtml(token));
+      continue;
+    }
+    if (/^<\//.test(token)) {
+      if (stack.length > 1) stack.pop();
+      continue;
+    }
+    const match = token.match(/^<\s*([a-z0-9]+)([^>]*)>/i);
+    if (!match) continue;
+    const tag = match[1].toLowerCase();
+    const attributes: Record<string, string> = {};
+    for (const attribute of match[2].matchAll(
+      /([a-z0-9:-]+)\s*=\s*(['"])(.*?)\2/gi,
+    )) {
+      attributes[attribute[1].toLowerCase()] = decodeHtml(attribute[3]);
+    }
+    const node: HtmlNode = { tag, attributes, children: [] };
+    stack[stack.length - 1].children.push(node);
+    if (!/^(?:br|hr|img|input|meta|link)$/i.test(tag) && !/\/\s*>$/.test(token)) {
+      stack.push(node);
+    }
+  }
+  return root;
+}
+
+function safeHref(value: string | undefined): string | undefined {
+  return value && /^(?:https?:\/\/|mailto:)/i.test(value) ? value : undefined;
+}
+
+function inlineRuns(
+  children: Array<HtmlNode | string>,
+  marks: Omit<RichTextRun, 'text'> = {},
+): RichTextRun[] {
+  const runs: RichTextRun[] = [];
+  const append = (run: RichTextRun) => {
+    if (!run.text) return;
+    const previous = runs[runs.length - 1];
+    if (
+      previous &&
+      previous.bold === run.bold &&
+      previous.italic === run.italic &&
+      previous.strike === run.strike &&
+      previous.href === run.href
+    ) {
+      previous.text += run.text;
+    } else {
+      runs.push(run);
+    }
+  };
+
+  for (const child of children) {
+    if (typeof child === 'string') {
+      append({ ...marks, text: child.replace(/\s+/g, ' ') });
+      continue;
+    }
+    if (child.tag === 'br') {
+      append({ ...marks, text: '\n' });
+      continue;
+    }
+    const nextMarks = { ...marks };
+    if (/^(?:strong|b)$/i.test(child.tag)) nextMarks.bold = true;
+    if (/^(?:em|i)$/i.test(child.tag)) nextMarks.italic = true;
+    if (/^(?:s|strike|del)$/i.test(child.tag)) nextMarks.strike = true;
+    if (child.tag === 'a') nextMarks.href = safeHref(child.attributes.href);
+    for (const run of inlineRuns(child.children, nextMarks)) append(run);
+  }
+  return runs;
+}
+
+function inlineChildren(node: HtmlNode): Array<HtmlNode | string> {
+  return node.children.filter(
+    (child) =>
+      typeof child === 'string' ||
+      !/^(?:ul|ol)$/i.test(child.tag),
+  );
+}
+
+function listBlocks(
+  node: HtmlNode,
+  ordered: boolean,
+  level: number,
+): RichDocumentBlock[] {
+  const blocks: RichDocumentBlock[] = [];
+  for (const child of node.children) {
+    if (typeof child === 'string' || child.tag !== 'li') continue;
+    const inline = inlineChildren(child);
+    blocks.push({
+      kind: 'list-item',
+      ordered,
+      level,
+      text: inlineRuns(inline),
+    });
+    for (const nested of child.children) {
+      if (typeof nested !== 'string' && /^(?:ul|ol)$/i.test(nested.tag)) {
+        blocks.push(...listBlocks(nested, nested.tag === 'ol', level + 1));
+      }
+    }
+  }
+  return blocks;
+}
+
+function blockNodes(
+  nodes: Array<HtmlNode | string>,
+  blocks: RichDocumentBlock[],
+): void {
+  for (const node of nodes) {
+    if (typeof node === 'string') {
+      if (node.trim()) blocks.push({ kind: 'paragraph', text: inlineRuns([node]) });
+      continue;
+    }
+    if (/^h[1-6]$/i.test(node.tag)) {
+      blocks.push({
+        kind: 'heading',
+        level: Number(node.tag.slice(1)),
+        text: inlineRuns(node.children),
+      });
+    } else if (/^p$/i.test(node.tag)) {
+      blocks.push({ kind: 'paragraph', text: inlineRuns(node.children) });
+    } else if (/^blockquote$/i.test(node.tag)) {
+      const nested: RichDocumentBlock[] = [];
+      blockNodes(node.children, nested);
+      if (nested.length) {
+        blocks.push(
+          ...nested.map((block) => ({
+            ...block,
+            kind: 'blockquote' as const,
+          })),
+        );
+      } else {
+        blocks.push({ kind: 'blockquote', text: inlineRuns(node.children) });
+      }
+    } else if (/^(?:ul|ol)$/i.test(node.tag)) {
+      blocks.push(...listBlocks(node, node.tag === 'ol', 0));
+    } else if (/^(?:div|section|article)$/i.test(node.tag)) {
+      blockNodes(node.children, blocks);
+    } else if (node.tag !== 'br') {
+      const text = inlineRuns(node.children);
+      if (text.length) blocks.push({ kind: 'paragraph', text });
+    }
+  }
+}
+
+export function richDocumentToBlocks(
+  value: string,
+): RichDocumentBlock[] | undefined {
+  const html = storedHtml(value);
+  if (!html) return undefined;
+  const blocks: RichDocumentBlock[] = [];
+  blockNodes(parseHtml(html).children, blocks);
+  return blocks;
 }
 
 export function plainTextToEditorHtml(value: string): string {
