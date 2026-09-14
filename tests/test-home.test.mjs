@@ -19142,19 +19142,28 @@ test("keeps remote provider credentials out of browser surfaces across refresh, 
   const browserProfile = await mkdtemp(
     join(tmpdir(), "remote-provider-credential-browser-"),
   );
+  const secondBrowserProfile = await mkdtemp(
+    join(tmpdir(), "remote-provider-credential-second-browser-"),
+  );
   let browser;
+  let secondBrowser;
   let client;
+  let secondClient;
   let sessionId;
+  let secondSessionId;
   const firstApiKey = "browser-credential-primary-562";
   const rotatedApiKey = "browser-credential-rotated-562";
+  const secondApiKey = "browser-credential-secondary-562";
+  const secondRotatedApiKey = "browser-credential-secondary-rotated-562";
   const profileName = "Mounted credential smoke profile";
+  const secondProfileName = "Mounted secondary credential smoke profile";
   const revealFailureFlag = "draftline-test-fail-next-provider-reveal";
   const consoleMessages = [];
 
-  const readCredentialExposure = () =>
+  const readCredentialExposure = (browserClient = client, browserSessionId = sessionId) =>
     evaluate(
-      client,
-      sessionId,
+      browserClient,
+      browserSessionId,
       `(() => ({
         url: location.href,
         referrer: document.referrer,
@@ -19170,8 +19179,12 @@ test("keeps remote provider credentials out of browser surfaces across refresh, 
       }))()`,
     );
 
-  const assertCredentialIsPrivate = async (label) => {
-    const exposure = await readCredentialExposure();
+  const assertCredentialIsPrivate = async (
+    label,
+    browserClient = client,
+    browserSessionId = sessionId,
+  ) => {
+    const exposure = await readCredentialExposure(browserClient, browserSessionId);
     const navigation = [
       exposure.url,
       exposure.referrer,
@@ -19185,13 +19198,133 @@ test("keeps remote provider credentials out of browser surfaces across refresh, 
     ].join("\n");
     assert.doesNotMatch(
       navigation,
-      new RegExp(`${firstApiKey}|${rotatedApiKey}`),
+      new RegExp(
+        `${firstApiKey}|${rotatedApiKey}|${secondApiKey}|${secondRotatedApiKey}`,
+      ),
       `${label}: provider keys must stay out of navigation state`,
     );
     assert.doesNotMatch(
       browserContent,
-      new RegExp(`${firstApiKey}|${rotatedApiKey}`),
+      new RegExp(
+        `${firstApiKey}|${rotatedApiKey}|${secondApiKey}|${secondRotatedApiKey}`,
+      ),
       `${label}: provider keys must stay out of browser storage and rendered content`,
+    );
+  };
+
+  const readClientIdentity = (browserClient, browserSessionId) =>
+    evaluate(
+      browserClient,
+      browserSessionId,
+      `localStorage.getItem("draftline-provider-client-id")`,
+    );
+
+  const profileIdFromSettings = (browserClient, browserSessionId) =>
+    evaluate(
+      browserClient,
+      browserSessionId,
+      `document
+        .querySelector('[data-testid^="button-select-provider-profile-"]')
+        ?.getAttribute("data-testid")
+        ?.replace("button-select-provider-profile-", "") ?? null`,
+    );
+
+  const assertCrossOwnerAttemptsAreDenied = async (
+    browserClient,
+    browserSessionId,
+    credentialId,
+    expectedOwnCredentialId,
+  ) => {
+    const responses = await evaluate(
+      browserClient,
+      browserSessionId,
+      `Promise.all([
+        fetch("/api/provider-credentials", {
+          headers: {
+            "X-Draftline-Client-Id":
+              localStorage.getItem("draftline-provider-client-id") ?? "",
+          },
+        }).then(async (response) => ({
+          operation: "list",
+          status: response.status,
+          body: await response.text(),
+        })),
+        fetch("/api/provider-credentials/${encodeURIComponent(credentialId)}/reveal", {
+          method: "POST",
+          headers: {
+            "Content-Type": "application/json",
+            "X-Draftline-Client-Id":
+              localStorage.getItem("draftline-provider-client-id") ?? "",
+          },
+          body: "{}",
+        }).then(async (response) => ({
+          operation: "reveal",
+          status: response.status,
+          body: await response.text(),
+        })),
+        fetch("/api/provider-credentials/${encodeURIComponent(credentialId)}", {
+          method: "PATCH",
+          headers: {
+            "Content-Type": "application/json",
+            "X-Draftline-Client-Id":
+              localStorage.getItem("draftline-provider-client-id") ?? "",
+          },
+          body: JSON.stringify({
+            apiKey: ${JSON.stringify(secondRotatedApiKey)},
+          }),
+        }).then(async (response) => ({
+          operation: "rotate",
+          status: response.status,
+          body: await response.text(),
+        })),
+        fetch("/api/provider-credentials/${encodeURIComponent(credentialId)}", {
+          method: "DELETE",
+          headers: {
+            "X-Draftline-Client-Id":
+              localStorage.getItem("draftline-provider-client-id") ?? "",
+          },
+        }).then(async (response) => ({
+          operation: "delete",
+          status: response.status,
+          body: await response.text(),
+        })),
+      ])`,
+    );
+    assert.deepEqual(
+      responses.map(({ operation, status }) => [operation, status]),
+      [
+        ["list", 200],
+        ["reveal", 404],
+        ["rotate", 404],
+        ["delete", 404],
+      ],
+      "a browser owner must not access another browser owner's provider credential",
+    );
+    const listedCredentials = JSON.parse(responses[0].body);
+    assert.equal(
+      listedCredentials.some(({ id }) => id === credentialId),
+      false,
+      "the second browser must not list the first browser's provider credential",
+    );
+    if (expectedOwnCredentialId) {
+      assert.deepEqual(
+        listedCredentials.map(({ id }) => id),
+        [expectedOwnCredentialId],
+        "the second browser list must contain only its own provider credential",
+      );
+    } else {
+      assert.deepEqual(
+        listedCredentials,
+        [],
+        "the second browser must start with no provider credentials",
+      );
+    }
+    assert.doesNotMatch(
+      responses.map(({ body }) => body).join("\n"),
+      new RegExp(
+        `${firstApiKey}|${rotatedApiKey}|${secondApiKey}|${secondRotatedApiKey}`,
+      ),
+      "cross-owner credential responses must not expose provider keys",
     );
   };
 
@@ -19219,19 +19352,22 @@ test("keeps remote provider credentials out of browser surfaces across refresh, 
         };
       })()`,
     ));
-    client.listeners.set(
-      "Runtime.consoleAPICalled",
-      new Set([
-        (message) => {
-          if (message.sessionId !== sessionId) return;
-          consoleMessages.push(
-            (message.params.args ?? [])
-              .map((argument) => argument.value ?? argument.description ?? "")
-              .join(" "),
-          );
-        },
-      ]),
-    );
+    const captureConsoleMessages = (browserClient, browserSessionId) => {
+      browserClient.listeners.set(
+        "Runtime.consoleAPICalled",
+        new Set([
+          (message) => {
+            if (message.sessionId !== browserSessionId) return;
+            consoleMessages.push(
+              (message.params.args ?? [])
+                .map((argument) => argument.value ?? argument.description ?? "")
+                .join(" "),
+            );
+          },
+        ]),
+      );
+    };
+    captureConsoleMessages(client, sessionId);
 
     await seedSourceRecords(client, sessionId);
     await reloadPage(client, sessionId);
@@ -19259,6 +19395,54 @@ test("keeps remote provider credentials out of browser surfaces across refresh, 
       "Provider settings saved and encrypted in the database.",
     );
     await assertCredentialIsPrivate("after create");
+    const firstCredentialId = await profileIdFromSettings(client, sessionId);
+    assert.match(
+      firstCredentialId ?? "",
+      /^[a-f0-9]{32}$/,
+      "the first browser must receive a saved provider credential id",
+    );
+
+    ({
+      browser: secondBrowser,
+      client: secondClient,
+      sessionId: secondSessionId,
+    } = await launchBrowser(appUrl, secondBrowserProfile));
+    captureConsoleMessages(secondClient, secondSessionId);
+    const firstClientId = await readClientIdentity(client, sessionId);
+    const secondClientId = await readClientIdentity(secondClient, secondSessionId);
+    assert.match(
+      firstClientId ?? "",
+      /^[A-Za-z0-9][A-Za-z0-9._:-]{15,127}$/,
+      "the first mounted browser must have a valid provider client identity",
+    );
+    assert.match(
+      secondClientId ?? "",
+      /^[A-Za-z0-9][A-Za-z0-9._:-]{15,127}$/,
+      "the second mounted browser must have a valid provider client identity",
+    );
+    assert.notEqual(
+      firstClientId,
+      secondClientId,
+      "separate browser profiles must use different provider client identities",
+    );
+
+    await waitForTestId(secondClient, secondSessionId, "link-settings");
+    await clickTestId(secondClient, secondSessionId, "link-settings");
+    await waitForTestId(
+      secondClient,
+      secondSessionId,
+      "input-provider-profile-name",
+    );
+    await assertCrossOwnerAttemptsAreDenied(
+      secondClient,
+      secondSessionId,
+      firstCredentialId,
+    );
+    await assertCredentialIsPrivate(
+      "second browser before creating its own profile",
+      secondClient,
+      secondSessionId,
+    );
 
     await evaluate(
       client,
@@ -19327,6 +19511,108 @@ test("keeps remote provider credentials out of browser surfaces across refresh, 
     );
     await assertCredentialIsPrivate("after rotation");
 
+    await setControlValue(
+      secondClient,
+      secondSessionId,
+      "input-provider-profile-name",
+      secondProfileName,
+    );
+    await setControlValue(
+      secondClient,
+      secondSessionId,
+      "input-api-key-v2",
+      secondApiKey,
+    );
+    await setControlValue(
+      secondClient,
+      secondSessionId,
+      "input-base-url",
+      `http://127.0.0.1:${upstreamPort}`,
+    );
+    await setControlValue(
+      secondClient,
+      secondSessionId,
+      "input-model",
+      "fixture-model",
+    );
+    await clickTestId(secondClient, secondSessionId, "button-save-settings");
+    await waitForPageText(
+      secondClient,
+      secondSessionId,
+      "Provider settings saved and encrypted in the database.",
+    );
+    const secondCredentialId = await profileIdFromSettings(
+      secondClient,
+      secondSessionId,
+    );
+    assert.match(
+      secondCredentialId ?? "",
+      /^[a-f0-9]{32}$/,
+      "the second browser must receive its own saved provider credential id",
+    );
+    assert.notEqual(
+      firstCredentialId,
+      secondCredentialId,
+      "separate browser owners must receive separate provider credential ids",
+    );
+    await assertCrossOwnerAttemptsAreDenied(
+      secondClient,
+      secondSessionId,
+      firstCredentialId,
+      secondCredentialId,
+    );
+    await assertCredentialIsPrivate(
+      "second browser after creating its own profile",
+      secondClient,
+      secondSessionId,
+    );
+
+    await clickTestId(secondClient, secondSessionId, "link-back-workspace");
+    await waitForTestId(
+      secondClient,
+      secondSessionId,
+      "button-parse-job-description",
+    );
+    await setTextarea(
+      secondClient,
+      secondSessionId,
+      "textarea-job-description",
+      "Senior data platform engineer building reliable TypeScript and React products.",
+    );
+    await clickTestId(
+      secondClient,
+      secondSessionId,
+      "button-parse-job-description",
+    );
+    await waitForTestId(
+      secondClient,
+      secondSessionId,
+      "parsed-job-description",
+    );
+    await waitForTestIdText(
+      secondClient,
+      secondSessionId,
+      "job-description-feedback",
+      "parsed and saved",
+    );
+    assert.equal(
+      upstreamRequests.at(-1)?.authorization,
+      `Bearer ${secondApiKey}`,
+      "the second browser request must use only its own revealed in-memory credential",
+    );
+    assert.doesNotMatch(
+      upstreamRequests.at(-1)?.body ?? "",
+      new RegExp(
+        `${firstApiKey}|${rotatedApiKey}|${secondApiKey}|${secondRotatedApiKey}`,
+      ),
+      "provider keys must not be copied into the second browser's upstream request body",
+    );
+    await assertCredentialIsPrivate(
+      "second browser after provider request",
+      secondClient,
+      secondSessionId,
+    );
+
     await clickTestId(client, sessionId, "link-back-workspace");
     await waitForTestId(client, sessionId, "button-parse-job-description");
     await setTextarea(
@@ -19346,6 +19632,12 @@ test("keeps remote provider credentials out of browser surfaces across refresh, 
       upstreamRequests.at(-1)?.authorization,
       `Bearer ${rotatedApiKey}`,
       "the next request must use the rotated in-memory credential",
+    );
+    await assertCredentialIsPrivate("first browser after rotation request");
+    await assertCredentialIsPrivate(
+      "second browser after first browser rotation request",
+      secondClient,
+      secondSessionId,
     );
 
     await clickTestId(client, sessionId, "link-settings");
@@ -19383,20 +19675,35 @@ test("keeps remote provider credentials out of browser surfaces across refresh, 
       deleteButton.replace("button-delete-provider-profile-", "button-select-provider-profile-"),
     );
     await assertCredentialIsPrivate("after deletion");
+    await assertCredentialIsPrivate(
+      "second browser after first browser deletion",
+      secondClient,
+      secondSessionId,
+    );
     assert.equal(
       consoleMessages.some((message) =>
-        new RegExp(`${firstApiKey}|${rotatedApiKey}`).test(message),
+        new RegExp(
+          `${firstApiKey}|${rotatedApiKey}|${secondApiKey}|${secondRotatedApiKey}`,
+        ).test(message),
       ),
       false,
       "browser diagnostics must not expose provider keys",
     );
   } finally {
     await client?.close();
+    await secondClient?.close();
     await stopProcess(browser);
+    await stopProcess(secondBrowser);
     await stopProcess(appProcess);
     await stopProcess(apiProcess);
     await new Promise((resolve) => upstreamServer.close(resolve));
     await rm(browserProfile, {
+      recursive: true,
+      force: true,
+      maxRetries: 10,
+      retryDelay: 100,
+    });
+    await rm(secondBrowserProfile, {
       recursive: true,
       force: true,
       maxRetries: 10,

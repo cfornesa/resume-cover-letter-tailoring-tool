@@ -20,3 +20,9 @@ Browser fixtures for provider-backed settings must mirror the encrypted credenti
 **Why:** The settings UI no longer persists provider keys through the legacy local-settings-only flow; a fixture that omits the credential route makes profile save hang or fail before the provider workflow can run.
 
 **How to apply:** Keep credential API request records separate from provider-operation records, assert the current sanitized save feedback, and use only the sanitized provider error message in mocked failure responses.
+
+Mounted ownership fixtures must use separate browser user-data directories for separate provider owners. Direct API probes from a browser must also send that browser's stored client-identity header.
+
+**Why:** Chromium tabs share localStorage and therefore intentionally share the provider owner; omitting the ownership header tests request validation rather than cross-owner isolation.
+
+**How to apply:** Launch a second Chromium profile when testing browser ownership boundaries, assert distinct stored client IDs, and treat the second owner's own records as allowed while rejecting the first owner's credential ID.
