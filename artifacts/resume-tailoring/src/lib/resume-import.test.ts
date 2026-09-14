@@ -5,6 +5,8 @@ import {
   MAX_RESUME_FILE_BYTES,
   ResumeImportError,
 } from "./resume-import";
+import { createExportFile } from "./export";
+import { serializeRichDocument } from "./rich-document";
 
 function file(name: string, contents: Uint8Array, type = "") {
   return {
@@ -40,6 +42,51 @@ function textPdf(text: string): Uint8Array {
   return new TextEncoder().encode(pdf);
 }
 
+function emptyDocx(): Uint8Array {
+  const name = new TextEncoder().encode("word/document.xml");
+  const data = new TextEncoder().encode(
+    '<?xml version="1.0"?><w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:body><w:sectPr/></w:body></w:document>',
+  );
+  let crc = 0xffffffff;
+  for (const byte of data) {
+    crc ^= byte;
+    for (let bit = 0; bit < 8; bit += 1) {
+      crc = (crc >>> 1) ^ (crc & 1 ? 0xedb88320 : 0);
+    }
+  }
+  crc = (crc ^ 0xffffffff) >>> 0;
+  const local = new Uint8Array(30 + name.length + data.length);
+  const localView = new DataView(local.buffer);
+  localView.setUint32(0, 0x04034b50, true);
+  localView.setUint16(4, 20, true);
+  localView.setUint16(26, name.length, true);
+  localView.setUint32(14, crc, true);
+  localView.setUint32(18, data.length, true);
+  localView.setUint32(22, data.length, true);
+  local.set(name, 30);
+  local.set(data, 30 + name.length);
+
+  const central = new Uint8Array(46 + name.length);
+  const centralView = new DataView(central.buffer);
+  centralView.setUint32(0, 0x02014b50, true);
+  centralView.setUint16(4, 20, true);
+  centralView.setUint16(6, 20, true);
+  centralView.setUint16(28, name.length, true);
+  centralView.setUint32(16, crc, true);
+  centralView.setUint32(20, data.length, true);
+  centralView.setUint32(24, data.length, true);
+  central.set(name, 46);
+
+  const end = new Uint8Array(22);
+  const endView = new DataView(end.buffer);
+  endView.setUint32(0, 0x06054b50, true);
+  endView.setUint16(8, 1, true);
+  endView.setUint16(10, 1, true);
+  endView.setUint32(12, central.length, true);
+  endView.setUint32(16, local.length, true);
+  return new Uint8Array([...local, ...central, ...end]);
+}
+
 test("imports and normalizes UTF-8 plain text without sending file bytes elsewhere", async () => {
   const imported = await importResumeFile(
     file(
@@ -64,7 +111,7 @@ test("rejects cancellation, unsupported files, invalid UTF-8, empty files, and o
   );
   await assert.rejects(
     () => importResumeFile(file("resume.docx", new Uint8Array([1, 2, 3]))),
-    /plain-text .txt file/,
+    /could not be read reliably/,
   );
   await assert.rejects(
     () =>
@@ -86,6 +133,7 @@ test("rejects cancellation, unsupported files, invalid UTF-8, empty files, and o
     /too large/,
   );
 });
+
 
 test("rejects malformed and scanned PDFs with actionable messages", async () => {
   await assert.rejects(
@@ -126,4 +174,51 @@ test("imports supported HTML with safe rich content and visible text", async () 
   );
   assert.match(imported.richText ?? "", /draftline-rich-document:v1/);
   assert.doesNotMatch(imported.richText ?? "", /script|alert/);
+});
+
+test("imports editable DOCX with supported formatting, lists, and safe links", async () => {
+  const source = serializeRichDocument(
+    '<h2>Experience</h2><p><strong>Built</strong> <em>reliable</em> products with <a href="https://example.com">measurable results</a>.</p><ul><li>Improved delivery</li></ul><ol><li>Reduced incidents</li></ol>',
+  );
+  const exported = createExportFile("resume", "docx", source);
+  const imported = await importResumeFile({
+    name: "resume.docx",
+    type: exported.mimeType,
+    size: exported.blob.size,
+    arrayBuffer: () => exported.blob.arrayBuffer(),
+  });
+
+  assert.equal(imported.format, "docx");
+  assert.equal(
+    imported.rawText,
+    "Tailored Resume\nExperience\nBuilt reliable products with measurable results (https://example.com).\n- Improved delivery\n- Reduced incidents",
+  );
+  assert.match(imported.richText ?? "", /<h2>Experience<\/h2>/);
+  assert.match(imported.richText ?? "", /<strong>Built<\/strong>/);
+  assert.match(imported.richText ?? "", /<em>reliable<\/em>/);
+  assert.match(imported.richText ?? "", /<a href="https:\/\/example.com">/);
+  assert.match(imported.richText ?? "", /<ul><li>Improved delivery<\/li><\/ul>/);
+  assert.match(imported.richText ?? "", /<ol><li>Reduced incidents<\/li><\/ol>/);
+});
+
+test("rejects malformed and empty DOCX files with a clear limitation", async () => {
+  await assert.rejects(
+    () => importResumeFile(file("resume.docx", new Uint8Array([0x50, 0x4b]))),
+    (error: unknown) =>
+      error instanceof ResumeImportError &&
+      error.code === "unreadable" &&
+      /DOCX could not be read reliably/.test(error.message),
+  );
+
+  await assert.rejects(
+    () =>
+      importResumeFile(
+        file(
+          "empty.docx",
+          emptyDocx(),
+          "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+        ),
+      ),
+    /DOCX has no readable editable text/,
+  );
 });

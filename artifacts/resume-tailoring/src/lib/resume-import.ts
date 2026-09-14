@@ -11,8 +11,10 @@ import {
 
 export const MAX_RESUME_FILE_BYTES = 5 * 1024 * 1024;
 export const MAX_RESUME_PDF_PAGES = 100;
+const MAX_DOCX_ENTRIES = 256;
+const MAX_DOCX_XML_BYTES = 2 * 1024 * 1024;
 
-export type ResumeImportFormat = "text" | "pdf" | "html";
+export type ResumeImportFormat = "text" | "pdf" | "html" | "docx";
 
 export type ResumeImportErrorCode =
   | "cancelled"
@@ -59,6 +61,12 @@ function fileFormat(file: ResumeImportFile): ResumeImportFormat | undefined {
     extension === ".htm"
   )
     return "html";
+  if (
+    file.type ===
+      "application/vnd.openxmlformats-officedocument.wordprocessingml.document" ||
+    extension === ".docx"
+  )
+    return "docx";
   return undefined;
 }
 
@@ -67,7 +75,7 @@ function validateFile(file: ResumeImportFile): ResumeImportFormat {
   if (!format) {
     throw new ResumeImportError(
       "unsupported",
-      "Choose a plain-text .txt file, formatted .html file, or text-based .pdf file.",
+      "Choose a plain-text .txt file, formatted .html or editable .docx file, or text-based .pdf file.",
     );
   }
   if (!Number.isFinite(file.size) || file.size > MAX_RESUME_FILE_BYTES) {
@@ -90,7 +98,9 @@ function validateResumeText(text: string, format: ResumeImportFormat): string {
         ? "This PDF has no selectable text. Scanned PDFs are not supported; choose a text-based PDF or paste the resume instead."
         : format === "html"
           ? "This HTML file has no readable text. Choose a file that contains resume content."
-        : "This text file is empty. Choose a file that contains resume text.",
+          : format === "docx"
+            ? "This DOCX has no readable editable text. Scanned or image-only DOCX files are not supported; choose an editable DOCX or paste the resume instead."
+            : "This text file is empty. Choose a file that contains resume text.",
     );
   }
   if (normalized.length > MAX_RESUME_TEXT_LENGTH) {
@@ -143,6 +153,684 @@ async function readHtmlFile(file: ResumeImportFile): Promise<string> {
     );
   }
   return richText;
+}
+
+type XmlNode = {
+  name: string;
+  attributes: Record<string, string>;
+  children: Array<XmlNode | string>;
+};
+
+function xmlLocalName(name: string): string {
+  const separator = name.lastIndexOf(":");
+  return (separator === -1 ? name : name.slice(separator + 1)).toLowerCase();
+}
+
+function decodeXml(value: string): string {
+  return value.replace(
+    /&(#x[\da-f]+|#\d+|amp|lt|gt|quot|apos);/gi,
+    (entity, value: string) => {
+      const named: Record<string, string> = {
+        amp: "&",
+        lt: "<",
+        gt: ">",
+        quot: '"',
+        apos: "'",
+      };
+      const lower = value.toLowerCase();
+      if (lower in named) return named[lower];
+      const code = lower.startsWith("#x")
+        ? Number.parseInt(value.slice(2), 16)
+        : Number.parseInt(value.slice(1), 10);
+      return Number.isSafeInteger(code) && code > 0
+        ? String.fromCodePoint(code)
+        : entity;
+    },
+  );
+}
+
+function parseXml(value: string, label: string): XmlNode {
+  if (/<!(?:DOCTYPE|ENTITY)\b/i.test(value)) {
+    throw new Error(`${label} uses unsupported XML declarations`);
+  }
+
+  const root: XmlNode = { name: "#root", attributes: {}, children: [] };
+  const stack = [root];
+  const tokenPattern =
+    /<!--[\s\S]*?-->|<!\[CDATA\[[\s\S]*?\]\]>|<[^>]*>|[^<]+/g;
+  let cursor = 0;
+  for (const match of value.matchAll(tokenPattern)) {
+    if (match.index !== cursor && value.slice(cursor, match.index).trim()) {
+      throw new Error(`${label} is malformed`);
+    }
+    cursor = (match.index ?? cursor) + match[0].length;
+    const token = match[0];
+    if (token.startsWith("<!--")) continue;
+    if (token.startsWith("<![CDATA[")) {
+      stack[stack.length - 1].children.push(token.slice(9, -3));
+      continue;
+    }
+    if (!token.startsWith("<")) {
+      stack[stack.length - 1].children.push(decodeXml(token));
+      continue;
+    }
+    if (/^<\?/.test(token)) continue;
+    if (/^<\//.test(token)) {
+      const closing = token.match(/^<\s*\/\s*([a-z0-9_.:-]+)\s*>$/i);
+      if (!closing || stack.length === 1) {
+        throw new Error(`${label} has an invalid closing tag`);
+      }
+      const node = stack.pop()!;
+      if (node.name !== closing[1].toLowerCase()) {
+        throw new Error(`${label} has mismatched tags`);
+      }
+      continue;
+    }
+
+    const opening = token.match(
+      /^<\s*([a-z_][a-z0-9_.:-]*)([\s\S]*?)(\/?)\s*>$/i,
+    );
+    if (!opening) throw new Error(`${label} has an invalid tag`);
+    const attributes: Record<string, string> = {};
+    for (const attribute of opening[2].matchAll(
+      /([a-z_][a-z0-9_.:-]*)\s*=\s*(['"])(.*?)\2/gi,
+    )) {
+      attributes[attribute[1].toLowerCase()] = decodeXml(attribute[3]);
+    }
+    const node: XmlNode = {
+      name: opening[1].toLowerCase(),
+      attributes,
+      children: [],
+    };
+    stack[stack.length - 1].children.push(node);
+    if (!opening[3]) stack.push(node);
+  }
+  if (cursor !== value.length && value.slice(cursor).trim()) {
+    throw new Error(`${label} is malformed`);
+  }
+  if (stack.length !== 1) throw new Error(`${label} has unclosed tags`);
+  return root;
+}
+
+function xmlAttribute(node: XmlNode, name: string): string | undefined {
+  const expected = name.toLowerCase();
+  for (const [key, value] of Object.entries(node.attributes)) {
+    if (key === expected || xmlLocalName(key) === expected) return value;
+  }
+  return undefined;
+}
+
+function childNodes(node: XmlNode, name: string): XmlNode[] {
+  const expected = name.toLowerCase();
+  return node.children.filter(
+    (child): child is XmlNode =>
+      typeof child !== "string" && xmlLocalName(child.name) === expected,
+  );
+}
+
+function firstChild(node: XmlNode, name: string): XmlNode | undefined {
+  return childNodes(node, name)[0];
+}
+
+function textChildren(node: XmlNode): string {
+  return node.children
+    .map((child) => (typeof child === "string" ? child : ""))
+    .join("");
+}
+
+function escapeHtml(value: string): string {
+  return value
+    .replace(/&/g, "&amp;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;")
+    .replace(/"/g, "&quot;")
+    .replace(/'/g, "&#39;");
+}
+
+function safeDocxHref(value: string | undefined): string | undefined {
+  const normalized = value?.trim();
+  if (!normalized || /[\u0000-\u001f\u007f]/.test(normalized)) return undefined;
+  if (!/^(?:https?:\/\/|mailto:)/i.test(normalized)) return undefined;
+  try {
+    const url = new URL(normalized);
+    return url.protocol === "http:" ||
+      url.protocol === "https:" ||
+      url.protocol === "mailto:"
+      ? normalized
+      : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+function docxToggleEnabled(node: XmlNode | undefined): boolean {
+  if (!node) return false;
+  const value = xmlAttribute(node, "val")?.trim().toLowerCase();
+  return (
+    value !== "0" && value !== "false" && value !== "off" && value !== "none"
+  );
+}
+
+type DocxListLevel = {
+  ordered: boolean;
+  start?: number;
+};
+
+type DocxNumbering = Map<number, Map<number, DocxListLevel>>;
+
+function parseDocxNumbering(value: string): DocxNumbering {
+  const root = parseXml(value, "DOCX numbering");
+  const numbering = firstChild(root, "numbering");
+  if (!numbering) throw new Error("DOCX is missing its numbering root");
+  const abstractDefinitions = new Map<number, Map<number, DocxListLevel>>();
+
+  for (const abstract of childNodes(numbering, "abstractNum")) {
+    const abstractId = Number(xmlAttribute(abstract, "abstractNumId"));
+    if (!Number.isSafeInteger(abstractId)) {
+      throw new Error("DOCX numbering has an invalid abstract list");
+    }
+    const levels = new Map<number, DocxListLevel>();
+    for (const level of childNodes(abstract, "lvl")) {
+      const ilvl = Number(xmlAttribute(level, "ilvl"));
+      const numberFormat = firstChild(level, "numFmt");
+      const format = xmlAttribute(numberFormat ?? level, "val");
+      const startValue = Number(
+        xmlAttribute(firstChild(level, "start") ?? level, "val"),
+      );
+      if (
+        !Number.isSafeInteger(ilvl) ||
+        ilvl < 0 ||
+        (format !== "bullet" && format !== "decimal")
+      ) {
+        throw new Error("DOCX contains an unsupported list format");
+      }
+      levels.set(ilvl, {
+        ordered: format === "decimal",
+        start:
+          Number.isSafeInteger(startValue) && startValue > 0
+            ? startValue
+            : undefined,
+      });
+    }
+    abstractDefinitions.set(abstractId, levels);
+  }
+
+  const definitions = new Map<number, Map<number, DocxListLevel>>();
+  for (const definition of childNodes(numbering, "num")) {
+    const numId = Number(xmlAttribute(definition, "numId"));
+    const abstractId = Number(
+      xmlAttribute(
+        firstChild(definition, "abstractNumId") ?? definition,
+        "val",
+      ),
+    );
+    const levels = abstractDefinitions.get(abstractId);
+    if (!Number.isSafeInteger(numId) || !levels) {
+      throw new Error("DOCX contains an invalid list reference");
+    }
+    definitions.set(numId, levels);
+  }
+  return definitions;
+}
+
+type DocxZipEntry = {
+  name: string;
+  method: number;
+  compressedSize: number;
+  uncompressedSize: number;
+  localOffset: number;
+  crc: number;
+};
+
+function uint32(view: DataView, offset: number): number {
+  return view.getUint32(offset, true);
+}
+
+function uint16(view: DataView, offset: number): number {
+  return view.getUint16(offset, true);
+}
+
+function findEndOfCentralDirectory(bytes: Uint8Array): number {
+  const minimum = Math.max(0, bytes.length - 65_557);
+  for (let offset = bytes.length - 22; offset >= minimum; offset -= 1) {
+    if (
+      bytes[offset] === 0x50 &&
+      bytes[offset + 1] === 0x4b &&
+      bytes[offset + 2] === 0x05 &&
+      bytes[offset + 3] === 0x06
+    ) {
+      return offset;
+    }
+  }
+  return -1;
+}
+
+function decodeZipName(bytes: Uint8Array, utf8: boolean): string {
+  try {
+    return new TextDecoder(utf8 ? "utf-8" : "latin1", {
+      fatal: true,
+    }).decode(bytes);
+  } catch {
+    throw new Error("DOCX archive contains an invalid file name");
+  }
+}
+
+function parseDocxZip(bytes: Uint8Array): DocxZipEntry[] {
+  const endOffset = findEndOfCentralDirectory(bytes);
+  if (endOffset < 0) throw new Error("DOCX is not a valid ZIP archive");
+  const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+  if (
+    uint16(view, endOffset + 4) !== 0 ||
+    uint16(view, endOffset + 6) !== 0 ||
+    uint16(view, endOffset + 8) !== uint16(view, endOffset + 10) ||
+    uint16(view, endOffset + 8) === 0xffff
+  ) {
+    throw new Error("DOCX uses unsupported ZIP extensions");
+  }
+  const count = uint16(view, endOffset + 10);
+  const centralSize = uint32(view, endOffset + 12);
+  const centralOffset = uint32(view, endOffset + 16);
+  if (
+    count > MAX_DOCX_ENTRIES ||
+    centralSize > MAX_DOCX_XML_BYTES ||
+    centralOffset > bytes.length ||
+    centralSize > bytes.length - centralOffset ||
+    centralOffset + centralSize > endOffset
+  ) {
+    throw new Error("DOCX archive is outside the supported limits");
+  }
+
+  const entries: DocxZipEntry[] = [];
+  let cursor = centralOffset;
+  const names = new Set<string>();
+  for (let index = 0; index < count; index += 1) {
+    if (
+      cursor + 46 > centralOffset + centralSize ||
+      uint32(view, cursor) !== 0x02014b50
+    ) {
+      throw new Error("DOCX archive has a malformed directory");
+    }
+    const flags = uint16(view, cursor + 8);
+    const method = uint16(view, cursor + 10);
+    const crc = uint32(view, cursor + 16);
+    const compressedSize = uint32(view, cursor + 20);
+    const uncompressedSize = uint32(view, cursor + 24);
+    const nameLength = uint16(view, cursor + 28);
+    const extraLength = uint16(view, cursor + 30);
+    const commentLength = uint16(view, cursor + 32);
+    const localOffset = uint32(view, cursor + 42);
+    const nameStart = cursor + 46;
+    const nextCursor = nameStart + nameLength + extraLength + commentLength;
+    if (nextCursor > centralOffset + centralSize) {
+      throw new Error("DOCX archive has a truncated directory entry");
+    }
+    const name = decodeZipName(
+      bytes.slice(nameStart, nameStart + nameLength),
+      Boolean(flags & 0x800),
+    );
+    if (
+      !name ||
+      names.has(name) ||
+      (flags & 0x1) !== 0 ||
+      compressedSize === 0xffffffff ||
+      uncompressedSize === 0xffffffff ||
+      (method !== 0 && method !== 8)
+    ) {
+      throw new Error("DOCX uses unsupported or malformed ZIP content");
+    }
+    names.add(name);
+    entries.push({
+      name,
+      method,
+      compressedSize,
+      uncompressedSize,
+      localOffset,
+      crc,
+    });
+    cursor = nextCursor;
+  }
+  return entries;
+}
+
+function crc32(bytes: Uint8Array): number {
+  let crc = 0xffffffff;
+  for (const byte of bytes) {
+    crc ^= byte;
+    for (let bit = 0; bit < 8; bit += 1) {
+      crc = (crc >>> 1) ^ (crc & 1 ? 0xedb88320 : 0);
+    }
+  }
+  return (crc ^ 0xffffffff) >>> 0;
+}
+
+async function readBoundedStream(
+  stream: ReadableStream<Uint8Array>,
+): Promise<Uint8Array> {
+  const reader = stream.getReader();
+  const chunks: Uint8Array[] = [];
+  let total = 0;
+  try {
+    while (true) {
+      const result = await reader.read();
+      if (result.done) break;
+      total += result.value.byteLength;
+      if (total > MAX_DOCX_XML_BYTES) {
+        await reader.cancel();
+        throw new Error("DOCX content exceeds the supported size");
+      }
+      chunks.push(result.value);
+    }
+  } finally {
+    reader.releaseLock();
+  }
+  const output = new Uint8Array(total);
+  let offset = 0;
+  for (const chunk of chunks) {
+    output.set(chunk, offset);
+    offset += chunk.byteLength;
+  }
+  return output;
+}
+
+async function inflateDocxEntry(
+  bytes: Uint8Array,
+  entry: DocxZipEntry,
+): Promise<Uint8Array> {
+  if (entry.uncompressedSize > MAX_DOCX_XML_BYTES) {
+    throw new Error("DOCX content exceeds the supported size");
+  }
+  const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+  if (
+    entry.localOffset > bytes.length ||
+    entry.localOffset + 30 > bytes.length ||
+    uint32(view, entry.localOffset) !== 0x04034b50
+  ) {
+    throw new Error("DOCX archive has an invalid local entry");
+  }
+  const nameLength = uint16(view, entry.localOffset + 26);
+  const extraLength = uint16(view, entry.localOffset + 28);
+  const dataOffset = entry.localOffset + 30 + nameLength + extraLength;
+  if (
+    dataOffset > bytes.length ||
+    entry.compressedSize > bytes.length - dataOffset
+  ) {
+    throw new Error("DOCX archive has truncated content");
+  }
+  const compressed = bytes.slice(dataOffset, dataOffset + entry.compressedSize);
+  let result: Uint8Array;
+  if (entry.method === 0) {
+    result = compressed;
+  } else {
+    if (typeof DecompressionStream === "undefined") {
+      throw new Error("DOCX compression is not supported in this browser");
+    }
+    const stream = new Blob([compressed])
+      .stream()
+      .pipeThrough(new DecompressionStream("deflate-raw"));
+    result = await readBoundedStream(stream);
+  }
+  if (
+    result.byteLength !== entry.uncompressedSize ||
+    result.byteLength > MAX_DOCX_XML_BYTES ||
+    crc32(result) !== entry.crc
+  ) {
+    throw new Error("DOCX content failed ZIP integrity checks");
+  }
+  return result;
+}
+
+function docxRunHtml(run: XmlNode, href: string | undefined): string {
+  const properties = firstChild(run, "rPr");
+  const bold = docxToggleEnabled(properties && firstChild(properties, "b"));
+  const italic = docxToggleEnabled(properties && firstChild(properties, "i"));
+  const strike = docxToggleEnabled(
+    properties && firstChild(properties, "strike"),
+  );
+  const parts: string[] = [];
+  for (const child of run.children) {
+    if (typeof child === "string") continue;
+    const name = xmlLocalName(child.name);
+    if (name === "t") {
+      parts.push(escapeHtml(textChildren(child)));
+    } else if (name === "tab") {
+      parts.push(" ");
+    } else if (name === "br" || name === "cr") {
+      parts.push("<br>");
+    }
+  }
+  let html = parts.join("");
+  if (!html) return "";
+  if (href) html = `<a href="${escapeHtml(href)}">${html}</a>`;
+  if (strike) html = `<s>${html}</s>`;
+  if (italic) html = `<em>${html}</em>`;
+  if (bold) html = `<strong>${html}</strong>`;
+  return html;
+}
+
+type DocxParagraphBlock = {
+  html: string;
+  list?: { level: number; ordered: boolean; start?: number };
+};
+
+function docxParagraphHtml(
+  paragraph: XmlNode,
+  relationships: Map<string, string>,
+  numbering: DocxNumbering,
+): DocxParagraphBlock | undefined {
+  const properties = firstChild(paragraph, "pPr");
+  const style = xmlAttribute(
+    firstChild(properties ?? paragraph, "pStyle") ?? paragraph,
+    "val",
+  );
+  const headingMatch = style?.match(/^heading ?([1-6])$/i);
+  const numProperties = firstChild(properties ?? paragraph, "numPr");
+  const numId = Number(
+    xmlAttribute(
+      firstChild(numProperties ?? paragraph, "numId") ?? paragraph,
+      "val",
+    ),
+  );
+  const level = Number(
+    xmlAttribute(
+      firstChild(numProperties ?? paragraph, "ilvl") ?? paragraph,
+      "val",
+    ),
+  );
+  let list: DocxParagraphBlock["list"];
+  if (numProperties) {
+    const definition = numbering.get(numId);
+    const listLevel = definition?.get(level);
+    if (
+      !definition ||
+      !listLevel ||
+      !Number.isSafeInteger(level) ||
+      level < 0
+    ) {
+      throw new Error("DOCX contains an unsupported list reference");
+    }
+    list = { level, ...listLevel };
+  }
+
+  const chunks: string[] = [];
+  const collect = (node: XmlNode, href: string | undefined): void => {
+    const name = xmlLocalName(node.name);
+    if (name === "del") return;
+    if (name === "hyperlink") {
+      const relationshipId =
+        xmlAttribute(node, "id") ?? xmlAttribute(node, "r:id");
+      const linkedHref = safeDocxHref(
+        relationshipId ? relationships.get(relationshipId) : undefined,
+      );
+      for (const child of node.children) {
+        if (typeof child !== "string") collect(child, linkedHref);
+      }
+      return;
+    }
+    if (name === "r") {
+      chunks.push(docxRunHtml(node, href));
+      return;
+    }
+    if (name === "ins" || name === "smarttag" || name === "customxml") {
+      for (const child of node.children) {
+        if (typeof child !== "string") collect(child, href);
+      }
+    }
+  };
+  for (const child of paragraph.children) {
+    if (typeof child !== "string") collect(child, undefined);
+  }
+  const html = chunks.join("");
+  if (!html) return undefined;
+  if (headingMatch) {
+    return {
+      html: `<h${headingMatch[1]}>${html}</h${headingMatch[1]}>`,
+    };
+  }
+  return { html, list };
+}
+
+function docxParagraphs(node: XmlNode): XmlNode[] {
+  const paragraphs: XmlNode[] = [];
+  const visit = (current: XmlNode): void => {
+    if (xmlLocalName(current.name) === "p") {
+      paragraphs.push(current);
+      return;
+    }
+    for (const child of current.children) {
+      if (typeof child !== "string") visit(child);
+    }
+  };
+  visit(node);
+  return paragraphs;
+}
+
+function docxBlocksToHtml(blocks: DocxParagraphBlock[]): string {
+  const result: string[] = [];
+  let listLevels: Array<{ ordered: boolean }> = [];
+  const closeLists = (toLevel = -1): void => {
+    for (let level = listLevels.length - 1; level > toLevel; level -= 1) {
+      result.push("</li></ul>");
+    }
+    listLevels = listLevels.slice(0, toLevel + 1);
+  };
+
+  for (const block of blocks) {
+    if (!block.list) {
+      closeLists();
+      result.push(
+        block.html.startsWith("<h") ? block.html : `<p>${block.html}</p>`,
+      );
+      continue;
+    }
+    const { level, ordered, start } = block.list;
+    if (
+      !listLevels.length ||
+      (level === 0 && listLevels[0].ordered !== ordered)
+    ) {
+      closeLists();
+      result.push(
+        `<${ordered ? "ol" : "ul"}${start ? ` start="${start}"` : ""}>`,
+      );
+      result.push(`<li>${block.html}`);
+      listLevels = [{ ordered }];
+      continue;
+    }
+    if (level >= listLevels.length) {
+      while (listLevels.length <= level) {
+        const nested =
+          listLevels.length === level ? ordered : listLevels.at(-1)!.ordered;
+        result.push(`<${nested ? "ol" : "ul"}><li>`);
+        listLevels.push({ ordered: nested });
+      }
+      result.push(block.html);
+      continue;
+    }
+    if (listLevels[level].ordered !== ordered) {
+      closeLists();
+      result.push(
+        `<${ordered ? "ol" : "ul"}${start ? ` start="${start}"` : ""}><li>${block.html}`,
+      );
+      listLevels = [{ ordered }];
+      continue;
+    }
+    closeLists(level);
+    result.push(`<li>${block.html}`);
+  }
+  closeLists();
+  return result.join("");
+}
+
+async function readDocxFile(file: ResumeImportFile): Promise<string> {
+  const bytes = new Uint8Array(await file.arrayBuffer());
+  try {
+    const entries = parseDocxZip(bytes);
+    const byName = new Map(entries.map((entry) => [entry.name, entry]));
+    const documentEntry = byName.get("word/document.xml");
+    if (!documentEntry) throw new Error("DOCX is missing its main document");
+    const documentXml = new TextDecoder("utf-8", { fatal: true }).decode(
+      await inflateDocxEntry(bytes, documentEntry),
+    );
+    const root = parseXml(documentXml, "DOCX document");
+    const document = firstChild(root, "document");
+    const body = document && firstChild(document, "body");
+    if (!body) throw new Error("DOCX is missing its document body");
+
+    const relationships = new Map<string, string>();
+    const relationshipEntry = byName.get("word/_rels/document.xml.rels");
+    if (relationshipEntry) {
+      const relationshipXml = new TextDecoder("utf-8", { fatal: true }).decode(
+        await inflateDocxEntry(bytes, relationshipEntry),
+      );
+      const relationshipRoot = parseXml(relationshipXml, "DOCX relationships");
+      for (const relationship of childNodes(
+        firstChild(relationshipRoot, "relationships") ?? relationshipRoot,
+        "relationship",
+      )) {
+        const id = xmlAttribute(relationship, "id");
+        const type = xmlAttribute(relationship, "type");
+        const targetMode = xmlAttribute(relationship, "targetMode");
+        const target = xmlAttribute(relationship, "target");
+        if (
+          id &&
+          type?.toLowerCase().endsWith("/hyperlink") &&
+          targetMode?.toLowerCase() === "external" &&
+          target
+        ) {
+          relationships.set(id, target);
+        }
+      }
+    }
+
+    const numbering: DocxNumbering = new Map();
+    const numberingEntry = byName.get("word/numbering.xml");
+    if (numberingEntry) {
+      const numberingXml = new TextDecoder("utf-8", { fatal: true }).decode(
+        await inflateDocxEntry(bytes, numberingEntry),
+      );
+      for (const [id, levels] of parseDocxNumbering(numberingXml)) {
+        numbering.set(id, levels);
+      }
+    }
+
+    const blocks = docxParagraphs(body)
+      .map((paragraph) =>
+        docxParagraphHtml(paragraph, relationships, numbering),
+      )
+      .filter((block): block is DocxParagraphBlock => Boolean(block));
+    if (!blocks.length) {
+      throw new ResumeImportError(
+        "empty",
+        "This DOCX has no readable editable text. Scanned or image-only DOCX files are not supported; choose an editable DOCX or paste the resume instead.",
+      );
+    }
+    return serializeRichDocument(docxBlocksToHtml(blocks));
+  } catch (caught) {
+    if (caught instanceof ResumeImportError) throw caught;
+    throw new ResumeImportError(
+      "unreadable",
+      "This DOCX could not be read reliably. Use an editable DOCX with supported headings, emphasis, lists, and links, or paste the resume instead.",
+    );
+  }
 }
 
 function pageText(items: unknown[]): string {
@@ -234,7 +922,7 @@ export async function importResumeFile(
   if (!file) {
     throw new ResumeImportError(
       "cancelled",
-      "No file was selected. Choose a .txt or text-based .pdf file to import.",
+      "No file was selected. Choose a .txt, editable .docx, or text-based .pdf file to import.",
     );
   }
 
@@ -242,16 +930,23 @@ export async function importResumeFile(
   if (format === "html") {
     const richText = await readHtmlFile(file);
     return {
-      rawText: validateResumeText(
-        richDocumentToPlainText(richText),
-        format,
-      ),
+      rawText: validateResumeText(richDocumentToPlainText(richText), format),
       richText,
       source: "upload",
       format,
     };
   }
-  const text = format === "text" ? await readTextFile(file) : await readPdfFile(file);
+  if (format === "docx") {
+    const richText = await readDocxFile(file);
+    return {
+      rawText: validateResumeText(richDocumentToPlainText(richText), format),
+      richText,
+      source: "upload",
+      format,
+    };
+  }
+  const text =
+    format === "text" ? await readTextFile(file) : await readPdfFile(file);
   return {
     rawText: validateResumeText(text, format),
     source: "upload",

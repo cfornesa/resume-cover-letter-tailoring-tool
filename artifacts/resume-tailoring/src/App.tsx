@@ -2587,6 +2587,8 @@ function Home() {
                  ? 'PDF text'
                  : imported.format === 'html'
                    ? 'Formatted HTML'
+                   : imported.format === 'docx'
+                     ? 'Formatted DOCX'
                    : 'Text file'
             } imported and saved locally.`,
           });
@@ -3092,8 +3094,8 @@ function Home() {
                         Import a resume file
                       </p>
                       <p className="mt-1 text-[11px] leading-5 text-muted-foreground">
-                        Text files and selectable-text PDFs stay in this browser.
-                        Scanned PDFs are not supported.
+                        Text files, editable DOCX files, and selectable-text PDFs
+                        stay in this browser. Scanned documents are not supported.
                       </p>
                     </div>
                   <label
@@ -3108,7 +3110,7 @@ function Home() {
                       <input
                         id="resume-file"
                         type="file"
-                        accept=".txt,text/plain,.pdf,application/pdf"
+                        accept=".txt,text/plain,.docx,application/vnd.openxmlformats-officedocument.wordprocessingml.document,.pdf,application/pdf"
                         className="sr-only"
                         data-testid="input-resume-file"
                         disabled={resumeImporting || resumeSaving}
