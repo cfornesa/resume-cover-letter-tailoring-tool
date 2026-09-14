@@ -11,10 +11,15 @@ import type {
 import {
   AtsReportSchema,
   GenerationTypeSchema,
+  GenerationSchema,
   JobDescriptionSchema,
+  RecordIdSchema,
   RecordLabelSchema,
+  ProfileSchema,
   ResumeSchema,
+  TimestampSchema,
 } from "@workspace/api-zod";
+import { z } from "zod";
 
 export const LOCAL_DATABASE_NAME = "draftline-local";
 export const LOCAL_DATABASE_VERSION = 1;
@@ -52,6 +57,39 @@ export interface WorkspaceSnapshot {
   jobDescription?: JobDescription;
   generations: Generation[];
 }
+
+export const WORKSPACE_BACKUP_FORMAT = "draftline-workspace-backup";
+export const WORKSPACE_BACKUP_VERSION = 1;
+export const WORKSPACE_BACKUP_IMPORTED_EVENT =
+  "draftline-workspace-backup-imported";
+
+const WorkspaceDraftSchema = z
+  .object({
+    id: z.literal("active"),
+    profileId: RecordIdSchema.optional(),
+    resumeId: RecordIdSchema.optional(),
+    jdId: RecordIdSchema.optional(),
+    resumeText: z.string().max(100_000),
+    jobDescriptionText: z.string().max(100_000),
+    updatedAt: TimestampSchema,
+    revision: z.number().int().nonnegative(),
+  })
+  .strict();
+
+export const WorkspaceBackupSchema = z
+  .object({
+    format: z.literal(WORKSPACE_BACKUP_FORMAT),
+    version: z.literal(WORKSPACE_BACKUP_VERSION),
+    exportedAt: TimestampSchema,
+    profiles: z.array(ProfileSchema),
+    resumes: z.array(ResumeSchema),
+    jobDescriptions: z.array(JobDescriptionSchema),
+    generations: z.array(GenerationSchema),
+    draft: WorkspaceDraftSchema.optional(),
+  })
+  .strict();
+
+export type WorkspaceBackup = z.infer<typeof WorkspaceBackupSchema>;
 
 type StoreRecordMap = {
   profiles: Profile;
@@ -171,6 +209,13 @@ export class GenerationSourceMissingError extends Error {
     );
     this.name = "GenerationSourceMissingError";
     this.missingSources = missingSources;
+  }
+}
+
+export class WorkspaceBackupValidationError extends Error {
+  constructor() {
+    super("The workspace backup is invalid or incomplete.");
+    this.name = "WorkspaceBackupValidationError";
   }
 }
 
@@ -431,6 +476,8 @@ export interface LocalStore {
   subscribeToWorkspaceDraft(listener: WorkspaceDraftListener): () => void;
   subscribeToLibrary(listener: LibraryListener): () => void;
   deleteWorkspaceDraft(): Promise<void>;
+  exportWorkspaceBackup(): Promise<WorkspaceBackup>;
+  importWorkspaceBackup(input: unknown): Promise<void>;
 }
 
 const defaultNow = () => new Date().toISOString();
@@ -571,6 +618,49 @@ function normalizeWorkspaceDraft(draft: WorkspaceDraft): WorkspaceDraft {
     writable: true,
   });
   return normalized;
+}
+
+function hasDuplicateIds(records: Array<{ id: string }>): boolean {
+  return new Set(records.map((record) => record.id)).size !== records.length;
+}
+
+export function parseWorkspaceBackup(input: unknown): WorkspaceBackup {
+  const parsed = WorkspaceBackupSchema.safeParse(input);
+  if (!parsed.success) throw new WorkspaceBackupValidationError();
+
+  const backup = parsed.data;
+  if (
+    hasDuplicateIds(backup.profiles) ||
+    hasDuplicateIds(backup.resumes) ||
+    hasDuplicateIds(backup.jobDescriptions) ||
+    hasDuplicateIds(backup.generations)
+  ) {
+    throw new WorkspaceBackupValidationError();
+  }
+
+  const profileIds = new Set(backup.profiles.map((profile) => profile.id));
+  const resumeIds = new Set(backup.resumes.map((resume) => resume.id));
+  const jobDescriptionIds = new Set(
+    backup.jobDescriptions.map((jobDescription) => jobDescription.id),
+  );
+
+  if (
+    backup.resumes.some(
+      (resume) => resume.profileId && !profileIds.has(resume.profileId),
+    ) ||
+    backup.generations.some(
+      (generation) =>
+        (generation.profileId && !profileIds.has(generation.profileId)) ||
+        !jobDescriptionIds.has(generation.jdId),
+    ) ||
+    (backup.draft?.profileId && !profileIds.has(backup.draft.profileId)) ||
+    (backup.draft?.resumeId && !resumeIds.has(backup.draft.resumeId)) ||
+    (backup.draft?.jdId && !jobDescriptionIds.has(backup.draft.jdId))
+  ) {
+    throw new WorkspaceBackupValidationError();
+  }
+
+  return backup;
 }
 
 export function createLocalStore(options: LocalStoreOptions = {}): LocalStore {
@@ -1740,6 +1830,150 @@ export function createLocalStore(options: LocalStoreOptions = {}): LocalStore {
   const deleteWorkspaceDraft = () =>
     deleteRecord(LOCAL_STORE_NAMES.drafts, "active");
 
+  const exportWorkspaceBackup = async (): Promise<WorkspaceBackup> => {
+    const [profiles, resumes, jobDescriptions, generations, draft] =
+      await Promise.all([
+        getAllRecords(LOCAL_STORE_NAMES.profiles),
+        getAllRecords(LOCAL_STORE_NAMES.resumes),
+        getAllRecords(LOCAL_STORE_NAMES.jdHistory),
+        getAllRecords(LOCAL_STORE_NAMES.generations),
+        getWorkspaceDraft(),
+      ]);
+
+    return WorkspaceBackupSchema.parse({
+      format: WORKSPACE_BACKUP_FORMAT,
+      version: WORKSPACE_BACKUP_VERSION,
+      exportedAt: now(),
+      profiles,
+      resumes,
+      jobDescriptions,
+      generations,
+      ...(draft ? { draft: { ...draft, revision: draft.revision } } : {}),
+    });
+  };
+
+  const importWorkspaceBackup = async (input: unknown): Promise<void> => {
+    const backup = parseWorkspaceBackup(input);
+    const [
+      previousProfiles,
+      previousResumes,
+      previousJobDescriptions,
+      previousGenerations,
+    ] = await Promise.all([
+      getAllRecords(LOCAL_STORE_NAMES.profiles),
+      getAllRecords(LOCAL_STORE_NAMES.resumes),
+      getAllRecords(LOCAL_STORE_NAMES.jdHistory),
+      getAllRecords(LOCAL_STORE_NAMES.generations),
+    ]);
+    const database = await getDatabase();
+    await runTransaction(
+      database,
+      [
+        LOCAL_STORE_NAMES.profiles,
+        LOCAL_STORE_NAMES.resumes,
+        LOCAL_STORE_NAMES.jdHistory,
+        LOCAL_STORE_NAMES.generations,
+        LOCAL_STORE_NAMES.drafts,
+      ],
+      "readwrite",
+      (transaction) => {
+        const stores = [
+          LOCAL_STORE_NAMES.profiles,
+          LOCAL_STORE_NAMES.resumes,
+          LOCAL_STORE_NAMES.jdHistory,
+          LOCAL_STORE_NAMES.generations,
+          LOCAL_STORE_NAMES.drafts,
+        ].map((storeName) => transaction.objectStore(storeName));
+        for (const store of stores) store.clear();
+        for (const profile of backup.profiles) {
+          transaction.objectStore(LOCAL_STORE_NAMES.profiles).put(profile);
+        }
+        for (const resume of backup.resumes) {
+          transaction.objectStore(LOCAL_STORE_NAMES.resumes).put(resume);
+        }
+        for (const jobDescription of backup.jobDescriptions) {
+          transaction
+            .objectStore(LOCAL_STORE_NAMES.jdHistory)
+            .put(jobDescription);
+        }
+        for (const generation of backup.generations) {
+          transaction
+            .objectStore(LOCAL_STORE_NAMES.generations)
+            .put(generation);
+        }
+        if (backup.draft) {
+          transaction
+            .objectStore(LOCAL_STORE_NAMES.drafts)
+            .put({ ...backup.draft, revision: backup.draft.revision });
+        }
+      },
+    );
+
+    const publishImportedRecords = <Record extends LibraryRecord>(
+      recordType: LibraryRecordType,
+      previous: Record[],
+      next: Record[],
+    ) => {
+      const previousById = new Map(previous.map((record) => [record.id, record]));
+      const nextIds = new Set(next.map((record) => record.id));
+      for (const record of previous) {
+        if (!nextIds.has(record.id)) {
+          publishLibraryChange({
+            type: "library-record-changed",
+            recordType,
+            operation: "deleted",
+            id: record.id,
+          });
+        }
+      }
+      for (const record of next) {
+        publishLibraryChange({
+          type: "library-record-changed",
+          recordType,
+          operation: previousById.has(record.id) ? "updated" : "created",
+          id: record.id,
+          record,
+        });
+      }
+    };
+
+    publishImportedRecords("profile", previousProfiles as Profile[], backup.profiles);
+    publishImportedRecords("resume", previousResumes as Resume[], backup.resumes);
+    publishImportedRecords(
+      "jobDescription",
+      previousJobDescriptions as JobDescription[],
+      backup.jobDescriptions,
+    );
+    publishImportedRecords(
+      "generation",
+      previousGenerations as Generation[],
+      backup.generations,
+    );
+
+    if (backup.draft) {
+      const draft = normalizeWorkspaceDraft({
+        ...backup.draft,
+        revision: backup.draft.revision,
+      });
+      notifyDraftListeners(draft);
+      getDraftChannel()?.postMessage({
+        type: "workspace-draft-updated",
+        draft,
+      });
+      if (!getDraftChannel() && typeof window !== "undefined") {
+        try {
+          window.localStorage.setItem(
+            draftStorageSignalKey,
+            draftSignalValue(draft),
+          );
+        } catch {
+          // BroadcastChannel is preferred; a blocked fallback must not make a
+          // successful import fail.
+        }
+      }
+    }
+  };
+
   return {
     createProfile,
     getProfile,
@@ -1769,6 +2003,8 @@ export function createLocalStore(options: LocalStoreOptions = {}): LocalStore {
     subscribeToWorkspaceDraft,
     subscribeToLibrary,
     deleteWorkspaceDraft,
+    exportWorkspaceBackup,
+    importWorkspaceBackup,
   };
 }
 
@@ -1821,6 +2057,8 @@ export const {
   subscribeToWorkspaceDraft,
   subscribeToLibrary,
   deleteWorkspaceDraft,
+  exportWorkspaceBackup,
+  importWorkspaceBackup,
 } = localStore;
 
 export type {

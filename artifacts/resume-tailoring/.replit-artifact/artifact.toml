@@ -15,9 +15,9 @@ localPort = 21484
 run = "pnpm --filter @workspace/resume-tailoring run dev"
 
 [services.production]
-build = [ "pnpm", "--filter", "@workspace/resume-tailoring", "run", "build" ]
+build = [ "sh", "-c", "BUILD_OUTPUT_DIR=deploy-public PORT=21484 BASE_PATH=/ pnpm --filter @workspace/resume-tailoring run build" ]
 serve = "static"
-publicDir = "artifacts/resume-tailoring/dist/public"
+publicDir = "artifacts/resume-tailoring/deploy-public"
 
 [[services.production.rewrites]]
 from = "/*"

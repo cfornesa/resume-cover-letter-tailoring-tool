@@ -56,6 +56,8 @@ import {
   getPendingAtsRecovery,
   getResume,
   getWorkspaceSnapshot,
+  exportWorkspaceBackup,
+  importWorkspaceBackup,
   invalidateAtsReports,
   listJobDescriptions,
   listGenerations,
@@ -72,6 +74,8 @@ import {
   LocalStorageError,
   savePendingAtsRecovery,
   WorkspaceDraftConflictError,
+  WorkspaceBackupValidationError,
+  WORKSPACE_BACKUP_IMPORTED_EVENT,
   getLocalStorageErrorKind,
   type LocalStorageErrorKind,
   type PendingAtsRecovery,
@@ -655,10 +659,22 @@ function Home() {
       }
     });
 
+    const handleWorkspaceBackupImported = () => {
+      void retryWorkspaceRestoreRef.current();
+    };
+    window.addEventListener(
+      WORKSPACE_BACKUP_IMPORTED_EVENT,
+      handleWorkspaceBackupImported,
+    );
+
     return () => {
       mounted = false;
       refreshLibraryRef.current = () => Promise.resolve();
       retryWorkspaceRestoreRef.current = () => Promise.resolve();
+      window.removeEventListener(
+        WORKSPACE_BACKUP_IMPORTED_EVENT,
+        handleWorkspaceBackupImported,
+      );
     };
   }, []);
 
@@ -4449,6 +4465,141 @@ function SettingsPage() {
   return <AppFrame mobileNavOpen={mobileNavOpen} onCloseNav={() => setMobileNavOpen(false)} health={health}><main className="mx-auto max-w-4xl px-5 py-10 sm:px-8 lg:px-12"><div className="mb-8 flex items-center justify-between lg:hidden"><span className="label-caps">Settings</span><button type="button" data-testid="button-open-mobile-nav-settings" onClick={() => setMobileNavOpen(true)} className="rounded-lg border border-border bg-card p-2"><PanelLeft className="h-4 w-4" /></button></div><div className="enter-up max-w-2xl"><p className="label-caps">Configuration / Provider</p><h1 className="mt-3 font-serif text-5xl font-semibold tracking-[-0.04em]">Keep the connection in your hands.</h1><p className="mt-5 text-base leading-7 text-muted-foreground">Choose the provider you want to use for a future tailoring request. Settings stay in this browser; the API remains stateless and never becomes a credential store.</p></div><section className="enter-up-delay mt-10 rounded-2xl border border-border bg-card/75 p-5 shadow-[var(--shadow-soft)] sm:p-7"><div className="flex flex-wrap items-start justify-between gap-4"><div><p className="label-caps">Provider connection</p><h2 className="mt-2 font-serif text-2xl font-semibold">Client-held configuration</h2></div><div className="rounded-full bg-primary/10 px-3 py-1.5 text-[10px] font-bold uppercase tracking-[0.14em] text-primary">Browser only</div></div><form className="mt-6" onSubmit={(event) => { event.preventDefault(); saveSettings(); }}><div className="grid gap-5"><div><label htmlFor="provider" className="mb-2 block text-xs font-bold uppercase tracking-[0.12em] text-muted-foreground">Provider</label><select id="provider" data-testid="select-provider" value={form.provider} onChange={(event) => updateField('provider', event.target.value as ProviderSettingsForm['provider'])} className="h-11 w-full rounded-xl border border-input bg-background px-3 text-sm text-foreground outline-none transition focus:border-primary focus:ring-4 focus:ring-primary/10"><option value="openai">OpenAI</option><option value="anthropic">Anthropic</option><option value="gemini">Google Gemini</option><option value="mistral">Mistral</option><option value="opencode-go">OpenCode Go</option></select><p className="mt-2 text-xs leading-5 text-muted-foreground">OpenCode Go uses its OpenAI-compatible endpoint and key format.</p></div><div><label htmlFor="api-key" className="mb-2 block text-xs font-bold uppercase tracking-[0.12em] text-muted-foreground">API key</label><input id="api-key" data-testid="input-api-key" type="password" autoComplete="off" value={form.apiKey} onChange={(event) => updateField('apiKey', event.target.value)} placeholder={savedSettings.hasApiKey ? maskApiKey('saved') + '  ·  enter a new key to replace it' : 'Enter a key for this browser session'} className="h-11 w-full rounded-xl border border-input bg-background px-3 text-sm text-foreground outline-none transition placeholder:text-muted-foreground/70 focus:border-primary focus:ring-4 focus:ring-primary/10" /><p className="mt-2 text-xs leading-5 text-muted-foreground">{savedSettings.hasApiKey ? 'A key is held only in this tab session and is never shown again.' : 'The key is required to save provider settings, but is not written to browser storage.'}</p></div><div className="grid gap-5 sm:grid-cols-2"><div><label htmlFor="model" className="mb-2 block text-xs font-bold uppercase tracking-[0.12em] text-muted-foreground">Model <span className="font-normal normal-case tracking-normal">(optional)</span></label><input id="model" data-testid="input-model" value={form.model ?? ''} onChange={(event) => updateField('model', event.target.value)} placeholder="Provider default" className="h-11 w-full rounded-xl border border-input bg-background px-3 text-sm text-foreground outline-none transition placeholder:text-muted-foreground/70 focus:border-primary focus:ring-4 focus:ring-primary/10" /></div><div><label htmlFor="organization" className="mb-2 block text-xs font-bold uppercase tracking-[0.12em] text-muted-foreground">Organization <span className="font-normal normal-case tracking-normal">(optional)</span></label><input id="organization" data-testid="input-organization" value={form.organization ?? ''} onChange={(event) => updateField('organization', event.target.value)} placeholder="Organization ID" className="h-11 w-full rounded-xl border border-input bg-background px-3 py-2 text-sm text-foreground outline-none transition placeholder:text-muted-foreground/70 focus:border-primary focus:ring-4 focus:ring-primary/10" /></div></div><div><label htmlFor="base-url" className="mb-2 block text-xs font-bold uppercase tracking-[0.12em] text-muted-foreground">Base URL <span className="font-normal normal-case tracking-normal">(optional)</span></label><input id="base-url" data-testid="input-base-url" type="url" value={form.baseUrl ?? ''} onChange={(event) => updateField('baseUrl', event.target.value)} placeholder="https://api.example.com/v1" className="h-11 w-full rounded-xl border border-input bg-background px-3 text-sm text-foreground outline-none transition placeholder:text-muted-foreground/70 focus:border-primary focus:ring-4 focus:ring-primary/10" /><p className="mt-2 text-xs leading-5 text-muted-foreground">Leave this blank to use the provider’s standard endpoint.</p></div></div>{feedback && <p role="status" aria-live="polite" className={`mt-5 rounded-xl px-4 py-3 text-sm ${feedback.kind === 'error' ? 'bg-destructive/10 text-destructive' : 'bg-primary/10 text-primary'}`}>{feedback.message}</p>}<div className="mt-6 flex flex-col-reverse gap-2 border-t border-border/70 pt-5 sm:flex-row sm:justify-end"><button type="button" data-testid="button-reset-settings" onClick={resetSettings} className="rounded-lg border border-border px-4 py-2.5 text-sm font-semibold text-muted-foreground transition hover:border-destructive/30 hover:text-destructive">Reset</button><button type="submit" data-testid="button-save-settings" className="rounded-lg bg-primary px-4 py-2.5 text-sm font-bold text-primary-foreground transition hover:bg-primary/90">Save provider settings</button></div></form></section><div className="mt-5 rounded-2xl border border-dashed border-border bg-background/45 p-5"><div className="flex items-start gap-3"><LockKeyhole className="mt-0.5 h-4 w-4 shrink-0 text-primary" /><div><h2 className="text-sm font-bold">Privacy by default</h2><p className="mt-1 text-xs leading-5 text-muted-foreground">Only non-secret provider preferences survive a reload. API keys are masked in the interface, omitted from local history, and will be attached only when you deliberately start a provider request.</p></div></div></div><Link href="/" data-testid="link-back-workspace" className="mt-9 inline-flex items-center gap-2 text-sm font-bold text-primary hover:gap-3 transition">Back to workspace <ChevronRight className="h-4 w-4" /></Link></main></AppFrame>;
 }
 
+function WorkspaceBackupSection() {
+  const fileInputRef = useRef<HTMLInputElement>(null);
+  const [busy, setBusy] = useState<'export' | 'import' | false>(false);
+  const [feedback, setFeedback] = useState<{
+    kind: 'success' | 'error';
+    message: string;
+  }>();
+
+  const downloadBackup = async () => {
+    setBusy('export');
+    setFeedback(undefined);
+    try {
+      const backup = await exportWorkspaceBackup();
+      const blob = new Blob([JSON.stringify(backup, null, 2)], {
+        type: 'application/json',
+      });
+      const url = URL.createObjectURL(blob);
+      const link = document.createElement('a');
+      link.href = url;
+      link.download = `draftline-workspace-${new Date()
+        .toISOString()
+        .slice(0, 10)}.json`;
+      link.click();
+      URL.revokeObjectURL(url);
+      setFeedback({
+        kind: 'success',
+        message:
+          'Workspace backup downloaded. Keep this file somewhere safe; it does not contain provider credentials.',
+      });
+    } catch {
+      setFeedback({
+        kind: 'error',
+        message: 'The workspace backup could not be created. Try again.',
+      });
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const restoreBackup = async (file: File) => {
+    setBusy('import');
+    setFeedback(undefined);
+    try {
+      const parsed = JSON.parse(await file.text()) as unknown;
+      await importWorkspaceBackup(parsed);
+      window.dispatchEvent(new Event(WORKSPACE_BACKUP_IMPORTED_EVENT));
+      setFeedback({
+        kind: 'success',
+        message:
+          'Workspace restored. Your saved resumes, job descriptions, and generated results are available again.',
+      });
+    } catch (error) {
+      setFeedback({
+        kind: 'error',
+        message:
+          error instanceof WorkspaceBackupValidationError
+            ? error.message
+            : 'The workspace backup could not be restored. Choose a valid Draftline backup and try again.',
+      });
+    } finally {
+      setBusy(false);
+      if (fileInputRef.current) fileInputRef.current.value = '';
+    }
+  };
+
+  return (
+    <section
+      data-testid="workspace-backup-section"
+      className="mt-5 rounded-2xl border border-border bg-card/75 p-5 shadow-[var(--shadow-soft)] sm:p-7"
+    >
+      <div className="flex flex-wrap items-start justify-between gap-4">
+        <div>
+          <p className="label-caps">Local workspace</p>
+          <h2 className="mt-2 font-serif text-2xl font-semibold">
+            Keep a portable backup
+          </h2>
+        </div>
+        <div className="rounded-full bg-primary/10 px-3 py-1.5 text-[10px] font-bold uppercase tracking-[0.14em] text-primary">
+          No account required
+        </div>
+      </div>
+      <p className="mt-4 max-w-2xl text-sm leading-6 text-muted-foreground">
+        Browser storage survives normal reloads and HTTP-cache clearing, but
+        clearing site data can remove it. Export a local backup before clearing
+        storage or moving to another browser, then restore it here. Provider
+        credentials are never included.
+      </p>
+      <div className="mt-5 flex flex-col gap-2 sm:flex-row">
+        <button
+          type="button"
+          data-testid="button-export-workspace-backup"
+          onClick={() => void downloadBackup()}
+          disabled={busy !== false}
+          className="rounded-lg bg-primary px-4 py-2.5 text-sm font-bold text-primary-foreground transition hover:bg-primary/90 disabled:cursor-not-allowed disabled:opacity-60"
+        >
+          {busy === 'export' ? 'Preparing backup…' : 'Download backup'}
+        </button>
+        <input
+          ref={fileInputRef}
+          data-testid="input-import-workspace-backup"
+          type="file"
+          accept="application/json,.json"
+          className="hidden"
+          onChange={(event) => {
+            const file = event.target.files?.[0];
+            if (file) void restoreBackup(file);
+          }}
+        />
+        <button
+          type="button"
+          data-testid="button-import-workspace-backup"
+          onClick={() => fileInputRef.current?.click()}
+          disabled={busy !== false}
+          className="rounded-lg border border-border px-4 py-2.5 text-sm font-semibold text-foreground transition hover:border-primary/40 disabled:cursor-not-allowed disabled:opacity-60"
+        >
+          {busy === 'import' ? 'Restoring backup…' : 'Restore backup'}
+        </button>
+      </div>
+      {feedback && (
+        <p
+          role="status"
+          aria-live="polite"
+          className={`mt-4 rounded-xl px-4 py-3 text-sm ${
+            feedback.kind === 'error'
+              ? 'bg-destructive/10 text-destructive'
+              : 'bg-primary/10 text-primary'
+          }`}
+        >
+          {feedback.message}
+        </p>
+      )}
+    </section>
+  );
+}
+
 function SettingsPageV2() {
   const [mobileNavOpen, setMobileNavOpen] = useState(false);
   const health = useHealthCheck();
@@ -4714,8 +4865,8 @@ function SettingsPageV2() {
       setFeedback({
         kind: 'success',
         message: savingEditingId
-          ? 'Provider credential updated and encrypted in the database.'
-          : 'Provider credential saved and encrypted in the database.',
+          ? 'Provider settings updated and encrypted in the database.'
+          : 'Provider settings saved and encrypted in the database.',
       });
     } catch (error) {
       const message =
@@ -4847,6 +4998,7 @@ function SettingsPageV2() {
             </div>
           </form>
         </section>
+        <WorkspaceBackupSection />
         <div className="mt-5 rounded-2xl border border-dashed border-border bg-background/45 p-5"><div className="flex items-start gap-3"><LockKeyhole className="mt-0.5 h-4 w-4 shrink-0 text-primary" /><div><h2 className="text-sm font-bold">Encrypted credential cache</h2><p className="mt-1 text-xs leading-5 text-muted-foreground">Keys are masked in the interface and excluded from logs, history, URLs, and metadata responses. They are encrypted at rest in the provider cache and restored only for the active request.</p></div></div></div>
         <Link href="/" data-testid="link-back-workspace" className="mt-9 inline-flex items-center gap-2 text-sm font-bold text-primary hover:gap-3 transition">Back to workspace <ChevronRight className="h-4 w-4" /></Link>
       </main>

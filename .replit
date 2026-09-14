@@ -1,8 +1,12 @@
-modules = ["nodejs-24", "python-base-3.13"]
+modules = ["nodejs-24", "python-base-3.13", "postgresql-16"]
 
 [deployment]
 router = "application"
 deploymentTarget = "autoscale"
+
+[deployment.build]
+args = ["sh", "-c", "BUILD_OUTPUT_DIR=deploy-public PORT=21484 BASE_PATH=/ pnpm --filter @workspace/resume-tailoring run build && BUILD_OUTPUT_DIR=deploy-dist pnpm --filter @workspace/api-server run build"]
+env = { "NODE_ENV" = "production" }
 
 [deployment.postBuild]
 args = ["pnpm", "store", "prune"]

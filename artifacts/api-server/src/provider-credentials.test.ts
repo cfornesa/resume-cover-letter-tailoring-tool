@@ -55,7 +55,11 @@ async function withCredentialServer(
   const records = new Map<string, Parameters<CredentialRepository["create"]>[0]>();
   const repository: CredentialRepository = {
     async list(ownerId) {
-      return [...records.values()].filter((record) => record.ownerId === ownerId);
+      return [...records.values()]
+        .filter((record) => record.ownerId === ownerId)
+        .map((record) =>
+          Object.assign({ ...record }, { metadata: { label: record.label } }),
+        ) as never;
     },
     async create(value) {
       records.set(value.id, value);
@@ -114,6 +118,7 @@ test("provider credential CRUD keeps keys out of metadata and enforces owner sco
     const listed = await request(server, "GET", "/api/", owner);
     assert.equal(listed.status, 200);
     assert.doesNotMatch(listed.text, /private-provider-key/);
+    assert.doesNotMatch(listed.text, /"metadata"/);
     assert.match(listed.text, /gpt-4\.1/);
 
     const isolated = await request(server, "GET", "/api/", otherOwner);

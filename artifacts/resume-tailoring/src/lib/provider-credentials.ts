@@ -1,5 +1,4 @@
 import {
-  ProviderCredentialListSchema,
   ProviderCredentialMetadataSchema,
   ProviderSchema,
   type Provider,
@@ -113,8 +112,44 @@ async function request<T>(
   return parse(body);
 }
 
-function parseMetadata(body: unknown): ProviderCredentialMetadata {
-  return ProviderCredentialMetadataSchema.parse(body);
+function publicOptions(value: unknown): CredentialOptions {
+  if (typeof value !== "object" || value === null || Array.isArray(value)) {
+    return {};
+  }
+  const options = value as Record<string, unknown>;
+  return {
+    ...(typeof options.baseUrl === "string" ? { baseUrl: options.baseUrl } : {}),
+    ...(typeof options.model === "string" ? { model: options.model } : {}),
+    ...(typeof options.organization === "string"
+      ? { organization: options.organization }
+      : {}),
+  };
+}
+
+export function parseProviderCredentialMetadata(
+  body: unknown,
+): ProviderCredentialMetadata {
+  if (typeof body !== "object" || body === null || Array.isArray(body)) {
+    return ProviderCredentialMetadataSchema.parse(body);
+  }
+  const value = body as Record<string, unknown>;
+  return ProviderCredentialMetadataSchema.parse({
+    id: value.id,
+    provider: value.provider,
+    options: publicOptions(value.options),
+    ...(typeof value.label === "string" ? { label: value.label } : {}),
+    createdAt: value.createdAt,
+    updatedAt: value.updatedAt,
+  });
+}
+
+export function parseProviderCredentialList(
+  body: unknown,
+): ProviderCredentialMetadata[] {
+  if (!Array.isArray(body)) {
+    return ProviderCredentialMetadataSchema.array().parse(body);
+  }
+  return body.map(parseProviderCredentialMetadata);
 }
 
 function toRemoteProfile(
@@ -141,9 +176,7 @@ function toRemoteProfile(
 
 export const providerCredentials = {
   async list(): Promise<ProviderCredentialMetadata[]> {
-    return request("", { method: "GET" }, (body) =>
-      ProviderCredentialListSchema.parse(body),
-    );
+    return request("", { method: "GET" }, parseProviderCredentialList);
   },
 
   async create(input: {
@@ -163,7 +196,7 @@ export const providerCredentials = {
           ...(input.label ? { label: input.label } : {}),
         }),
       },
-      parseMetadata,
+      parseProviderCredentialMetadata,
     );
     return metadata;
   },
@@ -187,7 +220,7 @@ export const providerCredentials = {
           ...(input.options ? { options: input.options } : {}),
         }),
       },
-      parseMetadata,
+      parseProviderCredentialMetadata,
     );
   },
 

@@ -5,7 +5,8 @@ import type { CredentialRepository } from "./service";
 function requireDb() { if (!db) throw new Error("Credential storage is not configured"); return db; }
 function map(row: ProviderCredentialRow) {
   const metadata = row.metadata as { label?: unknown } | null;
-  return { ...row, ownerId: row.ownerId, provider: row.provider as any, options: row.options as any,
+  return { id: row.id, ownerId: row.ownerId, provider: row.provider as any, options: row.options as any,
+    ciphertext: row.ciphertext, iv: row.iv, tag: row.tag,
     ...(typeof metadata?.label === "string" ? { label: metadata.label } : {}),
     createdAt: row.createdAt.toISOString(), updatedAt: row.updatedAt.toISOString(),
   };

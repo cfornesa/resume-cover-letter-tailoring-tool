@@ -9,6 +9,7 @@ import test from "node:test";
 import {
   createLocalStore,
   GenerationSourceMissingError,
+  WorkspaceBackupValidationError,
 } from "../artifacts/resume-tailoring/src/lib/indexed-db.ts";
 import { ResumePasteInputSchema } from "../lib/api-zod/src/domain.ts";
 
@@ -114,6 +115,13 @@ class FakeObjectStore {
       return undefined;
     });
   }
+
+  clear() {
+    return new FakeRequest(this.transaction, () => {
+      this.store.records.clear();
+      return undefined;
+    });
+  }
 }
 
 class FakeDatabase {
@@ -204,6 +212,97 @@ function makeStore() {
   });
 }
 makeStore.databaseNumber = 0;
+
+test("exports and restores the local workspace without provider credentials", async () => {
+  const source = makeStore();
+  const profile = await source.createProfile({
+    name: "Backup Persona",
+    skills: ["TypeScript"],
+    workHistory: [],
+    achievements: [],
+    education: [],
+  });
+  const resume = await source.createResume({
+    profileId: profile.id,
+    rawText: "Backup resume",
+    source: "paste",
+  });
+  const jobDescription = await source.createJobDescription({
+    label: "Backup role",
+    jdText: "A role used for backup verification",
+    parsedResult,
+  });
+  const generation = await source.createGeneration({
+    profileId: profile.id,
+    jdId: jobDescription.id,
+    type: "resume",
+    content: "Generated resume backup",
+  });
+  const savedGeneration = await source.updateGeneration(generation.id, {
+    atsReport: {
+      matchScore: 91,
+      missingCritical: [],
+      missingPreferred: ["React"],
+      inferredIndustryGaps: [],
+    },
+  });
+  await source.saveWorkspaceDraft({
+    profileId: profile.id,
+    resumeId: resume.id,
+    jdId: jobDescription.id,
+    resumeText: resume.rawText,
+    jobDescriptionText: jobDescription.jdText,
+  });
+
+  const backup = await source.exportWorkspaceBackup();
+  assert.equal(backup.format, "draftline-workspace-backup");
+  assert.equal(backup.version, 1);
+  assert.deepEqual(backup.generations, [savedGeneration]);
+  assert.doesNotMatch(JSON.stringify(backup), /apiKey|ciphertext|providerCredentials/i);
+
+  const target = makeStore();
+  await target.importWorkspaceBackup(backup);
+  assert.deepEqual(await target.listProfiles(), [profile]);
+  assert.deepEqual(await target.listResumes(), [resume]);
+  assert.deepEqual(await target.listJobDescriptions(), [jobDescription]);
+  assert.deepEqual(await target.listGenerations(), [savedGeneration]);
+  assert.deepEqual(await target.getWorkspaceDraft(), await source.getWorkspaceDraft());
+});
+
+test("rejects an invalid backup before replacing local records", async () => {
+  const store = makeStore();
+  const profile = await store.createProfile({
+    name: "Keep Me",
+    skills: [],
+    workHistory: [],
+    achievements: [],
+    education: [],
+  });
+  const invalidBackup = {
+    format: "draftline-workspace-backup",
+    version: 1,
+    exportedAt: "2026-09-05T12:00:00.000Z",
+    profiles: [],
+    resumes: [],
+    jobDescriptions: [],
+    generations: [
+      {
+        id: "generation-1",
+        profileId: "missing-profile",
+        jdId: "missing-job",
+        type: "resume",
+        content: "Should never be imported",
+        createdAt: "2026-09-05T12:00:00.000Z",
+      },
+    ],
+  };
+
+  await assert.rejects(
+    () => store.importWorkspaceBackup(invalidBackup),
+    WorkspaceBackupValidationError,
+  );
+  assert.deepEqual(await store.listProfiles(), [profile]);
+});
 
 test("normalizes pasted resumes, replaces the linked record, and clears it", async () => {
   const store = makeStore();

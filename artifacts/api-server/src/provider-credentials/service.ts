@@ -20,6 +20,17 @@ export type CredentialCrypto = {
   decrypt(value: Pick<StoredCredential, "ciphertext" | "iv" | "tag">): string;
 };
 
+function publicMetadata(value: StoredCredential): CredentialMetadata {
+  return {
+    id: value.id,
+    provider: value.provider,
+    options: value.options,
+    ...(value.label ? { label: value.label } : {}),
+    createdAt: value.createdAt,
+    updatedAt: value.updatedAt,
+  };
+}
+
 export function sessionCrypto(secret = process.env.SESSION_SECRET): CredentialCrypto {
   if (!secret || secret.length < 32) throw new Error("Credential encryption is not configured");
   const key = createHash("sha256").update(secret, "utf8").digest();
@@ -42,14 +53,15 @@ export function sessionCrypto(secret = process.env.SESSION_SECRET): CredentialCr
 
 export class ProviderCredentialService {
   constructor(private readonly repository: CredentialRepository, private readonly crypto: CredentialCrypto) {}
-  async list(ownerId: string) { return (await this.repository.list(ownerId)).map(({ ownerId: _, ciphertext: __, iv: ___, tag: ____, ...metadata }) => metadata); }
+  async list(ownerId: string) {
+    return (await this.repository.list(ownerId)).map(publicMetadata);
+  }
   async create(ownerId: string, input: { provider: Provider; apiKey: string; options: ProviderCredentialOptions; label?: string }) {
     const now = new Date().toISOString();
     const encrypted = this.crypto.encrypt(input.apiKey);
     const value: StoredCredential = { id: randomBytes(16).toString("hex"), ownerId, provider: input.provider, options: input.options, ...(input.label ? { label: input.label } : {}), createdAt: now, updatedAt: now, ...encrypted };
     await this.repository.create(value);
-    const { ownerId: _, ciphertext: __, iv: ___, tag: ____, ...metadata } = value;
-    return metadata;
+    return publicMetadata(value);
   }
   async update(ownerId: string, id: string, input: { apiKey?: string; options?: ProviderCredentialOptions; label?: string }) {
     const { apiKey, ...safeInput } = input;
@@ -57,8 +69,7 @@ export class ProviderCredentialService {
     if (apiKey !== undefined) Object.assign(patch, this.crypto.encrypt(apiKey));
     const updated = await this.repository.update(ownerId, id, patch);
     if (!updated) return undefined;
-    const { ownerId: _, ciphertext: __, iv: ___, tag: ____, ...metadata } = updated;
-    return metadata;
+    return publicMetadata(updated);
   }
   delete(ownerId: string, id: string) { return this.repository.delete(ownerId, id); }
   async reveal(ownerId: string, id: string) {
