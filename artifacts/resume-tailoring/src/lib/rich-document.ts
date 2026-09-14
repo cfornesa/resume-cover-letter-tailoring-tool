@@ -41,7 +41,7 @@ export function isRichDocument(value: string): boolean {
 }
 
 export function serializeRichDocument(html: string): string {
-  return `${RICH_DOCUMENT_PREFIX}\n${html.trim()}`;
+  return `${RICH_DOCUMENT_PREFIX}\n${sanitizeRichHtml(html)}`;
 }
 
 function storedHtml(value: string): string | undefined {
@@ -89,7 +89,97 @@ function parseHtml(value: string): HtmlNode {
 }
 
 function safeHref(value: string | undefined): string | undefined {
-  return value && /^(?:https?:\/\/|mailto:)/i.test(value) ? value : undefined;
+  const normalized = value?.trim();
+  if (!normalized || /[\u0000-\u001f\u007f]/.test(normalized)) return undefined;
+  if (!/^(?:https?:\/\/|mailto:)/i.test(normalized)) return undefined;
+  try {
+    const url = new URL(normalized);
+    if (url.protocol === 'mailto:') return normalized;
+    return url.protocol === 'http:' || url.protocol === 'https:'
+      ? normalized
+      : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+const allowedBlockTags = new Set([
+  'p',
+  'h1',
+  'h2',
+  'h3',
+  'h4',
+  'h5',
+  'h6',
+  'blockquote',
+  'ul',
+  'ol',
+  'li',
+  'div',
+  'section',
+  'article',
+]);
+const allowedInlineTags = new Set([
+  'strong',
+  'b',
+  'em',
+  'i',
+  's',
+  'strike',
+  'del',
+  'a',
+  'br',
+]);
+const droppedContentTags = new Set([
+  'script',
+  'style',
+  'iframe',
+  'object',
+  'embed',
+  'template',
+  'svg',
+  'math',
+]);
+
+function renderSafeHtmlNode(node: HtmlNode): string {
+  if (droppedContentTags.has(node.tag)) return '';
+  if (node.tag === 'root') {
+    return node.children
+      .map((child) =>
+        typeof child === 'string' ? escapeHtml(child) : renderSafeHtmlNode(child),
+      )
+      .join('');
+  }
+  if (node.tag === 'br') return '<br>';
+
+  const children = node.children
+    .map((child) =>
+      typeof child === 'string' ? escapeHtml(child) : renderSafeHtmlNode(child),
+    )
+    .join('');
+  if (!allowedBlockTags.has(node.tag) && !allowedInlineTags.has(node.tag)) {
+    return children;
+  }
+  if (node.tag === 'a') {
+    const href = safeHref(node.attributes.href);
+    return href
+      ? `<a href="${escapeHtml(href)}">${children}</a>`
+      : children;
+  }
+  return `<${node.tag}>${children}</${node.tag}>`;
+}
+
+/**
+ * Keep source HTML limited to the tags and link schemes supported by the
+ * editor. Unsupported markup loses formatting but retains readable text.
+ */
+export function sanitizeRichHtml(value: string): string {
+  if (!value.trim()) return '<p></p>';
+  return renderSafeHtmlNode(parseHtml(value)).trim() || '<p></p>';
+}
+
+export function sanitizeRichDocument(value: string): string | undefined {
+  return isRichDocument(value) ? serializeRichDocument(value) : undefined;
 }
 
 function inlineRuns(
@@ -234,22 +324,23 @@ export function plainTextToEditorHtml(value: string): string {
 }
 
 export function richDocumentToEditorHtml(value: string): string {
-  return storedHtml(value) ?? plainTextToEditorHtml(value);
+  const html = storedHtml(value);
+  return html ? sanitizeRichHtml(html) : plainTextToEditorHtml(value);
 }
 
 export function richDocumentToPlainText(value: string): string {
   const html = storedHtml(value);
   if (!html) return value.replace(/\r\n?/g, '\n').trim();
-
-  const text = html
-    .replace(/<a\b[^>]*href=(['"])(.*?)\1[^>]*>([\s\S]*?)<\/a>/gi, '$3 ($2)')
-    .replace(/<br\s*\/?>/gi, '\n')
-    .replace(/<li\b[^>]*>/gi, '- ')
-    .replace(/<\/(?:p|h[1-6]|li|blockquote|div|ul|ol)>/gi, '\n')
-    .replace(/<[^>]*>/g, '')
-    .replace(/&(?:nbsp|amp|lt|gt|quot|#39|#x27);/gi, decodeHtml);
-
+  const blocks = richDocumentToBlocks(serializeRichDocument(html));
+  if (!blocks?.length) return '';
+  const text = blocks.map((block) => {
+    const line = block.text
+      .map((run) => (run.href ? `${run.text} (${run.href})` : run.text))
+      .join('');
+    return block.kind === 'list-item' ? `- ${line}` : line;
+  });
   return text
+    .join('\n')
     .replace(/[ \t]+\n/g, '\n')
     .replace(/\n{3,}/g, '\n\n')
     .trim();

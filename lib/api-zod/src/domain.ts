@@ -106,6 +106,11 @@ export const ResumeSchema = z
     profileId: RecordIdSchema.optional(),
     label: RecordLabelSchema,
     rawText: ResumeTextSchema,
+    /**
+     * Optional serialized rich source content. rawText remains the normalized
+     * visible-text representation used by parsing, search, and providers.
+     */
+    richText: z.string().max(MAX_RESUME_TEXT_LENGTH).optional(),
     source: ResumeSourceSchema,
     createdAt: TimestampSchema,
   })
@@ -127,6 +132,11 @@ export const JobDescriptionSchema = z
     id: RecordIdSchema,
     label: RecordLabelSchema,
     jdText: NonEmptyTextSchema.max(100_000),
+    /**
+     * Optional serialized rich source content. jdText remains the normalized
+     * visible-text representation used by parsing, search, and providers.
+     */
+    richText: z.string().max(100_000).optional(),
     parsedResult: ParsedJobDescriptionSchema,
     createdAt: TimestampSchema,
   })

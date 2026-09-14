@@ -12757,6 +12757,120 @@ test("autosaves rich edits after a pause and recovers from a failed write", asyn
   }
 });
 
+test("preserves rich source paste while keeping visible text for workspace consumers", async () => {
+  const appPort = await getFreePort();
+  const appProcess = spawn(
+    "pnpm",
+    ["--filter", "@workspace/resume-tailoring", "run", "dev"],
+    {
+      env: {
+        ...process.env,
+        BASE_PATH: "/",
+        PORT: String(appPort),
+        NODE_ENV: "test",
+      },
+      detached: true,
+      stdio: "ignore",
+    },
+  );
+  const browserProfile = await mkdtemp(
+    join(tmpdir(), "rich-source-browser-"),
+  );
+  let browser;
+  let client;
+  let sessionId;
+
+  try {
+    const appUrl = `http://127.0.0.1:${appPort}/`;
+    await waitForHttp(appUrl);
+    ({ browser, client, sessionId } = await launchBrowser(
+      appUrl,
+      browserProfile,
+    ));
+    await waitForTestId(client, sessionId, "rich-source-editor-resume");
+    await waitForTestId(client, sessionId, "rich-source-editor-job-description");
+
+    await evaluate(
+      client,
+      sessionId,
+      `(() => {
+        const editors = [...document.querySelectorAll(".ProseMirror")];
+        if (editors.length < 2) throw new Error("Source editors were not mounted.");
+        const values = [
+          "<h2>Candidate</h2><p><strong>Engineer</strong> <a href=\\"https://example.com\\">portfolio</a><script>alert(1)</script></p><ul><li>Built products</li></ul>",
+          "<h2>Role</h2><p>Build <em>reliable</em> systems</p><ol><li>Lead delivery</li></ol>",
+        ];
+        editors.slice(0, 2).forEach((editor, index) => {
+          editor.innerHTML = values[index];
+          editor.dispatchEvent(new InputEvent("input", {
+            bubbles: true,
+            inputType: "insertText",
+            data: "rich source",
+          }));
+        });
+        return true;
+      })()`,
+    );
+    await evaluate(
+      client,
+      sessionId,
+      "new Promise((resolve) => setTimeout(resolve, 1200))",
+    );
+
+    const stored = await evaluate(
+      client,
+      sessionId,
+      `import("/src/lib/indexed-db.ts").then(async ({ createLocalStore }) => {
+        const draft = await createLocalStore().getWorkspaceDraft();
+        return {
+          resumeText: draft?.resumeText,
+          jobDescriptionText: draft?.jobDescriptionText,
+          resumeRichText: draft?.resumeRichText,
+          jobDescriptionRichText: draft?.jobDescriptionRichText,
+        };
+      })`,
+    );
+    assert.equal(
+      stored.resumeText,
+      "Candidate\nEngineer portfolio (https://example.com)\n- Built products",
+    );
+    assert.equal(
+      stored.jobDescriptionText,
+      "Role\nBuild reliable systems\n- Lead delivery",
+    );
+    assert.match(stored.resumeRichText, /<strong>Engineer<\/strong>/);
+    assert.match(stored.resumeRichText, /https:\/\/example\.com/);
+    assert.doesNotMatch(stored.resumeRichText, /script|alert/);
+    assert.match(stored.jobDescriptionRichText, /<em>reliable<\/em>/);
+
+    await reloadBrowserPage(client, sessionId);
+    await waitForTestId(client, sessionId, "rich-source-editor-resume");
+    await waitForTestId(client, sessionId, "rich-source-editor-job-description");
+    const restored = await evaluate(
+      client,
+      sessionId,
+      `([...document.querySelectorAll(".ProseMirror")].slice(0, 2)).map((editor) => editor.innerHTML)`,
+    );
+    assert.match(restored[0], /<strong>Engineer<\/strong>/);
+    assert.match(
+      restored[0],
+      /<a [^>]*href="https:\/\/example.com"[^>]*>portfolio<\/a>/,
+    );
+    assert.doesNotMatch(restored[0], /script|alert/);
+    assert.match(restored[1], /<em>reliable<\/em>/);
+  } finally {
+    await client?.close();
+    await stopProcess(browser);
+    await stopProcess(appProcess);
+    await rm(browserProfile, {
+      recursive: true,
+      force: true,
+      maxRetries: 10,
+      retryDelay: 100,
+    });
+  }
+});
+
 test("supports full-screen rich editing with save, reset, close protection, and reload persistence", async () => {
   const appPort = await getFreePort();
   const appProcess = spawn(

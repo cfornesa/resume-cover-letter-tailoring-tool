@@ -50,6 +50,8 @@ import {
   type LibraryChange,
 } from '@/lib/indexed-db';
 import { trackEvent } from '@/lib/analytics';
+import { RichSourceEditor } from '@/components/rich-source-editor';
+import { richDocumentToPlainText } from '@/lib/rich-document';
 
 type LibraryTab = 'profiles' | 'resumes' | 'jobs' | 'generations';
 type ResumeFilter = 'all' | 'assigned' | 'unassigned';
@@ -64,11 +66,13 @@ type ResumeFormState = {
   profileId: string;
   label: string;
   rawText: string;
+  richText: string;
   source: 'paste' | 'upload';
 };
 type JobFormState = {
   label: string;
   jdText: string;
+  richText: string;
 };
 type DeleteTarget =
   | { kind: 'profile'; record: Profile }
@@ -147,6 +151,7 @@ const emptyResume: ResumeFormState = {
   profileId: '',
   label: '',
   rawText: '',
+  richText: '',
   source: 'paste',
 };
 
@@ -611,6 +616,7 @@ function ResumeForm({
           profileId: resume.profileId ?? '',
           label: resume.label ?? '',
           rawText: resume.rawText,
+           richText: resume.richText ?? resume.rawText,
           source: resume.source,
         }
       : { ...emptyResume, profileId: profiles[0]?.id ?? '' },
@@ -626,8 +632,8 @@ function ResumeForm({
     try {
       const association = form.profileId ? { profileId: form.profileId } : { profileId: null };
       const saved = resume
-        ? await updateResume(resume.id, { ...association, label: form.label, rawText: form.rawText.trim(), source: form.source }, { expectedRecord: resume })
-        : await createResume({ ...(form.profileId ? { profileId: form.profileId } : {}), label: form.label, rawText: form.rawText.trim(), source: form.source });
+         ? await updateResume(resume.id, { ...association, label: form.label, rawText: form.rawText.trim(), richText: form.richText, source: form.source }, { expectedRecord: resume })
+         : await createResume({ ...(form.profileId ? { profileId: form.profileId } : {}), label: form.label, rawText: form.rawText.trim(), richText: form.richText, source: form.source });
       await onSaved(saved);
     } catch (caught) {
       setError(caught instanceof Error ? caught.message : 'The resume could not be saved.');
@@ -656,8 +662,37 @@ function ResumeForm({
           className="library-input"
         />
       </Field>
-      <Field label="Resume text" hint="This stays in this browser and is only sent to the provider when you use a future tailoring action.">
-        <textarea data-testid={resume ? `textarea-edit-resume-${resume.id}` : 'textarea-new-resume'} autoFocus={!resume} value={form.rawText} onChange={(event) => setForm((current) => ({ ...current, rawText: event.target.value }))} placeholder="Paste the resume you want to reuse…" className="library-textarea min-h-64" />
+      <Field label="Resume source" hint="Formatting and supported links stay in this browser; visible text is used for parsing and provider requests.">
+        <RichSourceEditor
+          content={form.richText || form.rawText}
+          label="Resume source"
+          testId={resume ? `rich-editor-edit-resume-${resume.id}` : 'rich-editor-new-resume'}
+          onChange={(richText) =>
+            setForm((current) => ({
+              ...current,
+              richText,
+              rawText: richDocumentToPlainText(richText),
+            }))
+          }
+        />
+        <textarea
+          aria-hidden="true"
+          tabIndex={-1}
+          value={form.rawText}
+          onChange={(event) =>
+            setForm((current) => ({
+              ...current,
+              rawText: event.target.value,
+              richText: event.target.value,
+            }))
+          }
+          data-testid={
+            resume
+              ? `textarea-edit-resume-${resume.id}`
+              : 'textarea-new-resume'
+          }
+          className="sr-only"
+        />
       </Field>
       <Field label="Source">
         <select data-testid={resume ? `select-edit-resume-source-${resume.id}` : 'select-new-resume-source'} value={form.source} onChange={(event) => setForm((current) => ({ ...current, source: event.target.value as ResumeFormState['source'] }))} className="library-input">
@@ -688,6 +723,7 @@ function JobForm({
   const [form, setForm] = useState<JobFormState>(() => ({
     label: job.label ?? '',
     jdText: job.jdText,
+    richText: job.richText ?? job.jdText,
   }));
   const [error, setError] = useState('');
   const [saving, setSaving] = useState(false);
@@ -703,7 +739,11 @@ function JobForm({
     try {
       const saved = await updateJobDescription(
         job.id,
-        { label: form.label, jdText: form.jdText.trim() },
+        {
+          label: form.label,
+          jdText: form.jdText.trim(),
+          richText: form.richText,
+        },
         { expectedRecord: job },
       );
       await onSaved(saved);
@@ -744,18 +784,34 @@ function JobForm({
         />
       </Field>
       <Field
-        label="Job description"
+        label="Job description source"
         hint="This edit keeps the current parsed details paired with the saved record. Reparse it from the workspace when you want to replace those details."
       >
+        <RichSourceEditor
+          content={form.richText || form.jdText}
+          label="Job description source"
+          testId={`rich-editor-edit-job-${job.id}`}
+          onChange={(richText) =>
+            setForm((current) => ({
+              ...current,
+              richText,
+              jdText: richDocumentToPlainText(richText),
+            }))
+          }
+        />
         <textarea
-          autoFocus
+          aria-hidden="true"
+          tabIndex={-1}
           value={form.jdText}
           onChange={(event) =>
-            setForm((current) => ({ ...current, jdText: event.target.value }))
+            setForm((current) => ({
+              ...current,
+              jdText: event.target.value,
+              richText: event.target.value,
+            }))
           }
           data-testid={`textarea-edit-job-${job.id}`}
-          placeholder="Paste the job description here…"
-          className="library-textarea min-h-64"
+          className="sr-only"
         />
       </Field>
       <div className="rounded-xl border border-border bg-secondary/50 p-4 text-sm leading-6 text-muted-foreground">
@@ -1363,8 +1419,12 @@ export function LibraryPage() {
   ) => {
     const draft = await getWorkspaceDraft();
     if (draft?.resumeId !== resumeId) return false;
+    const savedResume = await localStore.getResume(resumeId);
+    if (!savedResume) return false;
     const savedDraft = await saveWorkspaceDraft({
       profileId: profileId ?? null,
+      resumeText: savedResume.rawText,
+      resumeRichText: savedResume.richText ?? savedResume.rawText,
     });
     setActiveDraft(savedDraft);
     return true;
@@ -1376,6 +1436,7 @@ export function LibraryPage() {
       const savedDraft = await saveWorkspaceDraft({
         jdId: saved.id,
         jobDescriptionText: saved.jdText,
+        jobDescriptionRichText: saved.richText ?? saved.jdText,
       });
       setActiveDraft(savedDraft);
     }
@@ -1442,13 +1503,24 @@ export function LibraryPage() {
     const resume = resumes.find((item) => item.profileId === profile.id);
     await saveWorkspaceDraft({
       profileId: profile.id,
-      ...(resume ? { resumeId: resume.id, resumeText: resume.rawText } : { resumeId: null, resumeText: '' }),
+      ...(resume
+        ? {
+            resumeId: resume.id,
+            resumeText: resume.rawText,
+            resumeRichText: resume.richText ?? resume.rawText,
+          }
+        : { resumeId: null, resumeText: '', resumeRichText: null }),
     });
     await refresh();
   };
 
   const useResume = async (resume: Resume) => {
-    await saveWorkspaceDraft({ profileId: resume.profileId, resumeId: resume.id, resumeText: resume.rawText });
+    await saveWorkspaceDraft({
+      profileId: resume.profileId,
+      resumeId: resume.id,
+      resumeText: resume.rawText,
+      resumeRichText: resume.richText ?? resume.rawText,
+    });
     await refresh();
   };
 
@@ -1505,6 +1577,7 @@ export function LibraryPage() {
         jdId: job.id,
         resumeText: generation.content,
         jobDescriptionText: job.jdText,
+        jobDescriptionRichText: job.richText ?? job.jdText,
       });
       setGenerationSelection({ generationId: generation.id, status: 'ready' });
       await refresh();
@@ -1522,14 +1595,31 @@ export function LibraryPage() {
       if (kind === 'profile') {
         await deleteProfile(record.id, { expectedRecord: record });
         if (draft?.profileId === record.id) {
-          await saveWorkspaceDraft({ profileId: null, resumeId: null, resumeText: '' });
+          await saveWorkspaceDraft({
+            profileId: null,
+            resumeId: null,
+            resumeText: '',
+            resumeRichText: null,
+          });
         }
       } else if (kind === 'resume') {
         await deleteResume(record.id, { expectedRecord: record });
-        if (draft?.resumeId === record.id) await saveWorkspaceDraft({ resumeId: null, resumeText: '' });
+        if (draft?.resumeId === record.id) {
+          await saveWorkspaceDraft({
+            resumeId: null,
+            resumeText: '',
+            resumeRichText: null,
+          });
+        }
       } else if (kind === 'job') {
         await deleteJobDescription(record.id, { expectedRecord: record });
-        if (draft?.jdId === record.id) await saveWorkspaceDraft({ jdId: null, jobDescriptionText: '' });
+        if (draft?.jdId === record.id) {
+          await saveWorkspaceDraft({
+            jdId: null,
+            jobDescriptionText: '',
+            jobDescriptionRichText: null,
+          });
+        }
       } else if (kind === 'generation') {
         await deleteGeneration(record.id, { expectedRecord: record });
         offerGenerationUndo(record);

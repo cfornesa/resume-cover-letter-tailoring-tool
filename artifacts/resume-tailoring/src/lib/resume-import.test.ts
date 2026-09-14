@@ -107,3 +107,23 @@ test("extracts editable text from a text-based PDF", async () => {
   assert.equal(imported.source, "upload");
   assert.equal(imported.format, "pdf");
 });
+
+test("imports supported HTML with safe rich content and visible text", async () => {
+  const imported = await importResumeFile(
+    file(
+      "resume.html",
+      new TextEncoder().encode(
+        '<h1>Alex Candidate</h1><p><strong>Engineer</strong> · <a href="https://example.com">portfolio</a></p><script>alert(1)</script>',
+      ),
+      "text/html",
+    ),
+  );
+
+  assert.equal(imported.format, "html");
+  assert.equal(
+    imported.rawText,
+    "Alex Candidate\nEngineer · portfolio (https://example.com)",
+  );
+  assert.match(imported.richText ?? "", /draftline-rich-document:v1/);
+  assert.doesNotMatch(imported.richText ?? "", /script|alert/);
+});

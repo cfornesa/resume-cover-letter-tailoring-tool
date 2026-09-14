@@ -20,6 +20,10 @@ import {
   TimestampSchema,
 } from "@workspace/api-zod";
 import { z } from "zod";
+import {
+  isRichDocument,
+  sanitizeRichDocument,
+} from "@/lib/rich-document";
 
 export const LOCAL_DATABASE_NAME = "draftline-local";
 export const LOCAL_DATABASE_VERSION = 1;
@@ -41,6 +45,8 @@ export interface WorkspaceDraft {
   jdId?: string;
   resumeText: string;
   jobDescriptionText: string;
+  resumeRichText?: string;
+  jobDescriptionRichText?: string;
   updatedAt: string;
   /**
    * Monotonically increases for each successful draft write. The revision and
@@ -71,6 +77,8 @@ const WorkspaceDraftSchema = z
     jdId: RecordIdSchema.optional(),
     resumeText: z.string().max(100_000),
     jobDescriptionText: z.string().max(100_000),
+    resumeRichText: z.string().max(100_000).optional(),
+    jobDescriptionRichText: z.string().max(100_000).optional(),
     updatedAt: TimestampSchema,
     revision: z.number().int().nonnegative(),
   })
@@ -104,13 +112,14 @@ export type UpdateProfileInput = Partial<CreateProfileInput>;
 
 export type CreateResumeInput = Omit<Resume, "id" | "createdAt">;
 export type UpdateResumeInput = Partial<Pick<Resume, "rawText" | "source">> & {
+  richText?: string | null;
   profileId?: string | null;
   label?: string;
 };
 
 export type CreateJobDescriptionInput = Omit<JobDescription, "id" | "createdAt">;
 export type UpdateJobDescriptionInput = Partial<
-  Pick<JobDescription, "jdText" | "parsedResult" | "label">
+  Pick<JobDescription, "jdText" | "parsedResult" | "label" | "richText">
 >;
 
 export type CreateGenerationInput = Omit<Generation, "id" | "createdAt">;
@@ -121,13 +130,27 @@ export type UpdateGenerationInput = Partial<
 export type WorkspaceDraftInput = Partial<
   Omit<
     WorkspaceDraft,
-    "id" | "updatedAt" | "revision" | "profileId" | "resumeId" | "jdId"
+    | "id"
+    | "updatedAt"
+    | "revision"
+    | "profileId"
+    | "resumeId"
+    | "jdId"
+    | "resumeRichText"
+    | "jobDescriptionRichText"
   >
 > & {
   profileId?: string | null;
   resumeId?: string | null;
   jdId?: string | null;
+  resumeRichText?: string | null;
+  jobDescriptionRichText?: string | null;
 };
+
+function normalizeRichText(value: string | null | undefined): string | undefined {
+  if (!value || !isRichDocument(value)) return undefined;
+  return sanitizeRichDocument(value);
+}
 
 export interface WorkspaceDraftSaveOptions {
   expectedUpdatedAt?: string;
@@ -610,7 +633,17 @@ function normalizeRecordLabel(label: string | undefined): string | undefined {
 }
 
 function normalizeWorkspaceDraft(draft: WorkspaceDraft): WorkspaceDraft {
-  const normalized = { ...draft };
+  const resumeRichText = normalizeRichText(draft.resumeRichText);
+  const jobDescriptionRichText = normalizeRichText(
+    draft.jobDescriptionRichText,
+  );
+  const normalized = {
+    ...draft,
+    ...(resumeRichText ? { resumeRichText } : { resumeRichText: undefined }),
+    ...(jobDescriptionRichText
+      ? { jobDescriptionRichText }
+      : { jobDescriptionRichText: undefined }),
+  };
   Object.defineProperty(normalized, "revision", {
     configurable: true,
     enumerable: false,
@@ -660,7 +693,24 @@ export function parseWorkspaceBackup(input: unknown): WorkspaceBackup {
     throw new WorkspaceBackupValidationError();
   }
 
-  return backup;
+  return {
+    ...backup,
+    resumes: backup.resumes.map((resume) => ({
+      ...resume,
+      ...(normalizeRichText(resume.richText)
+        ? { richText: normalizeRichText(resume.richText) }
+        : { richText: undefined }),
+    })),
+    jobDescriptions: backup.jobDescriptions.map((jobDescription) => ({
+      ...jobDescription,
+      ...(normalizeRichText(jobDescription.richText)
+        ? { richText: normalizeRichText(jobDescription.richText) }
+        : { richText: undefined }),
+    })),
+    ...(backup.draft
+      ? { draft: normalizeWorkspaceDraft(backup.draft) }
+      : {}),
+  };
 }
 
 export function createLocalStore(options: LocalStoreOptions = {}): LocalStore {
@@ -1228,6 +1278,9 @@ export function createLocalStore(options: LocalStoreOptions = {}): LocalStore {
     const { label, ...resumeInput } = input;
     const resume = ResumeSchema.parse({
       ...resumeInput,
+      ...(normalizeRichText(input.richText)
+        ? { richText: normalizeRichText(input.richText) }
+        : {}),
       ...(normalizeRecordLabel(label)
         ? { label: normalizeRecordLabel(label) }
         : {}),
@@ -1270,7 +1323,7 @@ export function createLocalStore(options: LocalStoreOptions = {}): LocalStore {
       id,
       options,
       (current) => {
-        const { profileId, label, ...rest } = input;
+        const { profileId, label, richText, ...rest } = input;
         const currentWithoutLabel =
           label === undefined
             ? current
@@ -1280,6 +1333,13 @@ export function createLocalStore(options: LocalStoreOptions = {}): LocalStore {
         const updated = {
           ...currentWithoutLabel,
           ...rest,
+          ...(richText === null
+            ? { richText: undefined }
+            : richText !== undefined
+              ? normalizeRichText(richText)
+                ? { richText: normalizeRichText(richText) }
+                : { richText: undefined }
+              : {}),
           ...(label !== undefined
             ? normalizeRecordLabel(label)
               ? { label: normalizeRecordLabel(label) }
@@ -1331,10 +1391,13 @@ export function createLocalStore(options: LocalStoreOptions = {}): LocalStore {
       id: true,
       createdAt: true,
     }).parse(input);
-    const { label, ...jobInput } = validatedInput;
+    const { label, richText, ...jobInput } = validatedInput;
     const normalizedLabel = normalizeRecordLabel(label);
     const jobDescription: JobDescription = {
       ...jobInput,
+      ...(normalizeRichText(richText)
+        ? { richText: normalizeRichText(richText) }
+        : {}),
       ...(normalizedLabel ? { label: normalizedLabel } : {}),
       id: idFactory(),
       createdAt: now(),
@@ -1368,8 +1431,15 @@ export function createLocalStore(options: LocalStoreOptions = {}): LocalStore {
     const validatedInput = JobDescriptionSchema.partial()
       .pick({ jdText: true, parsedResult: true, label: true })
       .parse(input);
+    const normalizedRichText =
+      "richText" in input ? normalizeRichText(input.richText) : undefined;
     const normalizedInput = {
       ...validatedInput,
+      ...("richText" in input
+        ? normalizedRichText
+          ? { richText: normalizedRichText }
+          : { richText: undefined }
+        : {}),
       ...(validatedInput.label !== undefined
         ? normalizeRecordLabel(validatedInput.label)
           ? { label: normalizeRecordLabel(validatedInput.label) }
@@ -1767,6 +1837,24 @@ export function createLocalStore(options: LocalStoreOptions = {}): LocalStore {
             input.jobDescriptionText ??
             existingDraft?.jobDescriptionText ??
             "",
+          ...(input.resumeRichText !== undefined
+            ? input.resumeRichText
+              ? { resumeRichText: normalizeRichText(input.resumeRichText) }
+              : {}
+            : existingDraft?.resumeRichText
+              ? { resumeRichText: existingDraft.resumeRichText }
+              : {}),
+          ...(input.jobDescriptionRichText !== undefined
+            ? input.jobDescriptionRichText
+              ? {
+                  jobDescriptionRichText: normalizeRichText(
+                    input.jobDescriptionRichText,
+                  ),
+                }
+              : {}
+            : existingDraft?.jobDescriptionRichText
+              ? { jobDescriptionRichText: existingDraft.jobDescriptionRichText }
+              : {}),
           updatedAt: now(),
           revision: (existingDraft?.revision ?? 0) + 1,
         };

@@ -83,6 +83,7 @@ import {
 } from '@/lib/indexed-db';
 import { ExportGateDialog } from '@/components/export-gate';
 import { RichDraftEditor } from '@/components/rich-draft-editor';
+import { RichSourceEditor } from '@/components/rich-source-editor';
 import {
   createExportFile,
   downloadBlob,
@@ -106,7 +107,10 @@ import {
   setProviderFixtureMode,
 } from '@/lib/provider-fixture';
 import { safeProviderErrorMessage } from '@/lib/provider-errors';
-import { richDocumentToPlainText } from '@/lib/rich-document';
+import {
+  richDocumentToPlainText,
+  serializeRichDocument,
+} from '@/lib/rich-document';
 
 import {
   ArrowUpRight,
@@ -179,8 +183,10 @@ function generationForDraft(
 
 function Home() {
   const [resume, setResume] = useState('');
+  const [resumeRichText, setResumeRichText] = useState('');
   const [resumeId, setResumeId] = useState<string>();
   const [savedResumeText, setSavedResumeText] = useState('');
+  const [savedResumeRichText, setSavedResumeRichText] = useState('');
   const [resumeLabel, setResumeLabel] = useState('');
   const [savedResumes, setSavedResumes] = useState<Resume[]>([]);
   const [selectedSavedResumeId, setSelectedSavedResumeId] = useState('');
@@ -189,6 +195,7 @@ function Home() {
   const [profiles, setProfiles] = useState<Profile[]>([]);
   const [activeProfileId, setActiveProfileId] = useState<string>();
   const [jobDescription, setJobDescription] = useState('');
+  const [jobDescriptionRichText, setJobDescriptionRichText] = useState('');
   const [jobDescriptionId, setJobDescriptionId] = useState<string>();
   const [jobDescriptionLabel, setJobDescriptionLabel] = useState('');
   const [selectedSavedJobId, setSelectedSavedJobId] = useState('');
@@ -267,7 +274,6 @@ function Home() {
       fixtureEnabled: Boolean(getProviderFixtureSettings()),
     };
   });
-  const resumeRef = useRef<HTMLTextAreaElement>(null);
   const draftHydratedRef = useRef(false);
   const resumeInteractionRef = useRef(false);
   const jobDescriptionInteractionRef = useRef(false);
@@ -312,6 +318,8 @@ function Home() {
     jdId: undefined as string | undefined,
     resumeText: '',
     jobDescriptionText: '',
+    resumeRichText: '',
+    jobDescriptionRichText: '',
   });
   const draftSaveTimerRef = useRef<number | null>(null);
   const draftSaveInFlightRef = useRef<Promise<void> | null>(null);
@@ -349,6 +357,8 @@ function Home() {
     jdId: jobDescriptionId,
     resumeText: resume,
     jobDescriptionText: jobDescription,
+    resumeRichText,
+    jobDescriptionRichText,
   };
   pendingAtsRecoveryRef.current = pendingAtsRecovery;
   generationsRef.current = generations;
@@ -602,14 +612,29 @@ function Home() {
       }
       setResumeId(snapshot.resume?.id);
       setSavedResumeText(snapshot.resume?.rawText ?? '');
+      setSavedResumeRichText(
+        snapshot.resume?.richText ?? snapshot.resume?.rawText ?? '',
+      );
       setResumeLabel(snapshot.resume?.label ?? '');
       setSelectedSavedResumeId(snapshot.resume?.id ?? '');
       if (!resumeInteractionRef.current) {
         setResume(hydratedDraft?.resumeText ?? '');
+        setResumeRichText(
+          hydratedDraft?.resumeRichText ??
+            snapshot.resume?.richText ??
+            snapshot.resume?.rawText ??
+            '',
+        );
       }
       if (!jobDescriptionInteractionRef.current) {
         setJobDescriptionId(snapshot.jobDescription?.id);
         setJobDescription(hydratedDraft?.jobDescriptionText ?? '');
+        setJobDescriptionRichText(
+          hydratedDraft?.jobDescriptionRichText ??
+            snapshot.jobDescription?.richText ??
+            snapshot.jobDescription?.jdText ??
+            '',
+        );
         setJobDescriptionLabel(snapshot.jobDescription?.label ?? '');
         setSelectedSavedJobId(snapshot.jobDescription?.id ?? '');
         setParsedJobDescription(snapshot.jobDescription?.parsedResult);
@@ -835,6 +860,8 @@ function Home() {
           const inputWithCurrentText = {
             resumeText: currentWorkspace.resumeText,
             jobDescriptionText: currentWorkspace.jobDescriptionText,
+            resumeRichText: currentWorkspace.resumeRichText,
+            jobDescriptionRichText: currentWorkspace.jobDescriptionRichText,
             ...(currentWorkspace.profileId
               ? { profileId: currentWorkspace.profileId }
               : {}),
@@ -900,14 +927,31 @@ function Home() {
       jdId: savedJobDescription?.id,
       resumeText: draft.resumeText,
       jobDescriptionText: draft.jobDescriptionText,
+      resumeRichText:
+        draft.resumeRichText ?? savedResume?.richText ?? draft.resumeText,
+      jobDescriptionRichText:
+        draft.jobDescriptionRichText ??
+        savedJobDescription?.richText ??
+        draft.jobDescriptionText,
     };
     setActiveProfileId(effectiveProfileId);
     setResumeId(savedResume?.id);
     setSavedResumeText(savedResume?.rawText ?? '');
+    setSavedResumeRichText(
+      savedResume?.richText ?? savedResume?.rawText ?? '',
+    );
     setResumeLabel(savedResume?.label ?? '');
     setResume(draft.resumeText);
+    setResumeRichText(
+      draft.resumeRichText ?? savedResume?.richText ?? draft.resumeText,
+    );
     setJobDescriptionId(savedJobDescription?.id);
     setJobDescription(draft.jobDescriptionText);
+    setJobDescriptionRichText(
+      draft.jobDescriptionRichText ??
+        savedJobDescription?.richText ??
+        draft.jobDescriptionText,
+    );
     setJobDescriptionLabel(savedJobDescription?.label ?? '');
     setSelectedSavedJobId(savedJobDescription?.id ?? '');
     setSelectedSavedResumeId(savedResume?.id ?? '');
@@ -1065,7 +1109,15 @@ function Home() {
         draftSaveTimerRef.current = null;
       }
     };
-  }, [draftHydrated, flushDraft, jobDescription, jobDescriptionId, resume]);
+  }, [
+    draftHydrated,
+    flushDraft,
+    jobDescription,
+    jobDescriptionId,
+    jobDescriptionRichText,
+    resume,
+    resumeRichText,
+  ]);
 
   useEffect(() => {
     if (!draftHydrated) return;
@@ -1144,9 +1196,11 @@ function Home() {
     };
   }, [flushDraft]);
 
-  const updateResume = (value: string) => {
+  const updateResumeSource = (value: string) => {
+    const visibleText = richDocumentToPlainText(value);
     resumeInteractionRef.current = true;
-    setResume(value);
+    setResumeRichText(value);
+    setResume(visibleText);
     setResumeFeedback(undefined);
     setGeneratedDrafts({});
     setGenerationConflicts({});
@@ -1156,14 +1210,18 @@ function Home() {
       profileId: latestDraftRef.current.profileId,
       resumeId: latestDraftRef.current.resumeId,
       jdId: latestDraftRef.current.jdId,
-      resumeText: value,
+      resumeText: visibleText,
       jobDescriptionText: latestDraftRef.current.jobDescriptionText,
+      resumeRichText: value,
+      jobDescriptionRichText: latestDraftRef.current.jobDescriptionRichText,
     };
     requestedDraftVersionRef.current += 1;
   };
-  const updateJobDescription = (value: string) => {
+  const updateJobDescriptionSource = (value: string) => {
+    const visibleText = richDocumentToPlainText(value);
     jobDescriptionInteractionRef.current = true;
-    setJobDescription(value);
+    setJobDescriptionRichText(value);
+    setJobDescription(visibleText);
     setJobDescriptionFeedback(undefined);
     setGeneratedDrafts({});
     setGenerationConflicts({});
@@ -1174,7 +1232,9 @@ function Home() {
       resumeId: latestDraftRef.current.resumeId,
       jdId: latestDraftRef.current.jdId,
       resumeText: latestDraftRef.current.resumeText,
-      jobDescriptionText: value,
+      jobDescriptionText: visibleText,
+      resumeRichText: latestDraftRef.current.resumeRichText,
+      jobDescriptionRichText: value,
     };
     requestedDraftVersionRef.current += 1;
   };
@@ -1194,6 +1254,8 @@ function Home() {
       jdId: latestDraftRef.current.jdId,
       resumeText: latestDraftRef.current.resumeText,
       jobDescriptionText: latestDraftRef.current.jobDescriptionText,
+      resumeRichText: latestDraftRef.current.resumeRichText,
+      jobDescriptionRichText: latestDraftRef.current.jobDescriptionRichText,
     };
     requestedDraftVersionRef.current += 1;
     void persistWorkspaceDraft({
@@ -1285,17 +1347,20 @@ function Home() {
         const saved = savedJobDescription
           ? await updateStoredJobDescription(savedJobDescription.id, {
               jdText: parsedRequest.data.jdText,
+              richText: jobDescriptionRichText,
               parsedResult: normalizedResult,
                 label: jobDescriptionLabel,
             })
           : jobDescriptionId
             ? await updateStoredJobDescription(jobDescriptionId, {
                 jdText: parsedRequest.data.jdText,
+                richText: jobDescriptionRichText,
                 parsedResult: normalizedResult,
                 label: jobDescriptionLabel,
               })
             : await createJobDescription({
                 jdText: parsedRequest.data.jdText,
+                richText: jobDescriptionRichText,
                 parsedResult: normalizedResult,
                 label: jobDescriptionLabel,
               });
@@ -1303,6 +1368,7 @@ function Home() {
 
         if (!providerRequestStillCurrent()) return;
         setJobDescription(saved.jdText);
+        setJobDescriptionRichText(saved.richText ?? saved.jdText);
         setJobDescriptionId(saved.id);
         setJobDescriptionLabel(saved.label ?? '');
         setSelectedSavedJobId(saved.id);
@@ -1315,6 +1381,7 @@ function Home() {
         await persistWorkspaceDraft({
           jdId: saved.id,
           jobDescriptionText: saved.jdText,
+          jobDescriptionRichText: saved.richText ?? saved.jdText,
         });
         clearStorageRecovery('jobDescription');
         setJobDescriptionFeedback({
@@ -2131,6 +2198,7 @@ function Home() {
     parseAbortControllerRef.current = undefined;
     setRealParsePending(false);
     setJobDescription('');
+    setJobDescriptionRichText('');
     setJobDescriptionId(undefined);
     setJobDescriptionLabel('');
     setSelectedSavedJobId('');
@@ -2149,6 +2217,7 @@ function Home() {
         await persistWorkspaceDraft({
           jdId: null,
           jobDescriptionText: '',
+          jobDescriptionRichText: null,
         });
         clearStorageRecovery('jobDescription');
       },
@@ -2200,6 +2269,7 @@ function Home() {
         const saved = await updateStoredJobDescription(jobDescriptionId, {
           parsedResult: parsed.data,
           label: jobDescriptionLabel,
+          richText: jobDescriptionRichText,
         });
         setParsedJobDescription(saved.parsedResult);
         setJobDescriptionHistory((current) =>
@@ -2236,6 +2306,9 @@ function Home() {
     jobDescriptionInteractionRef.current = true;
     setJobDescriptionId(savedJobDescription.id);
     setJobDescription(savedJobDescription.jdText);
+    setJobDescriptionRichText(
+      savedJobDescription.richText ?? savedJobDescription.jdText,
+    );
     setJobDescriptionLabel(savedJobDescription.label ?? '');
     setSelectedSavedJobId(savedJobDescription.id);
     setParsedJobDescription(savedJobDescription.parsedResult);
@@ -2278,6 +2351,8 @@ function Home() {
         await persistWorkspaceDraft({
           jdId: savedJobDescription.id,
           jobDescriptionText: savedJobDescription.jdText,
+          jobDescriptionRichText:
+            savedJobDescription.richText ?? savedJobDescription.jdText,
         });
         clearStorageRecovery('jobDescription');
       },
@@ -2384,10 +2459,13 @@ function Home() {
       ...(parsed.data.profileId ? { profileId: parsed.data.profileId } : {}),
       label: parsed.data.label,
       rawText: parsed.data.rawText,
+      richText: resumeRichText,
       source: 'paste' as const,
     };
     const sourceResumeChanged =
-      Boolean(resumeId) && resumeInput.rawText !== savedResumeText;
+      Boolean(resumeId) &&
+      (resumeInput.rawText !== savedResumeText ||
+        resumeRichText !== savedResumeRichText);
     let savedResume:
       | Awaited<ReturnType<typeof createResume>>
       | undefined;
@@ -2406,10 +2484,13 @@ function Home() {
           profileId: record.profileId,
           resumeId: record.id,
           resumeText: record.rawText,
+          resumeRichText: record.richText ?? record.rawText,
         });
         setResume(record.rawText);
+        setResumeRichText(record.richText ?? record.rawText);
         setResumeId(record.id);
         setSavedResumeText(record.rawText);
+        setSavedResumeRichText(record.richText ?? record.rawText);
         setResumeLabel(record.label ?? '');
         setActiveProfileId(record.profileId);
         if (sourceResumeChanged) {
@@ -2449,7 +2530,9 @@ function Home() {
         | Awaited<ReturnType<typeof createResume>>
         | undefined;
       const sourceResumeChanged =
-        Boolean(resumeId) && imported.rawText !== savedResumeText;
+        Boolean(resumeId) &&
+        (imported.rawText !== savedResumeText ||
+          (imported.richText ?? imported.rawText) !== savedResumeRichText);
       retry = {
         category: 'resume',
         label: 'Retry imported resume save',
@@ -2457,6 +2540,7 @@ function Home() {
           const input = {
             ...(activeProfileId ? { profileId: activeProfileId } : {}),
             rawText: imported.rawText,
+            ...(imported.richText ? { richText: imported.richText } : {}),
             label: resumeLabel,
             source: imported.source,
           };
@@ -2471,10 +2555,13 @@ function Home() {
             profileId: record.profileId,
             resumeId: record.id,
             resumeText: record.rawText,
+            resumeRichText: record.richText ?? record.rawText,
           });
           setResume(record.rawText);
+          setResumeRichText(record.richText ?? record.rawText);
           setResumeId(record.id);
           setSavedResumeText(record.rawText);
+          setSavedResumeRichText(record.richText ?? record.rawText);
           setResumeLabel(record.label ?? '');
           setActiveProfileId(record.profileId);
           if (sourceResumeChanged) {
@@ -2483,7 +2570,11 @@ function Home() {
           setResumeFeedback({
             kind: 'success',
             message: `${
-              imported.format === 'pdf' ? 'PDF text' : 'Text file'
+               imported.format === 'pdf'
+                 ? 'PDF text'
+                 : imported.format === 'html'
+                   ? 'Formatted HTML'
+                   : 'Text file'
             } imported and saved locally.`,
           });
           clearStorageRecovery('resume');
@@ -2516,10 +2607,13 @@ function Home() {
           profileId: activeProfileId ?? null,
           resumeId: null,
           resumeText: '',
+          resumeRichText: null,
         });
         setResume('');
+        setResumeRichText('');
         setResumeId(undefined);
         setSavedResumeText('');
+        setSavedResumeRichText('');
         setResumeLabel('');
         setResumeFeedback({
           kind: 'success',
@@ -2544,7 +2638,12 @@ function Home() {
     }
   };
   const useSavedResume = async (saved: Resume, confirmed = false) => {
-    if (!confirmed && resumeDirty && saved.rawText !== resume) {
+    if (
+      !confirmed &&
+      resumeDirty &&
+      (saved.rawText !== resume ||
+        (saved.richText ?? saved.rawText) !== resumeRichText)
+    ) {
       setResumeSelectionConfirmation(saved);
       return;
     }
@@ -2552,8 +2651,10 @@ function Home() {
     resumeInteractionRef.current = true;
     setResumeSelectionConfirmation(undefined);
     setResume(saved.rawText);
+    setResumeRichText(saved.richText ?? saved.rawText);
     setResumeId(saved.id);
     setSavedResumeText(saved.rawText);
+    setSavedResumeRichText(saved.richText ?? saved.rawText);
     setResumeLabel(saved.label ?? '');
     setActiveProfileId(saved.profileId);
     setSelectedSavedResumeId(saved.id);
@@ -2571,6 +2672,8 @@ function Home() {
       jdId: latestDraftRef.current.jdId,
       resumeText: saved.rawText,
       jobDescriptionText: latestDraftRef.current.jobDescriptionText,
+      resumeRichText: saved.richText ?? saved.rawText,
+      jobDescriptionRichText: latestDraftRef.current.jobDescriptionRichText,
     };
     requestedDraftVersionRef.current += 1;
     try {
@@ -2578,6 +2681,7 @@ function Home() {
         profileId: saved.profileId,
         resumeId: saved.id,
         resumeText: saved.rawText,
+        resumeRichText: saved.richText ?? saved.rawText,
       });
     } catch (caught) {
       retainStorageRecovery(caught, {
@@ -2604,8 +2708,14 @@ function Home() {
     requestedDraftVersionRef.current += 1;
     void flushDraft().catch(() => undefined);
   };
-  const focusResume = () => resumeRef.current?.focus();
-  const resumeDirty = resume !== savedResumeText;
+  const focusResume = () =>
+    document
+      .querySelector<HTMLElement>(
+        '[data-testid="rich-source-editor-resume"] .ProseMirror',
+      )
+      ?.focus();
+  const resumeDirty =
+    resume !== savedResumeText || resumeRichText !== savedResumeRichText;
   const storageRecoveryMessage =
     storageRecoveryRef.current?.category === 'library'
       ? 'Your saved library could not be loaded from this browser. Check site storage, then retry.'
@@ -2847,14 +2957,21 @@ function Home() {
                     </p>
                   )}
                 </div>
+                <RichSourceEditor
+                  content={resumeRichText || resume}
+                  label="Profile and resume input"
+                  testId="rich-source-editor-resume"
+                  onChange={updateResumeSource}
+                />
                 <textarea
-                  ref={resumeRef}
+                  aria-hidden="true"
+                  tabIndex={-1}
                   value={resume}
-                  onChange={(event) => updateResume(event.target.value)}
+                  onChange={(event) =>
+                    updateResumeSource(serializeRichDocument(event.target.value))
+                  }
                   data-testid="textarea-resume"
-                  aria-label="Profile and resume input"
-                  placeholder="Paste your resume or a short profile here…"
-                  className="min-h-36 w-full resize-y rounded-xl border border-dashed border-primary/25 bg-background/65 p-4 text-sm leading-6 text-foreground outline-none transition placeholder:text-muted-foreground/70 focus:border-primary/65 focus:ring-4 focus:ring-primary/10"
+                  className="sr-only"
                 />
                 <label className="mt-3 block">
                   <span className="block text-[11px] font-semibold uppercase tracking-[0.14em] text-muted-foreground">
@@ -3085,13 +3202,23 @@ function Home() {
                     </div>
                   </div>
                 )}
+                <RichSourceEditor
+                  content={jobDescriptionRichText || jobDescription}
+                  label="Job description input"
+                  testId="rich-source-editor-job-description"
+                  onChange={updateJobDescriptionSource}
+                />
                 <textarea
+                  aria-hidden="true"
+                  tabIndex={-1}
                   value={jobDescription}
-                  onChange={(event) => updateJobDescription(event.target.value)}
+                  onChange={(event) =>
+                    updateJobDescriptionSource(
+                      serializeRichDocument(event.target.value),
+                    )
+                  }
                   data-testid="textarea-job-description"
-                  aria-label="Job description input"
-                  placeholder="Paste the job description here…"
-                  className="min-h-36 w-full resize-y rounded-xl border border-dashed border-accent/30 bg-background/65 p-4 text-sm leading-6 text-foreground outline-none transition placeholder:text-muted-foreground/70 focus:border-accent/70 focus:ring-4 focus:ring-accent/10"
+                  className="sr-only"
                 />
                 <label className="mt-3 block">
                   <span className="block text-[11px] font-semibold uppercase tracking-[0.14em] text-muted-foreground">

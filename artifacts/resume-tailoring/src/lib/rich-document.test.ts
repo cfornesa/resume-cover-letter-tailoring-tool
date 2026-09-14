@@ -6,6 +6,7 @@ import {
   richDocumentToEditorHtml,
   richDocumentToMarkdown,
   richDocumentToPlainText,
+  sanitizeRichHtml,
   serializeRichDocument,
 } from './rich-document';
 
@@ -59,5 +60,27 @@ describe('rich document conversion', () => {
       richDocumentToMarkdown(stored),
       '- Primary bullet\n  - Nested bullet\n\n1. Primary number\n  1. Nested number',
     );
+  });
+
+  test('sanitizes unsafe markup and unsupported link schemes', () => {
+    const stored = serializeRichDocument(
+      '<h2 onclick="alert(1)">Profile</h2><script>steal()</script><p><a href="javascript:alert(1)">email</a> <a href="https://example.com">safe</a></p><iframe src="https://evil.test"></iframe>',
+    );
+    assert.equal(
+      richDocumentToEditorHtml(stored),
+      '<h2>Profile</h2><p>email <a href="https://example.com">safe</a></p>',
+    );
+    assert.equal(
+      richDocumentToPlainText(stored),
+      'Profile\nemail safe (https://example.com)',
+    );
+  });
+
+  test('escapes malformed rich input without returning executable markup', () => {
+    const html = sanitizeRichHtml(
+      '<p>Consulting &amp; product</p><unknown><img src=x onerror=alert(1)>text</unknown>',
+    );
+    assert.equal(html, '<p>Consulting &amp; product</p>text');
+    assert.equal(richDocumentToPlainText(serializeRichDocument('<p>one')), 'one');
   });
 });

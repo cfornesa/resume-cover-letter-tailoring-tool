@@ -4,11 +4,15 @@ import {
   normalizeResumeText,
   type ResumeSource,
 } from "@workspace/api-zod";
+import {
+  richDocumentToPlainText,
+  serializeRichDocument,
+} from "@/lib/rich-document";
 
 export const MAX_RESUME_FILE_BYTES = 5 * 1024 * 1024;
 export const MAX_RESUME_PDF_PAGES = 100;
 
-export type ResumeImportFormat = "text" | "pdf";
+export type ResumeImportFormat = "text" | "pdf" | "html";
 
 export type ResumeImportErrorCode =
   | "cancelled"
@@ -35,6 +39,7 @@ export type ResumeImportFile = Pick<
 
 export interface ImportedResume {
   rawText: string;
+  richText?: string;
   source: ResumeSource;
   format: ResumeImportFormat;
 }
@@ -48,6 +53,12 @@ function fileFormat(file: ResumeImportFile): ResumeImportFormat | undefined {
   const extension = extensionOf(file.name);
   if (file.type === "application/pdf" || extension === ".pdf") return "pdf";
   if (file.type === "text/plain" || extension === ".txt") return "text";
+  if (
+    file.type === "text/html" ||
+    extension === ".html" ||
+    extension === ".htm"
+  )
+    return "html";
   return undefined;
 }
 
@@ -56,7 +67,7 @@ function validateFile(file: ResumeImportFile): ResumeImportFormat {
   if (!format) {
     throw new ResumeImportError(
       "unsupported",
-      "Choose a plain-text .txt file or a text-based .pdf file.",
+      "Choose a plain-text .txt file, formatted .html file, or text-based .pdf file.",
     );
   }
   if (!Number.isFinite(file.size) || file.size > MAX_RESUME_FILE_BYTES) {
@@ -77,6 +88,8 @@ function validateResumeText(text: string, format: ResumeImportFormat): string {
       "empty",
       format === "pdf"
         ? "This PDF has no selectable text. Scanned PDFs are not supported; choose a text-based PDF or paste the resume instead."
+        : format === "html"
+          ? "This HTML file has no readable text. Choose a file that contains resume content."
         : "This text file is empty. Choose a file that contains resume text.",
     );
   }
@@ -117,6 +130,19 @@ async function readTextFile(file: ResumeImportFile): Promise<string> {
     );
   }
   return decoded;
+}
+
+async function readHtmlFile(file: ResumeImportFile): Promise<string> {
+  const html = await readTextFile(file);
+  const richText = serializeRichDocument(html);
+  const visibleText = richDocumentToPlainText(richText);
+  if (!visibleText) {
+    throw new ResumeImportError(
+      "empty",
+      "This HTML file has no readable text. Choose a file that contains resume content.",
+    );
+  }
+  return richText;
 }
 
 function pageText(items: unknown[]): string {
@@ -213,8 +239,19 @@ export async function importResumeFile(
   }
 
   const format = validateFile(file);
-  const text =
-    format === "text" ? await readTextFile(file) : await readPdfFile(file);
+  if (format === "html") {
+    const richText = await readHtmlFile(file);
+    return {
+      rawText: validateResumeText(
+        richDocumentToPlainText(richText),
+        format,
+      ),
+      richText,
+      source: "upload",
+      format,
+    };
+  }
+  const text = format === "text" ? await readTextFile(file) : await readPdfFile(file);
   return {
     rawText: validateResumeText(text, format),
     source: "upload",
