@@ -49,6 +49,13 @@ test('keeps nested list hierarchy in downloadable Markdown', () => {
   );
 });
 
+test('keeps mixed nested list types and indentation in downloadable Markdown', () => {
+  assert.equal(
+    serializeMarkdown('resume', mixedNestedListContent),
+    '# Tailored Resume\n\n- Primary bullet\n  1. Nested number\n\n1. Primary number\n  - Nested bullet\n',
+  );
+});
+
 test('keeps nested inline formatting and line breaks in downloadable Markdown', () => {
   assert.equal(
     serializeMarkdown('resume', formattedNestedListContent),
