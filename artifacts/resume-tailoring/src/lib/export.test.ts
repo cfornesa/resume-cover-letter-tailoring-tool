@@ -13,6 +13,9 @@ import { serializeRichDocument } from './rich-document';
 const nestedListContent = serializeRichDocument(
   '<ul><li>Primary bullet<ul><li>Nested bullet</li></ul></li></ul><ol><li>Primary number<ol><li>Nested number</li></ol></li></ol>',
 );
+const mixedNestedListContent = serializeRichDocument(
+  '<ul><li>Primary bullet<ol><li>Nested number</li></ol></li></ul><ol><li>Primary number<ul><li>Nested bullet</li></ul></li></ol>',
+);
 const separateOrderedListContent = serializeRichDocument(
   '<ol><li>First list, first item</li><li>First list, second item</li></ol><p>Separate section</p><ol><li>Second list, first item</li><li>Second list, second item</li></ol>',
 );
@@ -170,6 +173,80 @@ test('keeps nested list levels and indentation in DOCX downloads', async () => {
     assert.ok(text.includes('Nested bullet'));
     assert.ok(text.includes('Primary number'));
     assert.ok(text.includes('Nested number'));
+  }
+});
+
+test('keeps mixed nested list types and indentation in PDF downloads', async () => {
+  for (const type of ['resume', 'coverLetter'] as const) {
+    const file = createExportFile(type, 'pdf', mixedNestedListContent);
+    const text = new TextDecoder().decode(await file.blob.arrayBuffer());
+    const markers = [...text.matchAll(
+      /1 0 0 1 (70|84)\.0 [\d.]+ Tm \((\\225 |1\. )\) Tj/g,
+    )].map((match) => [Number(match[1]), match[2]]);
+
+    assert.deepEqual(markers, [
+      [70, '\\225 '],
+      [84, '1. '],
+      [70, '1. '],
+      [84, '\\225 '],
+    ]);
+    assert.ok(text.includes('Primary bullet'));
+    assert.ok(text.includes('Nested number'));
+    assert.ok(text.includes('Primary number'));
+    assert.ok(text.includes('Nested bullet'));
+  }
+});
+
+test('keeps mixed nested list types and indentation in DOCX downloads', async () => {
+  for (const type of ['resume', 'coverLetter'] as const) {
+    const file = createExportFile(type, 'docx', mixedNestedListContent);
+    const text = new TextDecoder().decode(await file.blob.arrayBuffer());
+    const documentXmlStart = text.indexOf('<w:document ');
+    const documentXmlEnd = text.indexOf('</w:document>', documentXmlStart);
+    const documentXml = text.slice(documentXmlStart, documentXmlEnd);
+    const numberingXmlStart = text.indexOf('<w:numbering ');
+    const numberingXmlEnd = text.indexOf('</w:numbering>', numberingXmlStart);
+    const numberingXml = text.slice(numberingXmlStart, numberingXmlEnd);
+    const listParagraphs = [...documentXml.matchAll(
+      /<w:p><w:pPr><w:numPr><w:ilvl w:val="(\d+)"\/><w:numId w:val="(\d+)"\/><\/w:numPr><\/w:pPr>([\s\S]*?)<\/w:p>/g,
+    )].map((match) => ({
+      level: Number(match[1]),
+      numId: match[2],
+      text: match[3].replace(/<[^>]*>/g, ''),
+    }));
+    const listType = (numId: string): 'bullet' | 'decimal' => {
+      const definition = numberingXml.match(
+        new RegExp(
+          `<w:num w:numId="${numId}"><w:abstractNumId w:val="(\\d+)"/>`,
+        ),
+      );
+      assert.ok(definition);
+      const abstractNumbering = numberingXml.match(
+        new RegExp(
+          `<w:abstractNum w:abstractNumId="${definition[1]}">([\\s\\S]*?)</w:abstractNum>`,
+        ),
+      );
+      assert.ok(abstractNumbering);
+      return abstractNumbering[1].includes(
+        '<w:lvl w:ilvl="0"><w:numFmt w:val="bullet"/>',
+      )
+        ? 'bullet'
+        : 'decimal';
+    };
+
+    assert.deepEqual(
+      listParagraphs.map((paragraph) => [
+        paragraph.level,
+        listType(paragraph.numId),
+        paragraph.text,
+      ]),
+      [
+        [0, 'bullet', 'Primary bullet'],
+        [1, 'decimal', 'Nested number'],
+        [0, 'decimal', 'Primary number'],
+        [1, 'bullet', 'Nested bullet'],
+      ],
+    );
   }
 });
 
