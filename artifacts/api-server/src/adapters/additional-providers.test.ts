@@ -562,6 +562,39 @@ for (const providerCase of cases) {
     }
   });
 
+  test(`${providerCase.provider} normalizes common structured generation shapes`, async () => {
+    for (const type of ["resume", "coverLetter"] as const) {
+      const draft =
+        type === "resume"
+          ? "Summary\n\nBuilt reliable platform tooling."
+          : "Dear hiring team,\n\nI am excited to apply.";
+      const shapes = [
+        { content: draft },
+        { text: draft },
+        { output: draft },
+        { response: draft },
+        { draft },
+        type === "resume" ? { resume: draft } : { cover_letter: draft },
+      ];
+
+      for (const shape of shapes) {
+        const adapter = providerCase.createAdapter(() =>
+          providerResponse(
+            providerCase.provider,
+            JSON.stringify(shape),
+          ),
+        );
+
+        assert.deepEqual(
+          await adapter.generate(
+            generationRequest(providerCase.provider, type),
+          ),
+          { type, content: draft },
+        );
+      }
+    }
+  });
+
   test(`${providerCase.provider} sends direct cover-letter prompts for null and omitted profiles`, async () => {
     for (const profileValue of [null, undefined] as const) {
       const requests: RequestInit[] = [];

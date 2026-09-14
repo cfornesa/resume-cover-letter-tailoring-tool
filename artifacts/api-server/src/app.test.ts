@@ -682,7 +682,12 @@ test("normalizes provider generation response shapes through the public API", as
       }),
     ),
     async (baseUrl) => {
-      for (const shape of ["fenced", "surrounding", "markdown"] as const) {
+      for (const shape of [
+        "fenced",
+        "surrounding",
+        "markdown",
+        "content-only",
+      ] as const) {
         for (const type of ["resume", "coverLetter"] as const) {
           const content =
             type === "resume"
@@ -694,7 +699,9 @@ test("normalizes provider generation response shapes through the public API", as
               ? `\`\`\`json\n${structured}\n\`\`\``
               : shape === "markdown"
                 ? `\`\`\`markdown\n${content}\n\`\`\``
-                : `Here is the requested draft:\n${structured}\n`;
+                : shape === "content-only"
+                  ? JSON.stringify({ content })
+                  : `Here is the requested draft:\n${structured}\n`;
 
           const response = await post(
             baseUrl,

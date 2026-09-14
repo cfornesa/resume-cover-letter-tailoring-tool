@@ -496,6 +496,49 @@ test("normalizes closed markdown fences as generated prose", async () => {
   }
 });
 
+test("normalizes usable text from common structured generation shapes", async () => {
+  for (const type of ["resume", "coverLetter"] as const) {
+    const draft =
+      type === "resume"
+        ? "Summary\n\nBuilt reliable platform tooling."
+        : "Dear hiring team,\n\nI am excited to apply.";
+    const shapes = [
+      { content: draft },
+      { text: draft },
+      { output: draft },
+      { response: draft },
+      { draft },
+      type === "resume" ? { resume: draft } : { cover_letter: draft },
+      { content: [draft, "Additional evidence."] },
+    ];
+
+    for (const shape of shapes) {
+      const adapter = new OpenAIAdapter({
+        transport: transportFor(completion(JSON.stringify(shape))),
+      });
+      const expectedContent =
+        "content" in shape && Array.isArray(shape.content)
+          ? shape.content.join("\n\n")
+          : draft;
+
+      assert.deepEqual(
+        await adapter.generate({
+          type,
+          profile,
+          resumeText: "Candidate resume source material.",
+          parsedJD,
+          ...(type === "coverLetter"
+            ? { options: { format: "markdown" as const } }
+            : {}),
+          provider: "openai",
+          apiKey: "private-provider-key",
+        }),
+        { type, content: expectedContent },
+      );
+    }
+  }
+});
+
 test("rejects ambiguous generated objects for each type", async () => {
   for (const type of ["resume", "coverLetter"] as const) {
     const validResponse = JSON.stringify({

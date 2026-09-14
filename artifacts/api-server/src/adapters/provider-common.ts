@@ -347,6 +347,55 @@ function parseJsonCandidate(content: string): JsonCandidateResult {
   }
 }
 
+function generatedTextFromValue(
+  value: unknown,
+  type: GenerationType,
+  depth = 0,
+): string | undefined {
+  if (typeof value === "string") {
+    const text = value.trim();
+    return text || undefined;
+  }
+
+  if (Array.isArray(value)) {
+    const parts = value
+      .map((item) => generatedTextFromValue(item, type, depth + 1))
+      .filter((item): item is string => Boolean(item));
+    return parts.length === value.length && parts.length > 0
+      ? parts.join("\n\n")
+      : undefined;
+  }
+
+  if (
+    depth > 1 ||
+    typeof value !== "object" ||
+    value === null ||
+    Array.isArray(value)
+  ) {
+    return undefined;
+  }
+
+  const record = value as Record<string, unknown>;
+  const keys = [
+    "content",
+    "text",
+    "output_text",
+    "output",
+    "response",
+    "draft",
+    ...(type === "resume"
+      ? ["resume", "cv"]
+      : ["coverLetter", "cover_letter", "letter"]),
+  ];
+
+  for (const key of keys) {
+    const candidate = generatedTextFromValue(record[key], type, depth + 1);
+    if (candidate) return candidate;
+  }
+
+  return undefined;
+}
+
 /**
  * Generated drafts are user-facing prose, so providers may return useful
  * content without honoring the requested JSON envelope. Prefer the envelope
@@ -364,6 +413,10 @@ export function parseGeneratedContent(
   if (structured.kind === "parsed") {
     const parsed = GenerateResponseSchema.safeParse(structured.value);
     if (parsed.success) return parsed.data;
+    const generatedText = generatedTextFromValue(structured.value, type);
+    if (generatedText) {
+      return { type, content: generatedText };
+    }
     throw providerError(provider, "malformed_response", false);
   }
   if (structured.kind === "plain") {
