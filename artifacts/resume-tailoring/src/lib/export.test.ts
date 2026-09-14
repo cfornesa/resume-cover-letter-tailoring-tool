@@ -19,6 +19,9 @@ const mixedNestedListContent = serializeRichDocument(
 const separateOrderedListContent = serializeRichDocument(
   '<ol><li>First list, first item</li><li>First list, second item</li></ol><p>Separate section</p><ol><li>Second list, first item</li><li>Second list, second item</li></ol>',
 );
+const customOrderedListContent = serializeRichDocument(
+  '<ol start="4"><li>Fourth step</li><li>Fifth step</li></ol>',
+);
 
 test('sanitizes unsafe names deterministically', () => {
   assert.equal(
@@ -40,6 +43,13 @@ test('keeps nested list hierarchy in downloadable Markdown', () => {
   assert.equal(
     serializeMarkdown('resume', nestedListContent),
     '# Tailored Resume\n\n- Primary bullet\n  - Nested bullet\n\n1. Primary number\n  1. Nested number\n',
+  );
+});
+
+test('keeps custom ordered-list numbering in downloadable Markdown', () => {
+  assert.equal(
+    serializeMarkdown('resume', customOrderedListContent),
+    '# Tailored Resume\n\n4. Fourth step\n5. Fifth step\n',
   );
 });
 

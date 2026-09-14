@@ -62,6 +62,16 @@ describe('rich document conversion', () => {
     );
   });
 
+  test('preserves custom ordered-list numbering in Markdown exports', () => {
+    const stored = serializeRichDocument(
+      '<ol start="4"><li>Fourth step</li><li>Fifth step</li></ol>',
+    );
+    assert.equal(
+      richDocumentToMarkdown(stored),
+      '4. Fourth step\n5. Fifth step',
+    );
+  });
+
   test('sanitizes unsafe markup and unsupported link schemes', () => {
     const stored = serializeRichDocument(
       '<h2 onclick="alert(1)">Profile</h2><script>steal()</script><p><a href="javascript:alert(1)">email</a> <a href="https://example.com">safe</a></p><iframe src="https://evil.test"></iframe>',

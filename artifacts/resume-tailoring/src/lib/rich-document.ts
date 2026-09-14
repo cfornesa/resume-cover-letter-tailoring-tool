@@ -14,6 +14,7 @@ export type RichDocumentBlock =
       level?: number;
       ordered?: boolean;
       listId?: number;
+      listStart?: number;
       text: RichTextRun[];
     };
 
@@ -166,6 +167,10 @@ function renderSafeHtmlNode(node: HtmlNode): string {
       ? `<a href="${escapeHtml(href)}">${children}</a>`
       : children;
   }
+  if (node.tag === 'ol') {
+    const start = parseOrderedListStart(node);
+    return `<ol${start === undefined ? '' : ` start="${start}"`}>${children}</ol>`;
+  }
   return `<${node.tag}>${children}</${node.tag}>`;
 }
 
@@ -180,6 +185,14 @@ export function sanitizeRichHtml(value: string): string {
 
 export function sanitizeRichDocument(value: string): string | undefined {
   return isRichDocument(value) ? serializeRichDocument(value) : undefined;
+}
+
+function parseOrderedListStart(node: HtmlNode): number | undefined {
+  if (node.tag !== 'ol') return undefined;
+  const value = node.attributes.start?.trim();
+  if (!value || !/^-?\d+$/.test(value)) return undefined;
+  const start = Number(value);
+  return Number.isSafeInteger(start) ? start : undefined;
 }
 
 function inlineRuns(
@@ -238,6 +251,7 @@ function listBlocks(
 ): RichDocumentBlock[] {
   const blocks: RichDocumentBlock[] = [];
   const listId = listIds.next++;
+  const listStart = ordered ? parseOrderedListStart(node) : undefined;
   for (const child of node.children) {
     if (typeof child === 'string' || child.tag !== 'li') continue;
     const inline = inlineChildren(child);
@@ -246,6 +260,7 @@ function listBlocks(
       ordered,
       level,
       listId,
+      listStart,
       text: inlineRuns(inline),
     });
     for (const nested of child.children) {
@@ -397,7 +412,11 @@ export function richDocumentToMarkdown(value: string): string {
         block.listId === undefined
           ? `fallback:${block.ordered ? 'ordered' : 'bullet'}:${block.level ?? 0}`
           : `list:${block.listId}`;
-      const itemNumber = (listIndexes.get(listKey) ?? 0) + 1;
+      const previousItemNumber = listIndexes.get(listKey);
+      const itemNumber =
+        previousItemNumber === undefined
+          ? block.listStart ?? 1
+          : previousItemNumber + 1;
       listIndexes.set(listKey, itemNumber);
       const marker = block.ordered ? `${itemNumber}.` : '-';
       lines.push(`${'  '.repeat(block.level ?? 0)}${marker} ${text}`);
