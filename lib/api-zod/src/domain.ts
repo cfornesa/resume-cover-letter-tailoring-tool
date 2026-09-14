@@ -165,6 +165,33 @@ export type ProviderRequestOptions = z.infer<
   typeof ProviderRequestOptionsSchema
 >;
 
+export const ProviderClientIdSchema = z.string().regex(
+  /^[A-Za-z0-9][A-Za-z0-9._:-]{15,127}$/,
+  "Invalid client id",
+);
+export const ProviderCredentialOptionsSchema = ProviderRequestOptionsSchema;
+export type ProviderCredentialOptions = z.infer<typeof ProviderCredentialOptionsSchema>;
+export const ProviderCredentialCreateSchema = z.object({
+  provider: ProviderSchema,
+  apiKey: NonEmptyTextSchema.max(1000),
+  options: ProviderCredentialOptionsSchema.default({}),
+  label: z.string().trim().min(1).max(200).optional(),
+}).strict();
+export const ProviderCredentialUpdateSchema = z.object({
+  apiKey: NonEmptyTextSchema.max(1000).optional(),
+  options: ProviderCredentialOptionsSchema.optional(),
+  label: z.string().trim().min(1).max(200).optional(),
+}).strict().refine((v) => Object.keys(v).length > 0);
+export const ProviderCredentialMetadataSchema = z.object({
+  id: RecordIdSchema,
+  provider: ProviderSchema,
+  options: ProviderCredentialOptionsSchema,
+  label: z.string().max(200).optional(),
+  createdAt: TimestampSchema,
+  updatedAt: TimestampSchema,
+}).strict();
+export const ProviderCredentialListSchema = z.array(ProviderCredentialMetadataSchema);
+
 export const GenerationOptionsSchema = z
   .object({
     tone: z.string().trim().min(1).max(100).optional(),

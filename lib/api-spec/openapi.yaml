@@ -10,7 +10,47 @@ servers:
 tags:
   - name: health
     description: Health operations
+  - name: provider-credentials
+    description: Encrypted provider credential management
 paths:
+  /provider-credentials:
+    get:
+      operationId: listProviderCredentials
+      tags: [provider-credentials]
+      parameters:
+        - in: header
+          name: X-Draftline-Client-Id
+          required: true
+          schema: { type: string, minLength: 16, maxLength: 128 }
+      responses:
+        "200": { description: Credential metadata, content: { application/json: { schema: { type: array, items: { $ref: "#/components/schemas/ProviderCredentialMetadata" } } } } }
+    post:
+      operationId: createProviderCredential
+      tags: [provider-credentials]
+      requestBody: { required: true, content: { application/json: { schema: { $ref: "#/components/schemas/ProviderCredentialCreate" } } } }
+      responses:
+        "201": { description: Credential metadata, content: { application/json: { schema: { $ref: "#/components/schemas/ProviderCredentialMetadata" } } } }
+  /provider-credentials/{id}:
+    parameters: [{ in: path, name: id, required: true, schema: { type: string } }]
+    patch:
+      operationId: updateProviderCredential
+      tags: [provider-credentials]
+      requestBody: { required: true, content: { application/json: { schema: { $ref: "#/components/schemas/ProviderCredentialUpdate" } } } }
+      responses: { "200": { description: Updated metadata, content: { application/json: { schema: { $ref: "#/components/schemas/ProviderCredentialMetadata" } } } } }
+    delete:
+      operationId: deleteProviderCredential
+      tags: [provider-credentials]
+      responses: { "204": { description: Deleted } }
+  /provider-credentials/{id}/reveal:
+    post:
+      operationId: revealProviderCredential
+      tags: [provider-credentials]
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: string }
+      responses: { "200": { description: Explicit key reveal, content: { application/json: { schema: { type: object, properties: { apiKey: { type: string, writeOnly: true } }, required: [apiKey] } } } } }
   /healthz:
     get:
       operationId: healthCheck
@@ -152,6 +192,37 @@ paths:
                 $ref: "#/components/schemas/SafeErrorResponse"
 components:
   schemas:
+    ProviderCredentialMetadata:
+      type: object
+      properties:
+        id: { type: string }
+        provider: { $ref: "#/components/schemas/Provider" }
+        options: { $ref: "#/components/schemas/ProviderCredentialOptions" }
+        label: { type: string }
+        createdAt: { type: string, format: date-time }
+        updatedAt: { type: string, format: date-time }
+      required: [id, provider, options, createdAt, updatedAt]
+    ProviderCredentialCreate:
+      type: object
+      properties:
+        provider: { $ref: "#/components/schemas/Provider" }
+        apiKey: { type: string, writeOnly: true, minLength: 1, maxLength: 1000 }
+        options: { $ref: "#/components/schemas/ProviderCredentialOptions" }
+        label: { type: string }
+      required: [provider, apiKey]
+    ProviderCredentialUpdate:
+      type: object
+      properties:
+        apiKey: { type: string, writeOnly: true }
+        options: { $ref: "#/components/schemas/ProviderCredentialOptions" }
+        label: { type: string }
+    ProviderCredentialOptions:
+      type: object
+      additionalProperties: false
+      properties:
+        baseUrl: { type: string, pattern: "^https?://", maxLength: 2000 }
+        model: { type: string }
+        organization: { type: string }
     HealthStatus:
       type: object
       properties:

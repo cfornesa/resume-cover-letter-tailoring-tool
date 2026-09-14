@@ -5,10 +5,6 @@
  * API specification
  * OpenAPI spec version: 0.1.0
  */
-export interface HealthStatus {
-  status: string;
-}
-
 export type Provider = typeof Provider[keyof typeof Provider];
 
 
@@ -19,6 +15,46 @@ export const Provider = {
   mistral: 'mistral',
   'opencode-go': 'opencode-go',
 } as const;
+
+export interface ProviderCredentialOptions {
+  /**
+     * @maxLength 2000
+     * @pattern ^https?://
+     */
+  baseUrl?: string;
+  model?: string;
+  organization?: string;
+}
+
+export interface ProviderCredentialMetadata {
+  id: string;
+  provider: Provider;
+  options: ProviderCredentialOptions;
+  label?: string;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface ProviderCredentialCreate {
+  provider: Provider;
+  /**
+     * @minLength 1
+     * @maxLength 1000
+     */
+  apiKey: string;
+  options?: ProviderCredentialOptions;
+  label?: string;
+}
+
+export interface ProviderCredentialUpdate {
+  apiKey?: string;
+  options?: ProviderCredentialOptions;
+  label?: string;
+}
+
+export interface HealthStatus {
+  status: string;
+}
 
 export type ResumeSource = typeof ResumeSource[keyof typeof ResumeSource];
 
@@ -419,4 +455,8 @@ export interface SafeError {
 export interface SafeErrorResponse {
   error: SafeError;
 }
+
+export type RevealProviderCredential200 = {
+  apiKey: string;
+};
 

@@ -90,6 +90,7 @@ import {
   providerSettingsStore,
   type ProviderSettingsForm,
 } from '@/lib/provider-settings';
+import { providerCredentials } from '@/lib/provider-credentials';
 import {
   getProviderFixtureMode,
   getProviderFixtureSettings,
@@ -371,6 +372,30 @@ function Home() {
   };
 
   useEffect(() => {
+    let cancelled = false;
+    void providerCredentials
+      .list()
+      .then(async (credentials) => {
+        if (cancelled) return;
+        const next = providerSettingsStore.replaceRemoteProfiles(
+          credentials.map(providerCredentials.toRemoteProfile),
+        );
+        if (!next.activeProfileId) return;
+        try {
+          const apiKey = await providerCredentials.reveal(next.activeProfileId);
+          if (!cancelled) {
+            providerSettingsStore.setRemoteApiKey(next.activeProfileId, apiKey);
+          }
+        } catch {
+          // Keep the profile metadata visible, but do not mark it usable when
+          // the encrypted credential cannot be restored.
+        }
+      })
+      .catch(() => {
+        // A server/storage outage must not surface an upstream response or
+        // prevent the rest of the browser workspace from loading.
+      });
+
     const refreshProviderAccess = () => {
       const settings = providerSettingsStore.load();
       const fixtureEnabled = Boolean(getProviderFixtureSettings());
@@ -400,6 +425,7 @@ function Home() {
     );
     const unsubscribeFixture = subscribeProviderFixture(refreshProviderAccess);
     return () => {
+      cancelled = true;
       unsubscribeSettings();
       unsubscribeFixture();
     };
@@ -4297,7 +4323,7 @@ function SettingsCard() {
       </div>
       <p className="mt-3 max-w-md text-sm leading-6 text-muted-foreground">
         {settings.hasApiKey
-          ? 'Your provider settings are ready in this browser.'
+          ? 'Your encrypted provider credential is ready for the next request.'
           : 'Choose an LLM provider and keep its connection details close at hand.'}
       </p>
       {providerFixtureAvailable && <ProviderFixtureControls />}
@@ -4517,22 +4543,32 @@ function SettingsPageV2() {
     }
   };
 
-  const rehydrateProfiles = () => {
+  const rehydrateProfiles = async () => {
     try {
-      const next = providerSettingsStore.rehydrate();
+      const credentials = await providerCredentials.list();
+      const next = runLocalStoreChange(() =>
+        providerSettingsStore.replaceRemoteProfiles(
+          credentials.map(providerCredentials.toRemoteProfile),
+        ),
+      );
+      if (next.activeProfileId) {
+        const apiKey = await providerCredentials.reveal(next.activeProfileId);
+        providerSettingsStore.setRemoteApiKey(next.activeProfileId, apiKey);
+      }
       savedSettingsRef.current = next;
-      setSavedSettings(next);
       setFeedback({
         kind: 'success',
-        message: 'Saved AI profiles refreshed.',
+        message: 'Saved AI profiles restored securely.',
       });
     } catch (error) {
       setFeedback({
         kind: 'error',
         message:
-          error instanceof Error
+          error && typeof error === 'object' && 'issues' in error
+            ? String((error as { issues?: Array<{ message?: string }> }).issues?.[0]?.message ?? '')
+            : error instanceof Error
             ? error.message
-            : 'Saved AI profiles could not be refreshed. Try again.',
+            : 'Saved AI profiles could not be restored. Try again.',
       });
     }
   };
@@ -4540,11 +4576,7 @@ function SettingsPageV2() {
   useEffect(() => {
     const rehydrateOnReturn = () => {
       if (document.visibilityState === 'hidden') return;
-      try {
-        providerSettingsStore.rehydrate();
-      } catch {
-        // Keep the current settings visible until the next retry.
-      }
+      void rehydrateProfiles();
     };
     window.addEventListener('focus', rehydrateOnReturn);
     document.addEventListener('visibilitychange', rehydrateOnReturn);
@@ -4552,6 +4584,10 @@ function SettingsPageV2() {
       window.removeEventListener('focus', rehydrateOnReturn);
       document.removeEventListener('visibilitychange', rehydrateOnReturn);
     };
+  }, []);
+
+  useEffect(() => {
+    void rehydrateProfiles();
   }, []);
 
   const updateField = <Key extends keyof ProviderSettingsForm>(
@@ -4563,8 +4599,18 @@ function SettingsPageV2() {
     setFeedback(undefined);
   };
 
-  const selectProfile = (profileId: string) => {
+  const selectProfile = async (profileId: string) => {
     const next = runLocalStoreChange(() => providerSettingsStore.select(profileId));
+    try {
+      const apiKey = await providerCredentials.reveal(profileId);
+      providerSettingsStore.setRemoteApiKey(profileId, apiKey);
+    } catch {
+      setFeedback({
+        kind: 'error',
+        message: 'That provider credential could not be restored. Try refreshing saved profiles.',
+      });
+      return;
+    }
     savedSettingsRef.current = next;
     setSavedSettings(next);
     replaceForm(profileId, next);
@@ -4616,7 +4662,7 @@ function SettingsPageV2() {
     });
   };
 
-  const saveProfile = () => {
+  const saveProfile = async () => {
     if (
       profileConflict?.kind === 'updated' &&
       !window.confirm(
@@ -4632,11 +4678,34 @@ function SettingsPageV2() {
 
     try {
       const savingEditingId = editingIdRef.current;
+      const options = {
+        ...(form.baseUrl ? { baseUrl: form.baseUrl } : {}),
+        ...(form.model ? { model: form.model } : {}),
+        ...(form.organization ? { organization: form.organization } : {}),
+      };
+      const credential = savingEditingId
+        ? await providerCredentials.update(savingEditingId, {
+            provider: form.provider,
+            ...(form.apiKey ? { apiKey: form.apiKey } : {}),
+            ...(form.name ? { label: form.name } : {}),
+            options,
+          })
+        : await providerCredentials.create({
+            provider: form.provider,
+            apiKey: form.apiKey,
+            ...(form.name ? { label: form.name } : {}),
+            options,
+          });
+      const credentials = await providerCredentials.list();
       const next = runLocalStoreChange(() =>
-        providerSettingsStore.saveProfile(form, savingEditingId),
+        providerSettingsStore.replaceRemoteProfiles(
+          credentials.map(providerCredentials.toRemoteProfile),
+          credential.id,
+        ),
       );
+      const apiKey = await providerCredentials.reveal(credential.id);
+      providerSettingsStore.setRemoteApiKey(credential.id, apiKey);
       savedSettingsRef.current = next;
-      setSavedSettings(next);
       setEditingId(next.activeProfileId);
       editingIdRef.current = next.activeProfileId;
       formDirtyRef.current = false;
@@ -4645,8 +4714,8 @@ function SettingsPageV2() {
       setFeedback({
         kind: 'success',
         message: savingEditingId
-          ? 'Provider settings saved in this browser. AI profile updated.'
-          : 'Provider settings saved in this browser. AI profile saved.',
+          ? 'Provider credential updated and encrypted in the database.'
+          : 'Provider credential saved and encrypted in the database.',
       });
     } catch (error) {
       const message =
@@ -4660,17 +4729,43 @@ function SettingsPageV2() {
     }
   };
 
-  const removeProfile = (profileId: string) => {
-    const next = runLocalStoreChange(() => providerSettingsStore.deleteProfile(profileId));
-    savedSettingsRef.current = next;
-    setSavedSettings(next);
-    if (next.activeProfileId) {
-      replaceForm(next.activeProfileId, next);
-    } else {
-      startNewProfile();
+  const removeProfile = async (profileId: string) => {
+    try {
+      await providerCredentials.remove(profileId);
+      const next = runLocalStoreChange(() => providerSettingsStore.deleteProfile(profileId));
+      savedSettingsRef.current = next;
+      setSavedSettings(next);
+      if (next.activeProfileId) {
+        replaceForm(next.activeProfileId, next);
+      } else {
+        startNewProfile();
+      }
+      setProfileConflict(undefined);
+      setFeedback({ kind: 'success', message: 'Provider credential deleted.' });
+    } catch (error) {
+      setFeedback({
+        kind: 'error',
+        message: error instanceof Error ? error.message : 'The provider credential could not be deleted.',
+      });
     }
-    setProfileConflict(undefined);
-    setFeedback({ kind: 'success', message: 'AI profile removed from this browser.' });
+  };
+
+  const resetProfiles = async () => {
+    try {
+      for (const profile of savedSettings.profiles) {
+        await providerCredentials.remove(profile.id);
+      }
+      const next = runLocalStoreChange(() => providerSettingsStore.reset());
+      savedSettingsRef.current = next;
+      setSavedSettings(next);
+      startNewProfile();
+      setFeedback({ kind: 'success', message: 'All provider credentials were deleted.' });
+    } catch (error) {
+      setFeedback({
+        kind: 'error',
+        message: error instanceof Error ? error.message : 'Provider credentials could not be deleted.',
+      });
+    }
   };
 
   const conflictMessage =
@@ -4692,7 +4787,7 @@ function SettingsPageV2() {
         <div className="enter-up max-w-2xl">
           <p className="label-caps">Configuration / AI profiles</p>
           <h1 className="mt-3 font-serif text-5xl font-semibold tracking-[-0.04em]">Keep your connections in your hands.</h1>
-          <p className="mt-5 text-base leading-7 text-muted-foreground">Save separate provider and key combinations in this browser. They survive refreshes and republish updates, while remaining masked and local until you start a request.</p>
+          <p className="mt-5 text-base leading-7 text-muted-foreground">Save separate provider connections in the encrypted database cache. The browser restores only the selected credential into memory when a request needs it.</p>
         </div>
         <section className="enter-up-delay mt-10 rounded-2xl border border-border bg-card/75 p-5 shadow-[var(--shadow-soft)] sm:p-7">
           <div className="flex flex-wrap items-start justify-between gap-4">
@@ -4736,7 +4831,7 @@ function SettingsPageV2() {
               <div>
                 <label htmlFor="api-key-v2" className="mb-2 block text-xs font-bold uppercase tracking-[0.12em] text-muted-foreground">API key</label>
                 <input id="api-key-v2" data-testid="input-api-key-v2" type="password" autoComplete="off" value={form.apiKey} onChange={(event) => updateField('apiKey', event.target.value)} placeholder={active?.hasApiKey ? `${maskApiKey('saved')} · enter a new key to replace it` : 'Enter a key for this profile'} className="h-11 w-full rounded-xl border border-input bg-background px-3 text-sm text-foreground outline-none focus:border-primary focus:ring-4 focus:ring-primary/10" />
-                 <p className="mt-2 text-xs leading-5 text-muted-foreground">{active?.hasApiKey ? 'A saved key is masked. Leave this blank to keep it unchanged.' : 'This key stays masked and local to this browser, including after refreshes and republish updates.'}</p>
+                 <p className="mt-2 text-xs leading-5 text-muted-foreground">{active?.hasApiKey ? 'A saved key is masked. Leave this blank to keep it unchanged.' : 'This key is encrypted in the credential cache and restored only when the active request is prepared.'}</p>
               </div>
               <div className="grid gap-5 sm:grid-cols-2">
                 <div><label htmlFor="model-v2" className="mb-2 block text-xs font-bold uppercase tracking-[0.12em] text-muted-foreground">Model <span className="font-normal normal-case tracking-normal">(optional)</span></label><input id="model-v2" value={form.model ?? ''} onChange={(event) => updateField('model', event.target.value)} className="h-11 w-full rounded-xl border border-input bg-background px-3 text-sm text-foreground outline-none focus:border-primary focus:ring-4 focus:ring-primary/10" /></div>
@@ -4747,12 +4842,12 @@ function SettingsPageV2() {
             {profileConflict && <div data-testid="provider-profile-conflict" role="status" aria-live="polite" className="mt-5 rounded-xl border border-amber-500/30 bg-amber-500/10 px-4 py-3 text-sm text-amber-950 dark:text-amber-100"><p>{conflictMessage}</p><button type="button" data-testid="button-discard-provider-profile-draft" onClick={discardProfileDraft} className="mt-3 font-semibold underline underline-offset-2">{profileConflict.kind === 'deleted' ? 'Discard local edits and start a fresh profile' : 'Discard local edits and load latest'}</button>{profileConflict.kind === 'selection' && savedSettings.activeProfileId && <button type="button" data-testid="button-review-remote-provider-profile" onClick={() => selectProfile(savedSettings.activeProfileId!)} className="ml-4 mt-3 font-semibold underline underline-offset-2">Review selected profile</button>}</div>}
             {feedback && <p role="status" aria-live="polite" className={`mt-5 rounded-xl px-4 py-3 text-sm ${feedback.kind === 'error' ? 'bg-destructive/10 text-destructive' : 'bg-primary/10 text-primary'}`}>{feedback.message}</p>}
             <div className="mt-6 flex flex-col-reverse gap-2 border-t border-border/70 pt-5 sm:flex-row sm:justify-end">
-              <button type="button" data-testid="button-reset-settings" onClick={() => { runLocalStoreChange(() => providerSettingsStore.reset()); const next = providerSettingsStore.load(); savedSettingsRef.current = next; setSavedSettings(next); startNewProfile(); setFeedback({ kind: 'success', message: 'Provider settings reset. AI profiles reset.' }); }} className="rounded-lg border border-border px-4 py-2.5 text-sm font-semibold text-muted-foreground transition hover:border-destructive/30 hover:text-destructive">Reset all</button>
+              <button type="button" data-testid="button-reset-settings" onClick={() => void resetProfiles()} className="rounded-lg border border-border px-4 py-2.5 text-sm font-semibold text-muted-foreground transition hover:border-destructive/30 hover:text-destructive">Reset all</button>
               <button type="submit" data-testid="button-save-settings" className="rounded-lg bg-primary px-4 py-2.5 text-sm font-bold text-primary-foreground transition hover:bg-primary/90">{editingId ? 'Save changes' : 'Save AI profile'}</button>
             </div>
           </form>
         </section>
-        <div className="mt-5 rounded-2xl border border-dashed border-border bg-background/45 p-5"><div className="flex items-start gap-3"><LockKeyhole className="mt-0.5 h-4 w-4 shrink-0 text-primary" /><div><h2 className="text-sm font-bold">Private browser storage</h2><p className="mt-1 text-xs leading-5 text-muted-foreground">Keys are masked in the interface and excluded from logs, history, URLs, API responses, and server persistence. They stay in this browser so refreshes and republish updates do not make you enter them again.</p></div></div></div>
+        <div className="mt-5 rounded-2xl border border-dashed border-border bg-background/45 p-5"><div className="flex items-start gap-3"><LockKeyhole className="mt-0.5 h-4 w-4 shrink-0 text-primary" /><div><h2 className="text-sm font-bold">Encrypted credential cache</h2><p className="mt-1 text-xs leading-5 text-muted-foreground">Keys are masked in the interface and excluded from logs, history, URLs, and metadata responses. They are encrypted at rest in the provider cache and restored only for the active request.</p></div></div></div>
         <Link href="/" data-testid="link-back-workspace" className="mt-9 inline-flex items-center gap-2 text-sm font-bold text-primary hover:gap-3 transition">Back to workspace <ChevronRight className="h-4 w-4" /></Link>
       </main>
     </AppFrame>

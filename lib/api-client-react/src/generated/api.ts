@@ -27,6 +27,10 @@ import type {
   HealthStatus,
   ParseJobDescriptionRequest,
   ParsedJobDescription,
+  ProviderCredentialCreate,
+  ProviderCredentialMetadata,
+  ProviderCredentialUpdate,
+  RevealProviderCredential200,
   SafeErrorResponse
 } from './api.schemas';
 
@@ -56,6 +60,338 @@ const withQueryKey = <T extends object, K>(query: T, queryKey: K): T & { queryKe
   }
   return result;
 };
+
+export const getListProviderCredentialsUrl = () => {
+
+
+
+
+  return `/api/provider-credentials`
+}
+
+export const listProviderCredentials = async ( options?: Parameters<typeof customFetch>[1]): Promise<ProviderCredentialMetadata[]> => {
+
+  return customFetch<ProviderCredentialMetadata[]>(getListProviderCredentialsUrl(),
+  {
+    ...options,
+    method: 'GET'
+
+
+  }
+);}
+
+
+
+
+
+export const getListProviderCredentialsQueryKey = () => {
+    return [
+    `/api/provider-credentials`
+    ] as const;
+    }
+
+
+export const getListProviderCredentialsQueryOptions = <TData = Awaited<ReturnType<typeof listProviderCredentials>>, TError = ErrorType<unknown>>( options?: { query?:UseQueryOptions<Awaited<ReturnType<typeof listProviderCredentials>>, TError, TData>, request?: SecondParameter<typeof customFetch>}
+) => {
+
+const {query: queryOptions, request: requestOptions} = options ?? {};
+
+  const queryKey =  queryOptions?.queryKey ?? getListProviderCredentialsQueryKey();
+
+
+
+    const queryFn: QueryFunction<Awaited<ReturnType<typeof listProviderCredentials>>> = ({ signal }) => listProviderCredentials({ signal, ...requestOptions });
+
+
+
+
+
+   return  { queryKey, queryFn, ...queryOptions} as UseQueryOptions<Awaited<ReturnType<typeof listProviderCredentials>>, TError, TData> & { queryKey: QueryKey }
+}
+
+export type ListProviderCredentialsQueryResult = NonNullable<Awaited<ReturnType<typeof listProviderCredentials>>>
+export type ListProviderCredentialsQueryError = ErrorType<unknown>
+
+
+
+export function useListProviderCredentials<TData = Awaited<ReturnType<typeof listProviderCredentials>>, TError = ErrorType<unknown>>(
+  options?: { query?:UseQueryOptions<Awaited<ReturnType<typeof listProviderCredentials>>, TError, TData>, request?: SecondParameter<typeof customFetch>}
+
+ ):  UseQueryResult<TData, TError> & { queryKey: QueryKey } {
+
+  const queryOptions = getListProviderCredentialsQueryOptions(options)
+
+  const query = useQuery(queryOptions) as  UseQueryResult<TData, TError> & { queryKey: QueryKey };
+
+  return withQueryKey(query, queryOptions.queryKey);
+}
+
+
+
+
+
+
+
+export const getCreateProviderCredentialUrl = () => {
+
+
+
+
+  return `/api/provider-credentials`
+}
+
+export const createProviderCredential = async (providerCredentialCreate: ProviderCredentialCreate, options?: Parameters<typeof customFetch>[1]): Promise<ProviderCredentialMetadata> => {
+
+  return customFetch<ProviderCredentialMetadata>(getCreateProviderCredentialUrl(),
+  {
+    ...options,
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', ...options?.headers },
+    body: JSON.stringify(providerCredentialCreate)
+  }
+);}
+
+
+
+
+
+export const getCreateProviderCredentialMutationOptions = <TError = ErrorType<unknown>,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof createProviderCredential>>, TError,{data: BodyType<ProviderCredentialCreate>}, TContext>, request?: SecondParameter<typeof customFetch>}
+): UseMutationOptions<Awaited<ReturnType<typeof createProviderCredential>>, TError,{data: BodyType<ProviderCredentialCreate>}, TContext> => {
+
+const mutationKey = ['createProviderCredential'];
+const {mutation: mutationOptions, request: requestOptions} = options ?
+      options.mutation && 'mutationKey' in options.mutation && options.mutation.mutationKey ?
+      options
+      : {...options, mutation: {...options.mutation, mutationKey}}
+      : {mutation: { mutationKey, }, request: undefined};
+
+
+
+
+      const mutationFn: MutationFunction<Awaited<ReturnType<typeof createProviderCredential>>, {data: BodyType<ProviderCredentialCreate>}> = (props) => {
+          const {data} = props ?? {};
+
+          return  createProviderCredential(data,requestOptions)
+        }
+
+
+
+
+
+
+  return  { mutationFn, ...mutationOptions }}
+
+    export type CreateProviderCredentialMutationResult = NonNullable<Awaited<ReturnType<typeof createProviderCredential>>>
+    export type CreateProviderCredentialMutationBody = BodyType<ProviderCredentialCreate>
+    export type CreateProviderCredentialMutationError = ErrorType<unknown>
+
+    export const useCreateProviderCredential = <TError = ErrorType<unknown>,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof createProviderCredential>>, TError,{data: BodyType<ProviderCredentialCreate>}, TContext>, request?: SecondParameter<typeof customFetch>}
+ ): UseMutationResult<
+        Awaited<ReturnType<typeof createProviderCredential>>,
+        TError,
+        {data: BodyType<ProviderCredentialCreate>},
+        TContext
+      > => {
+      return useMutation(getCreateProviderCredentialMutationOptions(options));
+    }
+
+export const getUpdateProviderCredentialUrl = (id: string,) => {
+
+
+
+
+  return `/api/provider-credentials/${id}`
+}
+
+export const updateProviderCredential = async (id: string,
+    providerCredentialUpdate: ProviderCredentialUpdate, options?: Parameters<typeof customFetch>[1]): Promise<ProviderCredentialMetadata> => {
+
+  return customFetch<ProviderCredentialMetadata>(getUpdateProviderCredentialUrl(id),
+  {
+    ...options,
+    method: 'PATCH',
+    headers: { 'Content-Type': 'application/json', ...options?.headers },
+    body: JSON.stringify(providerCredentialUpdate)
+  }
+);}
+
+
+
+
+
+export const getUpdateProviderCredentialMutationOptions = <TError = ErrorType<unknown>,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof updateProviderCredential>>, TError,{id: string;data: BodyType<ProviderCredentialUpdate>}, TContext>, request?: SecondParameter<typeof customFetch>}
+): UseMutationOptions<Awaited<ReturnType<typeof updateProviderCredential>>, TError,{id: string;data: BodyType<ProviderCredentialUpdate>}, TContext> => {
+
+const mutationKey = ['updateProviderCredential'];
+const {mutation: mutationOptions, request: requestOptions} = options ?
+      options.mutation && 'mutationKey' in options.mutation && options.mutation.mutationKey ?
+      options
+      : {...options, mutation: {...options.mutation, mutationKey}}
+      : {mutation: { mutationKey, }, request: undefined};
+
+
+
+
+      const mutationFn: MutationFunction<Awaited<ReturnType<typeof updateProviderCredential>>, {id: string;data: BodyType<ProviderCredentialUpdate>}> = (props) => {
+          const {id,data} = props ?? {};
+
+          return  updateProviderCredential(id,data,requestOptions)
+        }
+
+
+
+
+
+
+  return  { mutationFn, ...mutationOptions }}
+
+    export type UpdateProviderCredentialMutationResult = NonNullable<Awaited<ReturnType<typeof updateProviderCredential>>>
+    export type UpdateProviderCredentialMutationBody = BodyType<ProviderCredentialUpdate>
+    export type UpdateProviderCredentialMutationError = ErrorType<unknown>
+
+    export const useUpdateProviderCredential = <TError = ErrorType<unknown>,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof updateProviderCredential>>, TError,{id: string;data: BodyType<ProviderCredentialUpdate>}, TContext>, request?: SecondParameter<typeof customFetch>}
+ ): UseMutationResult<
+        Awaited<ReturnType<typeof updateProviderCredential>>,
+        TError,
+        {id: string;data: BodyType<ProviderCredentialUpdate>},
+        TContext
+      > => {
+      return useMutation(getUpdateProviderCredentialMutationOptions(options));
+    }
+
+export const getDeleteProviderCredentialUrl = (id: string,) => {
+
+
+
+
+  return `/api/provider-credentials/${id}`
+}
+
+export const deleteProviderCredential = async (id: string, options?: Parameters<typeof customFetch>[1]): Promise<void> => {
+
+  return customFetch<void>(getDeleteProviderCredentialUrl(id),
+  {
+    ...options,
+    method: 'DELETE'
+
+
+  }
+);}
+
+
+
+
+
+export const getDeleteProviderCredentialMutationOptions = <TError = ErrorType<unknown>,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof deleteProviderCredential>>, TError,{id: string}, TContext>, request?: SecondParameter<typeof customFetch>}
+): UseMutationOptions<Awaited<ReturnType<typeof deleteProviderCredential>>, TError,{id: string}, TContext> => {
+
+const mutationKey = ['deleteProviderCredential'];
+const {mutation: mutationOptions, request: requestOptions} = options ?
+      options.mutation && 'mutationKey' in options.mutation && options.mutation.mutationKey ?
+      options
+      : {...options, mutation: {...options.mutation, mutationKey}}
+      : {mutation: { mutationKey, }, request: undefined};
+
+
+
+
+      const mutationFn: MutationFunction<Awaited<ReturnType<typeof deleteProviderCredential>>, {id: string}> = (props) => {
+          const {id} = props ?? {};
+
+          return  deleteProviderCredential(id,requestOptions)
+        }
+
+
+
+
+
+
+  return  { mutationFn, ...mutationOptions }}
+
+    export type DeleteProviderCredentialMutationResult = NonNullable<Awaited<ReturnType<typeof deleteProviderCredential>>>
+
+    export type DeleteProviderCredentialMutationError = ErrorType<unknown>
+
+    export const useDeleteProviderCredential = <TError = ErrorType<unknown>,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof deleteProviderCredential>>, TError,{id: string}, TContext>, request?: SecondParameter<typeof customFetch>}
+ ): UseMutationResult<
+        Awaited<ReturnType<typeof deleteProviderCredential>>,
+        TError,
+        {id: string},
+        TContext
+      > => {
+      return useMutation(getDeleteProviderCredentialMutationOptions(options));
+    }
+
+export const getRevealProviderCredentialUrl = (id: string,) => {
+
+
+
+
+  return `/api/provider-credentials/${id}/reveal`
+}
+
+export const revealProviderCredential = async (id: string, options?: Parameters<typeof customFetch>[1]): Promise<RevealProviderCredential200> => {
+
+  return customFetch<RevealProviderCredential200>(getRevealProviderCredentialUrl(id),
+  {
+    ...options,
+    method: 'POST'
+
+
+  }
+);}
+
+
+
+
+
+export const getRevealProviderCredentialMutationOptions = <TError = ErrorType<unknown>,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof revealProviderCredential>>, TError,{id: string}, TContext>, request?: SecondParameter<typeof customFetch>}
+): UseMutationOptions<Awaited<ReturnType<typeof revealProviderCredential>>, TError,{id: string}, TContext> => {
+
+const mutationKey = ['revealProviderCredential'];
+const {mutation: mutationOptions, request: requestOptions} = options ?
+      options.mutation && 'mutationKey' in options.mutation && options.mutation.mutationKey ?
+      options
+      : {...options, mutation: {...options.mutation, mutationKey}}
+      : {mutation: { mutationKey, }, request: undefined};
+
+
+
+
+      const mutationFn: MutationFunction<Awaited<ReturnType<typeof revealProviderCredential>>, {id: string}> = (props) => {
+          const {id} = props ?? {};
+
+          return  revealProviderCredential(id,requestOptions)
+        }
+
+
+
+
+
+
+  return  { mutationFn, ...mutationOptions }}
+
+    export type RevealProviderCredentialMutationResult = NonNullable<Awaited<ReturnType<typeof revealProviderCredential>>>
+
+    export type RevealProviderCredentialMutationError = ErrorType<unknown>
+
+    export const useRevealProviderCredential = <TError = ErrorType<unknown>,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof revealProviderCredential>>, TError,{id: string}, TContext>, request?: SecondParameter<typeof customFetch>}
+ ): UseMutationResult<
+        Awaited<ReturnType<typeof revealProviderCredential>>,
+        TError,
+        {id: string},
+        TContext
+      > => {
+      return useMutation(getRevealProviderCredentialMutationOptions(options));
+    }
 
 export const getHealthCheckUrl = () => {
 

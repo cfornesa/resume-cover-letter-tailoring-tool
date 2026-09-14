@@ -6,6 +6,9 @@ import {
   ProviderAdapterRegistry,
 } from "../adapters";
 import { createProviderFixtureRouter } from "./provider-fixture";
+import { createProviderCredentialRouter } from "./provider-credentials";
+import { ProviderCredentialService, sessionCrypto } from "../provider-credentials/service";
+import { databaseCredentialRepository } from "../provider-credentials/repository";
 
 export function createApiRouter(): IRouter {
   const router: IRouter = Router();
@@ -16,6 +19,13 @@ export function createApiRouter(): IRouter {
       new ProviderAdapterRegistry(createConfiguredProviderAdapters()),
     ),
   );
+  try {
+    router.use("/provider-credentials", createProviderCredentialRouter(
+      new ProviderCredentialService(databaseCredentialRepository, sessionCrypto()),
+    ));
+  } catch {
+    // Keep product-router imports usable in local tests without credentials.
+  }
 
   // The fixture is opt-in twice: it is only mounted in non-production local
   // workflows and still requires the explicit environment flag.

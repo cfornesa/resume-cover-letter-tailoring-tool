@@ -8,6 +8,131 @@
 import * as zod from 'zod';
 
 
+export const listProviderCredentialsHeaderXDraftlineClientIdMin = 16;
+export const listProviderCredentialsHeaderXDraftlineClientIdMax = 128;
+
+
+
+export const ListProviderCredentialsHeader = zod.object({
+  "X-Draftline-Client-Id": zod.string().min(listProviderCredentialsHeaderXDraftlineClientIdMin).max(listProviderCredentialsHeaderXDraftlineClientIdMax)
+})
+
+export const listProviderCredentialsResponseOptionsBaseUrlMax = 2000;
+
+
+export const listProviderCredentialsResponseOptionsBaseUrlRegExp = new RegExp('^https?:/');
+
+
+export const ListProviderCredentialsResponseItem = zod.object({
+  "id": zod.string(),
+  "provider": zod.enum(['openai', 'anthropic', 'gemini', 'mistral', 'opencode-go']),
+  "options": zod.object({
+  "baseUrl": zod.string().max(listProviderCredentialsResponseOptionsBaseUrlMax).regex(listProviderCredentialsResponseOptionsBaseUrlRegExp).optional(),
+  "model": zod.string().optional(),
+  "organization": zod.string().optional()
+}),
+  "label": zod.string().optional(),
+  "createdAt": zod.coerce.date(),
+  "updatedAt": zod.coerce.date()
+})
+export const ListProviderCredentialsResponse = zod.array(ListProviderCredentialsResponseItem)
+
+
+export const createProviderCredentialBodyApiKeyMax = 1000;
+
+export const createProviderCredentialBodyOptionsBaseUrlMax = 2000;
+
+
+export const createProviderCredentialBodyOptionsBaseUrlRegExp = new RegExp('^https?:/');
+
+
+export const CreateProviderCredentialBody = zod.object({
+  "provider": zod.enum(['openai', 'anthropic', 'gemini', 'mistral', 'opencode-go']),
+  "apiKey": zod.string().min(1).max(createProviderCredentialBodyApiKeyMax),
+  "options": zod.object({
+  "baseUrl": zod.string().max(createProviderCredentialBodyOptionsBaseUrlMax).regex(createProviderCredentialBodyOptionsBaseUrlRegExp).optional(),
+  "model": zod.string().optional(),
+  "organization": zod.string().optional()
+}).optional(),
+  "label": zod.string().optional()
+})
+
+export const createProviderCredentialResponseOptionsBaseUrlMax = 2000;
+
+
+export const createProviderCredentialResponseOptionsBaseUrlRegExp = new RegExp('^https?:/');
+
+
+export const CreateProviderCredentialResponse = zod.object({
+  "id": zod.string(),
+  "provider": zod.enum(['openai', 'anthropic', 'gemini', 'mistral', 'opencode-go']),
+  "options": zod.object({
+  "baseUrl": zod.string().max(createProviderCredentialResponseOptionsBaseUrlMax).regex(createProviderCredentialResponseOptionsBaseUrlRegExp).optional(),
+  "model": zod.string().optional(),
+  "organization": zod.string().optional()
+}),
+  "label": zod.string().optional(),
+  "createdAt": zod.coerce.date(),
+  "updatedAt": zod.coerce.date()
+})
+
+
+export const UpdateProviderCredentialParams = zod.object({
+  "id": zod.coerce.string()
+})
+
+export const updateProviderCredentialBodyOptionsBaseUrlMax = 2000;
+
+
+export const updateProviderCredentialBodyOptionsBaseUrlRegExp = new RegExp('^https?:/');
+
+
+export const UpdateProviderCredentialBody = zod.object({
+  "apiKey": zod.string().optional(),
+  "options": zod.object({
+  "baseUrl": zod.string().max(updateProviderCredentialBodyOptionsBaseUrlMax).regex(updateProviderCredentialBodyOptionsBaseUrlRegExp).optional(),
+  "model": zod.string().optional(),
+  "organization": zod.string().optional()
+}).optional(),
+  "label": zod.string().optional()
+})
+
+export const updateProviderCredentialResponseOptionsBaseUrlMax = 2000;
+
+
+export const updateProviderCredentialResponseOptionsBaseUrlRegExp = new RegExp('^https?:/');
+
+
+export const UpdateProviderCredentialResponse = zod.object({
+  "id": zod.string(),
+  "provider": zod.enum(['openai', 'anthropic', 'gemini', 'mistral', 'opencode-go']),
+  "options": zod.object({
+  "baseUrl": zod.string().max(updateProviderCredentialResponseOptionsBaseUrlMax).regex(updateProviderCredentialResponseOptionsBaseUrlRegExp).optional(),
+  "model": zod.string().optional(),
+  "organization": zod.string().optional()
+}),
+  "label": zod.string().optional(),
+  "createdAt": zod.coerce.date(),
+  "updatedAt": zod.coerce.date()
+})
+
+
+export const DeleteProviderCredentialParams = zod.object({
+  "id": zod.coerce.string()
+})
+
+export const DeleteProviderCredentialResponse = zod.void()
+
+
+export const RevealProviderCredentialParams = zod.object({
+  "id": zod.coerce.string()
+})
+
+export const RevealProviderCredentialResponse = zod.object({
+  "apiKey": zod.string()
+})
+
+
 /**
  * Returns server health status
  * @summary Health check

@@ -17,15 +17,16 @@ An application skeleton for tailoring resumes and cover letters to job descripti
 - `pnpm --filter @workspace/api-spec run codegen` — regenerate API hooks and Zod schemas from the OpenAPI spec
 - `pnpm run contracts:check` — regenerate the OpenAPI outputs and fail if committed generated clients drift from the spec
 - `_docs/manual-verification.md` — release-ready manual acceptance checklist with evidence fields
-- The product has no server database and does not require `DATABASE_URL`.
-- The API only requires the workflow-provided `PORT`; provider credentials are
-  entered in the browser and kept transiently in the current tab.
+- Provider credential metadata and an encrypted credential cache use PostgreSQL;
+  `DATABASE_URL` is required when credential management is enabled.
+- Provider keys are encrypted with the application `SESSION_SECRET`; they are
+  never read from environment variables or Replit Secrets.
 
 ## Stack
 
 - pnpm workspaces, Node.js 24, TypeScript 5.9
 - API: Express 5
-- Storage: browser IndexedDB for product data; no server database
+- Storage: browser IndexedDB for product data; PostgreSQL encrypted provider credential cache
 - Validation: Zod (`zod/v4`), `drizzle-zod`
 - API codegen: Orval (from OpenAPI spec)
 - Build: esbuild (CJS bundle)
@@ -43,9 +44,10 @@ An application skeleton for tailoring resumes and cover letters to job descripti
 - The frontend is client-heavy; profiles, resumes, drafts, job descriptions,
   and generated results belong in browser IndexedDB.
 - Provider preferences are split between localStorage (non-secret fields) and
-  current-tab memory (the API key).
-- The backend remains stateless and is reserved for transient provider
-  requests. It does not log or persist request bodies, credentials, prompts,
+  the encrypted provider credential cache; the active API key is held only in
+  memory while a request is prepared.
+- Product provider routes remain stateless and request-credential based. The
+  credential-management route persists only encrypted keys and metadata. It does not log request bodies, credentials, prompts,
   generated content, or raw upstream error bodies.
 - The initial build is intentionally a skeleton; product behavior is implemented one groomed GitHub issue at a time.
 
@@ -82,10 +84,10 @@ The browser client also strips untrusted error payloads down to the documented
 response bodies on parse errors. This prevents a provider response from being
 accidentally displayed or logged as an application error.
 
-The API server has no database import or write path. Local persistence is
-intentional and client-only: IndexedDB contains user work, while
-`draftline-provider-settings` in localStorage contains only non-secret
-provider preferences. API keys are never serialized to either storage path.
+The API server's credential cache stores only AES-GCM ciphertext, IV, and tag;
+plaintext provider keys are never stored in the database, localStorage, or
+request logs. IndexedDB contains user work and localStorage may contain only
+non-secret provider preferences.
 
 ## Provider and export limits
 

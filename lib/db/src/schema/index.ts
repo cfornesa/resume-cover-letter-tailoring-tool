@@ -9,6 +9,22 @@ export type {
   Profile,
   Resume,
 } from "@workspace/api-zod";
+import { jsonb, pgTable, text, timestamp } from "drizzle-orm/pg-core";
+
+export const providerCredentialsTable = pgTable("provider_credentials", {
+  id: text("id").primaryKey(),
+  ownerId: text("owner_id").notNull(),
+  provider: text("provider").notNull(),
+  metadata: jsonb("metadata").$type<Record<string, unknown>>().notNull().default({}),
+  options: jsonb("options").$type<Record<string, unknown>>().notNull().default({}),
+  ciphertext: text("ciphertext").notNull(),
+  iv: text("iv").notNull(),
+  tag: text("tag").notNull(),
+  createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+  updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
+});
+export type ProviderCredentialRow = typeof providerCredentialsTable.$inferSelect;
+export type NewProviderCredentialRow = typeof providerCredentialsTable.$inferInsert;
 //
 // Each model/table should ideally be split into different files.
 // Each model/table should define a Drizzle table, insert schema, and types:
