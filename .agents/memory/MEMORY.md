@@ -33,3 +33,5 @@
 - [Configured provider matrices](configured-provider-matrices.md) — runtime registration and privacy fixtures should derive from one configured adapter factory.
 - [API test environment isolation](api-test-isolation.md) — tests that matrix provider retry environment variables must run in isolated test processes.
 - [Browser test loader](browser-test-loader.md) — run browser smoke tests through the workspace package's tsx loader so extensionless TypeScript imports resolve.
+- [Published provider smoke checks](published-provider-smoke.md) — production fixtures are unavailable; live generation requires an approved upstream credential, while health and privacy checks remain provider-independent.
+- [Database status side effects](database-status-side-effects.md) — database reachability checks may update root toolchain configuration; restore unrelated config before finishing verification.
