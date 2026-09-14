@@ -3244,7 +3244,9 @@ function Home() {
                       : 'Letter, written for the role'
                   }
                   content={generatedDrafts[richEditorType]}
+                  conflict={generationConflicts[richEditorType]}
                   onSave={(content) => saveGeneratedEdit(richEditorType, content)}
+                  onUseNewer={() => useNewerGeneratedDraft(richEditorType)}
                   onClose={() => setRichEditorType(undefined)}
                 />
               )}

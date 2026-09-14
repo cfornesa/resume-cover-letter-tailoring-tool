@@ -19,15 +19,18 @@ import {
 } from 'lucide-react';
 import {
   richDocumentToEditorHtml,
+  richDocumentToPlainText,
   serializeRichDocument,
 } from '@/lib/rich-document';
-import type { GenerationType } from '@workspace/api-zod';
+import type { Generation, GenerationType } from '@workspace/api-zod';
 
 type RichDraftEditorProps = {
   type: GenerationType;
   title: string;
   content: string;
+  conflict?: Generation;
   onSave: (content: string) => Promise<boolean>;
+  onUseNewer?: () => void;
   onClose: () => void;
 };
 
@@ -189,7 +192,9 @@ export function RichDraftEditor({
   type,
   title,
   content,
+  conflict,
   onSave,
+  onUseNewer,
   onClose,
 }: RichDraftEditorProps) {
   const initialHtml = useMemo(() => richDocumentToEditorHtml(content), [content]);
@@ -260,6 +265,16 @@ export function RichDraftEditor({
     setCurrentHtml(savedHtml);
   };
 
+  const useNewerVersion = () => {
+    if (!conflict) return;
+    const newerHtml = richDocumentToEditorHtml(conflict.content);
+    editor.commands.setContent(newerHtml, { emitUpdate: false });
+    setSavedHtml(newerHtml);
+    setCurrentHtml(newerHtml);
+    setClosePromptOpen(false);
+    onUseNewer?.();
+  };
+
   const requestClose = () => {
     if (isDirty) setClosePromptOpen(true);
     else onClose();
@@ -289,6 +304,44 @@ export function RichDraftEditor({
       <div className="shrink-0 border-b border-border bg-background px-4 py-3 sm:px-7">
         <EditorToolbar editor={editor} type={type} />
       </div>
+      {conflict && (
+        <div
+          role="alert"
+          aria-live="polite"
+          data-testid={`rich-editor-conflict-${type}`}
+          className="shrink-0 border-b border-amber-500/30 bg-amber-500/10 px-4 py-3 text-sm text-foreground sm:px-7"
+        >
+          <div className="mx-auto flex max-w-4xl flex-wrap items-center justify-between gap-3">
+            <div>
+              <p className="font-semibold">
+                This saved {type === 'resume' ? 'resume' : 'cover letter'} changed in another browser tab.
+              </p>
+              <p className="mt-1 text-xs leading-5 text-muted-foreground">
+                Your current edits are still here. Review the newer version below before choosing whether to use it.
+              </p>
+            </div>
+            <button
+              type="button"
+              onClick={useNewerVersion}
+              data-testid={`button-use-newer-rich-editor-${type}`}
+              className="rounded-lg bg-primary px-3 py-2 text-xs font-bold text-primary-foreground transition hover:bg-primary/90"
+            >
+              Use newer saved version
+            </button>
+          </div>
+          <div
+            data-testid={`rich-editor-newer-preview-${type}`}
+            className="mx-auto mt-3 max-w-4xl rounded-lg border border-border bg-card p-3 text-sm leading-6 text-foreground"
+          >
+            <p className="text-[10px] font-semibold uppercase tracking-[0.14em] text-muted-foreground">
+              Newer saved version
+            </p>
+            <pre className="mt-2 max-h-32 overflow-auto whitespace-pre-wrap break-words">
+              {richDocumentToPlainText(conflict.content)}
+            </pre>
+          </div>
+        </div>
+      )}
       <main className="min-h-0 flex-1 overflow-y-auto bg-muted/30 px-4 py-5 sm:px-10 sm:py-8">
         <div className="mx-auto min-h-full max-w-4xl rounded-xl border border-border bg-card shadow-sm">
           <EditorContent editor={editor} className="min-h-full p-5 sm:p-10" />

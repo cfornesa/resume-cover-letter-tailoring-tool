@@ -8742,6 +8742,229 @@ test("rejects stale saved cover-letter edits across open tabs", async () => {
   }
 });
 
+test("keeps rich cover-letter edits safe across open tabs", async () => {
+  const appPort = await getFreePort();
+  const appProcess = spawn(
+    "pnpm",
+    ["--filter", "@workspace/resume-tailoring", "run", "dev"],
+    {
+      env: {
+        ...process.env,
+        BASE_PATH: "/",
+        PORT: String(appPort),
+        NODE_ENV: "test",
+      },
+      detached: true,
+      stdio: "ignore",
+    },
+  );
+  const browserProfile = await mkdtemp(
+    join(tmpdir(), "rich-generation-conflict-browser-"),
+  );
+  let browser;
+  let client;
+  let firstSessionId;
+  let secondSessionId;
+
+  try {
+    const appUrl = `http://127.0.0.1:${appPort}/`;
+    await waitForHttp(appUrl);
+    ({ browser, client, sessionId: firstSessionId } = await launchBrowser(
+      appUrl,
+      browserProfile,
+    ));
+
+    const generatedRecord = await evaluate(
+      client,
+      firstSessionId,
+      `import("/src/lib/indexed-db.ts").then(async ({ createLocalStore }) => {
+        const store = createLocalStore();
+        const profile = await store.createProfile({
+          name: "Alex Candidate",
+          skills: ["TypeScript"],
+          workHistory: [],
+          achievements: [],
+          education: [],
+        });
+        const resume = await store.createResume({
+          profileId: profile.id,
+          rawText: "Alex Candidate\\nFrontend Engineer",
+          source: "paste",
+        });
+        const job = await store.createJobDescription({
+          jdText: "Senior platform engineer",
+          parsedResult: {
+            requiredKeywords: ["TypeScript"],
+            preferredKeywords: [],
+            industry: "Technology",
+            seniorityLevel: "Senior",
+          },
+        });
+        const generation = await store.createGeneration({
+          profileId: profile.id,
+          jdId: job.id,
+          type: "coverLetter",
+          content: "Original saved cover letter",
+        });
+        await store.saveWorkspaceDraft({
+          profileId: profile.id,
+          resumeId: resume.id,
+          jdId: job.id,
+          resumeText: resume.rawText,
+          jobDescriptionText: job.jdText,
+        });
+        return { generationId: generation.id };
+      })`,
+    );
+
+    await reloadPage(client, firstSessionId, {
+      resumeText: "Alex Candidate\nFrontend Engineer",
+      jobDescriptionText: "Senior platform engineer",
+    });
+    await waitForTestId(client, firstSessionId, "button-open-editor-coverLetter");
+    await clickTestId(
+      client,
+      firstSessionId,
+      "button-open-editor-coverLetter",
+    );
+    await waitForTestId(client, firstSessionId, "rich-editor-coverLetter");
+
+    ({ sessionId: secondSessionId } = await openBrowserTab(client, appUrl));
+    await waitForTestId(client, secondSessionId, "button-open-editor-coverLetter");
+    await clickTestId(
+      client,
+      secondSessionId,
+      "button-open-editor-coverLetter",
+    );
+    await waitForTestId(client, secondSessionId, "rich-editor-coverLetter");
+
+    const localDraftHtml =
+      "<p>Local unsaved cover-letter edits from the second tab.</p>";
+    await evaluate(
+      client,
+      secondSessionId,
+      `(() => {
+        const editor = document.querySelector(".ProseMirror");
+        if (!(editor instanceof HTMLElement)) throw new Error("Rich editor was not mounted");
+        editor.innerHTML = ${JSON.stringify(localDraftHtml)};
+        editor.dispatchEvent(new InputEvent("input", {
+          bubbles: true,
+          inputType: "insertText",
+          data: "Local unsaved cover-letter edits from the second tab.",
+        }));
+        return editor.innerHTML;
+      })()`,
+    );
+    await waitForEnabledTestId(
+      client,
+      secondSessionId,
+      "button-save-rich-editor-coverLetter",
+    );
+
+    const newerFormattedHtml =
+      "<p><strong>Newer formatted cover-letter version from the first tab.</strong></p><p>It keeps the saved formatting.</p>";
+    await evaluate(
+      client,
+      firstSessionId,
+      `(() => {
+        const editor = document.querySelector(".ProseMirror");
+        if (!(editor instanceof HTMLElement)) throw new Error("Rich editor was not mounted");
+        editor.innerHTML = ${JSON.stringify(newerFormattedHtml)};
+        editor.dispatchEvent(new InputEvent("input", {
+          bubbles: true,
+          inputType: "insertText",
+          data: "Newer formatted cover-letter version from the first tab.",
+        }));
+        return editor.innerHTML;
+      })()`,
+    );
+    await clickTestId(
+      client,
+      firstSessionId,
+      "button-save-rich-editor-coverLetter",
+    );
+    await waitForTestIdText(
+      client,
+      firstSessionId,
+      "generation-feedback-coverLetter",
+      "Your edits were saved locally.",
+    );
+
+    await waitForTestId(
+      client,
+      secondSessionId,
+      "rich-editor-conflict-coverLetter",
+    );
+    assert.equal(
+      await evaluate(
+        client,
+        secondSessionId,
+        `document.querySelector(".ProseMirror")?.innerHTML`,
+      ),
+      localDraftHtml,
+      "the rich editor must preserve local unsaved edits after another tab saves",
+    );
+    assert.match(
+      await evaluate(
+        client,
+        secondSessionId,
+        `document.querySelector('[data-testid="rich-editor-newer-preview-coverLetter"]')?.textContent ?? ""`,
+      ),
+      /Newer formatted cover-letter version from the first tab/,
+      "the rich editor must surface the newer saved version for review",
+    );
+
+    await clickTestId(
+      client,
+      secondSessionId,
+      "button-use-newer-rich-editor-coverLetter",
+    );
+    await waitForMissingTestId(
+      client,
+      secondSessionId,
+      "rich-editor-conflict-coverLetter",
+    );
+    assert.equal(
+      await evaluate(
+        client,
+        secondSessionId,
+        `document.querySelector(".ProseMirror")?.innerHTML`,
+      ),
+      newerFormattedHtml,
+      "adopting the newer version must replace the rich editor only after an explicit choice",
+    );
+    const persistedContent = await evaluate(
+      client,
+      secondSessionId,
+      `import("/src/lib/indexed-db.ts").then(async ({ createLocalStore }) =>
+        (await createLocalStore().getGeneration(${JSON.stringify(
+          generatedRecord.generationId,
+        )}))?.content)`,
+    );
+    assert.match(
+      persistedContent,
+      /^<!-- draftline-rich-document:v1 -->/,
+      "adopting the newer version must keep the rich-document format",
+    );
+    assert.match(
+      persistedContent,
+      /<strong>Newer formatted cover-letter version from the first tab\.<\/strong>/,
+      "adopting the newer version must not write the stale local draft over it",
+    );
+    assert.match(persistedContent, /It keeps the saved formatting\./);
+  } finally {
+    await client?.close();
+    await stopProcess(browser);
+    await stopProcess(appProcess);
+    await rm(browserProfile, {
+      recursive: true,
+      force: true,
+      maxRetries: 10,
+      retryDelay: 100,
+    });
+  }
+});
+
 test("rejects stale ATS saves across open tabs", async () => {
   const appPort = await getFreePort();
   const appProcess = spawn(
