@@ -49,6 +49,20 @@ const VERIFIED_PRODUCTION_URL =
   process.env.VERIFIED_PRODUCTION_URL?.trim() ||
   process.env.DRAFTLINE_PRODUCTION_URL?.trim() ||
   process.env.RELEASE_URL?.trim();
+const PUBLISHED_SMOKE_PROVIDER =
+  process.env.PUBLISHED_SMOKE_PROVIDER?.trim();
+const PUBLISHED_SMOKE_API_KEY = process.env.PUBLISHED_SMOKE_API_KEY?.trim();
+const PUBLISHED_SMOKE_MALFORMED_PROVIDER_BASE_URL =
+  process.env.PUBLISHED_SMOKE_MALFORMED_PROVIDER_BASE_URL?.trim();
+const PUBLISHED_SMOKE_MALFORMED_RESPONSE_MARKER =
+  process.env.PUBLISHED_SMOKE_MALFORMED_RESPONSE_MARKER?.trim();
+const PUBLISHED_SMOKE_READY = Boolean(
+  VERIFIED_PRODUCTION_URL &&
+    PUBLISHED_SMOKE_PROVIDER &&
+    PUBLISHED_SMOKE_API_KEY &&
+    PUBLISHED_SMOKE_MALFORMED_PROVIDER_BASE_URL &&
+    PUBLISHED_SMOKE_MALFORMED_RESPONSE_MARKER,
+);
 
 class DevToolsClient {
   constructor(url) {
@@ -814,6 +828,31 @@ function getVerifiedProductionSettingsUrl() {
   }
 
   return new URL("/settings", productionUrl);
+}
+
+function getVerifiedPublishedSmokeUrl() {
+  if (!VERIFIED_PRODUCTION_URL) return undefined;
+
+  let publishedUrl;
+  try {
+    publishedUrl = new URL(VERIFIED_PRODUCTION_URL);
+  } catch {
+    throw new Error(
+      "[published smoke] the verified published URL is invalid.",
+    );
+  }
+
+  if (
+    !["http:", "https:"].includes(publishedUrl.protocol) ||
+    publishedUrl.username ||
+    publishedUrl.password
+  ) {
+    throw new Error(
+      "[published smoke] the verified published URL must be an HTTP(S) URL without credentials.",
+    );
+  }
+
+  return publishedUrl;
 }
 
 function getSafeLiveDeepLinkFailure(error) {
@@ -16789,6 +16828,266 @@ test(
         }
       },
     );
+  },
+);
+
+test(
+  "published saved resume and cover-letter smoke",
+  {
+    skip:
+      !PUBLISHED_SMOKE_READY
+        ? "published smoke configuration is not present"
+        : false,
+  },
+  async () => {
+    const publishedUrl = getVerifiedPublishedSmokeUrl();
+    const browserProfile = await mkdtemp(
+      join(tmpdir(), "published-saved-results-smoke-"),
+    );
+    let browser;
+    let client;
+    let sessionId;
+    const consoleMessages = [];
+
+    try {
+      await waitForHttp(publishedUrl);
+      ({ browser, client, sessionId } = await launchBrowser(
+        publishedUrl.toString(),
+        browserProfile,
+      ));
+      client.listeners.set(
+        "Runtime.consoleAPICalled",
+        new Set([
+          (message) => {
+            if (message.sessionId !== sessionId) return;
+            consoleMessages.push(
+              (message.params.args ?? [])
+                .map(
+                  (argument) =>
+                    argument.value ?? argument.description ?? "",
+                )
+                .join(" "),
+            );
+          },
+        ]),
+      );
+
+      await waitForTestId(client, sessionId, "link-settings");
+      await clickTestId(client, sessionId, "link-settings");
+      await waitForTestId(client, sessionId, "input-api-key-v2");
+      await setSelectValue(
+        client,
+        sessionId,
+        "select-provider-v2",
+        PUBLISHED_SMOKE_PROVIDER,
+      );
+      await setControlValue(
+        client,
+        sessionId,
+        "input-api-key-v2",
+        PUBLISHED_SMOKE_API_KEY,
+      );
+      if (process.env.PUBLISHED_SMOKE_PROVIDER_BASE_URL?.trim()) {
+        await setControlValue(
+          client,
+          sessionId,
+          "input-base-url-v2",
+          process.env.PUBLISHED_SMOKE_PROVIDER_BASE_URL.trim(),
+        );
+      }
+      await clickTestId(client, sessionId, "button-save-settings");
+      await waitForPageText(
+        client,
+        sessionId,
+        "Provider settings saved and encrypted",
+      );
+      await clickTestId(client, sessionId, "link-back-workspace");
+      await waitForTestId(client, sessionId, "button-parse-job-description");
+
+      const resumeText =
+        "Alex Candidate\nFrontend Engineer\nTypeScript, React, and reliable web products";
+      const jobDescription =
+        "Senior frontend engineer building reliable TypeScript and React products.";
+      await setTextarea(client, sessionId, "textarea-resume", resumeText);
+      await clickTestId(client, sessionId, "button-save-resume");
+      await waitForTestIdText(
+        client,
+        sessionId,
+        "resume-feedback",
+        "Resume saved locally",
+      );
+      await setTextarea(
+        client,
+        sessionId,
+        "textarea-job-description",
+        jobDescription,
+      );
+      await clickTestId(client, sessionId, "button-parse-job-description");
+      await waitForTestId(client, sessionId, "parsed-job-description");
+      await waitForTestIdText(
+        client,
+        sessionId,
+        "job-description-feedback",
+        "parsed and saved",
+      );
+
+      const generatedBeforeReload = {};
+      for (const type of ["resume", "coverLetter"]) {
+        await clickTestId(client, sessionId, `button-generate-${type}`);
+        await waitForTestId(client, sessionId, `textarea-generated-${type}`);
+        await waitForTestIdText(
+          client,
+          sessionId,
+          `generation-feedback-${type}`,
+          "saved in this browser",
+        );
+        generatedBeforeReload[type] = await readGeneratedValue(
+          client,
+          sessionId,
+          type,
+        );
+        assert.equal(
+          typeof generatedBeforeReload[type],
+          "string",
+          `${type} should produce a saved draft`,
+        );
+        assert.ok(
+          generatedBeforeReload[type].trim(),
+          `${type} should not be empty`,
+        );
+      }
+
+      await reloadBrowserPage(client, sessionId);
+      await waitForTextareas(client, sessionId, {
+        resume: resumeText,
+        jobDescription,
+      });
+      for (const type of ["resume", "coverLetter"]) {
+        try {
+          await waitForGeneratedValue(
+            client,
+            sessionId,
+            type,
+            generatedBeforeReload[type],
+          );
+        } catch {
+          throw new Error(
+            `[published smoke] saved ${type} was not visible after a full reload.`,
+          );
+        }
+      }
+      await clickTestId(client, sessionId, "link-settings");
+      await waitForTestId(client, sessionId, "button-new-provider-profile");
+      await clickTestId(client, sessionId, "button-new-provider-profile");
+      await waitForTestId(client, sessionId, "input-api-key-v2");
+      await setSelectValue(
+        client,
+        sessionId,
+        "select-provider-v2",
+        PUBLISHED_SMOKE_PROVIDER,
+      );
+      await setControlValue(
+        client,
+        sessionId,
+        "input-api-key-v2",
+        PUBLISHED_SMOKE_API_KEY,
+      );
+      await setControlValue(
+        client,
+        sessionId,
+        "input-base-url-v2",
+        PUBLISHED_SMOKE_MALFORMED_PROVIDER_BASE_URL,
+      );
+      await clickTestId(client, sessionId, "button-save-settings");
+      await waitForPageText(
+        client,
+        sessionId,
+        "Provider settings saved and encrypted",
+      );
+      await clickTestId(client, sessionId, "link-back-workspace");
+      await waitForTestId(client, sessionId, "button-reset-generated-resume");
+      await clickTestId(client, sessionId, "button-reset-generated-resume");
+      await waitForTestId(client, sessionId, "button-generate-resume");
+      await clickTestId(client, sessionId, "button-generate-resume");
+      await waitForTestIdText(
+        client,
+        sessionId,
+        "generation-feedback-resume",
+        "The provider returned an invalid response.",
+      );
+      await waitForTestIdText(
+        client,
+        sessionId,
+        "button-generate-resume",
+        "Retry resume",
+      );
+
+      const malformedFeedback = await evaluate(
+        client,
+        sessionId,
+        `(() => {
+          const feedback = document.querySelector(
+            '[data-testid="generation-feedback-resume"]',
+          );
+          const retry = document.querySelector(
+            '[data-testid="button-generate-resume"]',
+          );
+          return {
+            feedback: feedback?.textContent ?? "",
+            markup: feedback?.outerHTML ?? "",
+            retryText: retry?.textContent ?? "",
+            retryDisabled: retry instanceof HTMLButtonElement
+              ? retry.disabled
+              : null,
+          };
+        })()`,
+      );
+      assert.equal(
+        malformedFeedback.feedback,
+        "The provider returned an invalid response.",
+      );
+      assert.equal(malformedFeedback.retryDisabled, false);
+      assert.equal(
+        [
+          malformedFeedback.feedback,
+          malformedFeedback.markup,
+        ].some((value) =>
+          [
+            PUBLISHED_SMOKE_MALFORMED_RESPONSE_MARKER,
+            PUBLISHED_SMOKE_API_KEY,
+          ].some((privateValue) => value.includes(privateValue)),
+        ),
+        false,
+        "malformed provider output and credentials must stay out of feedback",
+      );
+      const pageMarkup = await readPageMarkup(client, sessionId);
+      assert.equal(
+        [
+          PUBLISHED_SMOKE_MALFORMED_RESPONSE_MARKER,
+          PUBLISHED_SMOKE_API_KEY,
+        ].some((privateValue) => pageMarkup.includes(privateValue)),
+        false,
+        "malformed provider output and credentials must stay out of the page",
+      );
+      assert.equal(
+        consoleMessages.some(
+          (message) =>
+            message.includes(PUBLISHED_SMOKE_MALFORMED_RESPONSE_MARKER) ||
+            message.includes(PUBLISHED_SMOKE_API_KEY),
+        ),
+        false,
+        "malformed provider output and credentials must stay out of browser diagnostics",
+      );
+    } finally {
+      await client?.close();
+      await stopProcess(browser);
+      await rm(browserProfile, {
+        recursive: true,
+        force: true,
+        maxRetries: 10,
+        retryDelay: 100,
+      });
+    }
   },
 );
 
