@@ -15542,12 +15542,13 @@ async function runRealProviderGenerationAndAtsScenario(
                     },
               )
             : operation === "generate"
-              ? JSON.stringify({
-                  type: prompt.includes("cover letter") ? "coverLetter" : "resume",
-                  content: prompt.includes("cover letter")
+              ? [
+                  "```markdown",
+                  prompt.includes("cover letter")
                     ? "Recovered cover letter after provider outage"
                     : `Tailored resume ${PRIVATE_GENERATED_CONTENT}`,
-                })
+                  "```",
+                ].join("\n")
             : JSON.stringify({
                 matchScore: 92,
                 missingCritical: [],
@@ -16727,10 +16728,10 @@ test(
             browserSession.sessionId,
           );
 
-          await waitForPageText(
+          await waitForTestId(
             browserSession.client,
             browserSession.sessionId,
-            "Keep the connection in your hands.",
+            "input-api-key",
           );
           await waitForTestIdText(
             browserSession.client,
@@ -16746,8 +16747,8 @@ test(
               const navigation = performance.getEntriesByType("navigation")[0];
               return {
                 pathname: window.location.pathname,
-                settingsVisible: document.body.textContent.includes(
-                  "Keep the connection in your hands.",
+                settingsVisible: Boolean(
+                  document.querySelector('[data-testid="input-api-key"]'),
                 ),
                 navigationStatus: navigation?.responseStatus ?? 200,
               };
