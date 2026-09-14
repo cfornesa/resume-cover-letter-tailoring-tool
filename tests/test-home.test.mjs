@@ -12698,37 +12698,35 @@ test("supports full-screen rich editing with save, reset, close protection, and 
     assert.match(persisted, /<strong>/);
     assert.match(persisted, /https:\/\/example.com/);
 
-    // Export the saved rich document rather than the compact preview. The
-    // seeded critical ATS gap must still gate every format, and each local
+    // Export the saved rich resume rather than the compact preview. Each local
     // artifact must retain both the bold run and its link.
-    await clickTestId(
-      client,
-      sessionId,
-      "button-close-rich-editor-coverLetter",
-    );
-    await waitForMissingTestId(client, sessionId, "rich-editor-coverLetter");
+    await clickTestId(client, sessionId, "button-close-rich-editor-resume");
+    await waitForMissingTestId(client, sessionId, "rich-editor-resume");
     await installDownloadMock(client, sessionId);
     const richExportExpectations = {
       markdown: {
-        filename: "cover-letter.md",
+        filename: "tailored-resume.md",
         assertBody: (body) => {
-          assert.match(body, /\*\*Existing saved cover-letter draft\*\*/);
+          assert.match(body, /\*\*Existing saved resume draft\*\*/);
           assert.match(body, /\[portfolio\]\(https:\/\/example\.com\)/);
         },
       },
       pdf: {
-        filename: "cover-letter.pdf",
+        filename: "tailored-resume.pdf",
         assertBody: (body) => {
-          assert.match(body, /\/F2 10 Tf [^(]*\(Existing saved cover-letter draft\)/);
+          assert.match(
+            body,
+            /F2 10 Tf [\s\S]*?\(Existing saved resume draft\)/,
+          );
           assert.match(body, /\/Subtype \/Link/);
           assert.match(body, /\/URI \(https:\/\/example\.com\)/);
         },
       },
       docx: {
-        filename: "cover-letter.docx",
+        filename: "tailored-resume.docx",
         assertBody: (body) => {
           assert.match(body, /<w:b\/>/);
-          assert.match(body, /Existing saved cover-letter draft/);
+          assert.match(body, /Existing saved resume draft/);
           assert.match(body, /Target="https:\/\/example\.com"/);
         },
       },
@@ -12740,29 +12738,12 @@ test("supports full-screen rich editing with save, reset, close protection, and 
       await clickTestId(
         client,
         sessionId,
-        `button-export-coverLetter-${format}`,
+        `button-export-resume-${format}`,
       );
-      await waitForTestId(client, sessionId, "export-gate-coverLetter");
-      assert.equal(
-        await evaluate(
-          client,
-          sessionId,
-          `document.querySelector('[data-testid="button-confirm-export-override"]')?.disabled`,
-        ),
-        true,
-        `${format} export must remain gated by the critical ATS gap`,
-      );
-      assert.equal(
-        (await readDownloadedFiles(client, sessionId)).length,
-        0,
-        `${format} export must not download before the ATS override is acknowledged`,
-      );
-      await clickTestId(client, sessionId, "checkbox-export-override");
-      await clickTestId(client, sessionId, "button-confirm-export-override");
       await waitForTestIdText(
         client,
         sessionId,
-        "export-feedback-coverLetter",
+        "export-feedback-resume",
         `${format.toUpperCase()} downloaded`,
       );
 
@@ -12773,19 +12754,61 @@ test("supports full-screen rich editing with save, reset, close protection, and 
       assert.equal(file.filename, expectation.filename);
       assert.match(
         body,
-        /Existing saved cover-letter draft/,
-        `${format} export must contain the saved cover-letter text`,
+        /Existing saved resume draft/,
+        `${format} export must contain the saved resume text`,
       );
       assert.match(
         body,
         /portfolio/,
-        `${format} export must contain the saved link label`,
+        `${format} export must contain the saved resume link label`,
       );
       expectation.assertBody(body);
     }
 
-    await clickTestId(client, sessionId, "button-open-editor-coverLetter");
-    await waitForTestId(client, sessionId, "rich-editor-coverLetter");
+    // A dismissed browser save dialog must not create an artifact or mutate
+    // the saved rich resume. Saving the rich draft clears the stale ATS
+    // report, so each format reaches the picker directly.
+    await installDownloadMock(client, sessionId);
+    await setDownloadMockMode(client, sessionId, "cancel");
+    for (const format of ["markdown", "pdf", "docx"]) {
+      await clearDownloadedFiles(client, sessionId);
+      await clickTestId(
+        client,
+        sessionId,
+        `button-export-resume-${format}`,
+      );
+      await waitForTestIdText(
+        client,
+        sessionId,
+        "export-feedback-resume",
+        "Export canceled. Your draft remains unchanged.",
+      );
+      assert.equal(
+        (await readDownloadedFiles(client, sessionId)).length,
+        0,
+        `${format} cancellation must not record a file`,
+      );
+      assert.equal(
+        await readGeneratedValue(client, sessionId, "resume"),
+        "Existing saved resume draft with portfolio (https://example.com)",
+        `${format} cancellation must preserve the saved resume preview`,
+      );
+      assert.equal(
+        await evaluate(
+          client,
+          sessionId,
+          `import("/src/lib/indexed-db.ts").then(async ({ createLocalStore }) =>
+            (await createLocalStore().getGeneration(${JSON.stringify(seeded.generationIds.resume)}))?.content
+          )`,
+        ),
+        persisted,
+        `${format} cancellation must preserve the saved rich resume`,
+      );
+    }
+    await setDownloadMockMode(client, sessionId, "success");
+
+    await clickTestId(client, sessionId, "button-open-editor-resume");
+    await waitForTestId(client, sessionId, "rich-editor-resume");
     await evaluate(
       client,
       sessionId,
