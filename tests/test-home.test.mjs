@@ -19042,6 +19042,341 @@ test("revokes provider access in every open tab when browser data is cleared", a
   }
 });
 
+test("keeps remote provider credentials out of browser surfaces across refresh, rotation, and deletion", async () => {
+  const apiPort = await getFreePort();
+  const appPort = await getFreePort();
+  const upstreamRequests = [];
+  const upstreamServer = createHttpServer((request, response) => {
+    const chunks = [];
+    request.on("data", (chunk) => chunks.push(chunk));
+    request.on("end", () => {
+      upstreamRequests.push({
+        authorization: request.headers.authorization,
+        body: Buffer.concat(chunks).toString("utf8"),
+        url: request.url,
+      });
+      response.statusCode = 200;
+      response.setHeader("content-type", "application/json");
+      response.end(
+        JSON.stringify({
+          choices: [
+            {
+              message: {
+                content: JSON.stringify({
+                  requiredKeywords: ["TypeScript"],
+                  preferredKeywords: ["React"],
+                  industry: "Technology",
+                  seniorityLevel: "Senior",
+                }),
+              },
+            },
+          ],
+        }),
+      );
+    });
+  });
+  await new Promise((resolve, reject) => {
+    upstreamServer.once("error", reject);
+    upstreamServer.listen(0, "127.0.0.1", resolve);
+  });
+  const upstreamPort = upstreamServer.address().port;
+  const apiProcess = spawn(
+    "pnpm",
+    ["--filter", "@workspace/api-server", "run", "dev"],
+    {
+      env: {
+        ...process.env,
+        PORT: String(apiPort),
+        NODE_ENV: "development",
+        SESSION_SECRET:
+          process.env.SESSION_SECRET ??
+          "task-562-browser-test-session-secret-that-is-long-enough",
+      },
+      detached: true,
+      stdio: "ignore",
+    },
+  );
+  const appProcess = spawn(
+    "pnpm",
+    ["--filter", "@workspace/resume-tailoring", "run", "dev"],
+    {
+      env: {
+        ...process.env,
+        BASE_PATH: "/",
+        PORT: String(appPort),
+        API_SERVER_PORT: String(apiPort),
+        NODE_ENV: "development",
+      },
+      detached: true,
+      stdio: "ignore",
+    },
+  );
+  const browserProfile = await mkdtemp(
+    join(tmpdir(), "remote-provider-credential-browser-"),
+  );
+  let browser;
+  let client;
+  let sessionId;
+  const firstApiKey = "browser-credential-primary-562";
+  const rotatedApiKey = "browser-credential-rotated-562";
+  const profileName = "Mounted credential smoke profile";
+  const revealFailureFlag = "draftline-test-fail-next-provider-reveal";
+  const consoleMessages = [];
+
+  const readCredentialExposure = () =>
+    evaluate(
+      client,
+      sessionId,
+      `(() => ({
+        url: location.href,
+        referrer: document.referrer,
+        historyState: JSON.stringify(history.state),
+        localStorage: Array.from({ length: localStorage.length }, (_, index) =>
+          localStorage.getItem(localStorage.key(index)) ?? ""
+        ).join("\\n"),
+        sessionStorage: Array.from({ length: sessionStorage.length }, (_, index) =>
+          sessionStorage.getItem(sessionStorage.key(index)) ?? ""
+        ).join("\\n"),
+        visibleText: document.body.textContent ?? "",
+        markup: document.documentElement.outerHTML,
+      }))()`,
+    );
+
+  const assertCredentialIsPrivate = async (label) => {
+    const exposure = await readCredentialExposure();
+    const navigation = [
+      exposure.url,
+      exposure.referrer,
+      exposure.historyState,
+    ].join("\n");
+    const browserContent = [
+      exposure.localStorage,
+      exposure.sessionStorage,
+      exposure.visibleText,
+      exposure.markup,
+    ].join("\n");
+    assert.doesNotMatch(
+      navigation,
+      new RegExp(`${firstApiKey}|${rotatedApiKey}`),
+      `${label}: provider keys must stay out of navigation state`,
+    );
+    assert.doesNotMatch(
+      browserContent,
+      new RegExp(`${firstApiKey}|${rotatedApiKey}`),
+      `${label}: provider keys must stay out of browser storage and rendered content`,
+    );
+  };
+
+  try {
+    const appUrl = `http://127.0.0.1:${appPort}/`;
+    await waitForHttp(`http://127.0.0.1:${apiPort}/api/healthz`);
+    await waitForHttp(appUrl);
+    ({ browser, client, sessionId } = await launchBrowser(
+      appUrl,
+      browserProfile,
+      `(() => {
+        const realFetch = window.fetch.bind(window);
+        window.fetch = (...args) => {
+          const input = args[0];
+          const url = typeof input === "string" ? input : input?.url ?? "";
+          if (
+            localStorage.getItem(${JSON.stringify(revealFailureFlag)}) === "1" &&
+            url.includes("/provider-credentials/") &&
+            url.endsWith("/reveal")
+          ) {
+            localStorage.removeItem(${JSON.stringify(revealFailureFlag)});
+            return Promise.reject(new Error("simulated reveal failure"));
+          }
+          return realFetch(...args);
+        };
+      })()`,
+    ));
+    client.listeners.set(
+      "Runtime.consoleAPICalled",
+      new Set([
+        (message) => {
+          if (message.sessionId !== sessionId) return;
+          consoleMessages.push(
+            (message.params.args ?? [])
+              .map((argument) => argument.value ?? argument.description ?? "")
+              .join(" "),
+          );
+        },
+      ]),
+    );
+
+    await seedSourceRecords(client, sessionId);
+    await reloadPage(client, sessionId);
+    await waitForTestId(client, sessionId, "select-active-profile");
+    await clickTestId(client, sessionId, "link-settings");
+    await waitForTestId(client, sessionId, "input-provider-profile-name");
+    await setControlValue(
+      client,
+      sessionId,
+      "input-provider-profile-name",
+      profileName,
+    );
+    await setControlValue(client, sessionId, "input-api-key-v2", firstApiKey);
+    await setControlValue(
+      client,
+      sessionId,
+      "input-base-url",
+      `http://127.0.0.1:${upstreamPort}`,
+    );
+    await setControlValue(client, sessionId, "input-model", "fixture-model");
+    await clickTestId(client, sessionId, "button-save-settings");
+    await waitForPageText(
+      client,
+      sessionId,
+      "Provider settings saved and encrypted in the database.",
+    );
+    await assertCredentialIsPrivate("after create");
+
+    await evaluate(
+      client,
+      sessionId,
+      `localStorage.setItem(${JSON.stringify(revealFailureFlag)}, "1"); true`,
+    );
+    await reloadBrowserPage(client, sessionId);
+    await waitForPageText(client, sessionId, profileName);
+    await waitForPageText(client, sessionId, "simulated reveal failure");
+    await assertCredentialIsPrivate("after failed reveal");
+
+    await clickTestId(client, sessionId, "button-refresh-provider-profiles");
+    await waitForPageText(
+      client,
+      sessionId,
+      "Saved AI profiles restored securely.",
+    );
+    await waitForPageText(client, sessionId, "openai · ••••••••");
+    assert.equal(
+      await evaluate(
+        client,
+        sessionId,
+        `document.querySelector('[data-testid="input-api-key-v2"]')?.value`,
+      ),
+      "",
+      "revealing a saved credential must not repopulate the password input",
+    );
+    await assertCredentialIsPrivate("after reveal recovery");
+
+    await clickTestId(client, sessionId, "link-back-workspace");
+    await waitForTestId(client, sessionId, "button-parse-job-description");
+    await setTextarea(
+      client,
+      sessionId,
+      "textarea-job-description",
+      "Senior frontend engineer building reliable TypeScript and React products.",
+    );
+    await clickTestId(client, sessionId, "button-parse-job-description");
+    await waitForTestId(client, sessionId, "parsed-job-description");
+    await waitForTestIdText(
+      client,
+      sessionId,
+      "job-description-feedback",
+      "parsed and saved",
+    );
+    assert.equal(
+      upstreamRequests.at(-1)?.authorization,
+      `Bearer ${firstApiKey}`,
+      "the request after refresh must use the revealed in-memory credential",
+    );
+    assert.doesNotMatch(
+      upstreamRequests.at(-1)?.body ?? "",
+      new RegExp(`${firstApiKey}|${rotatedApiKey}`),
+      "provider keys must not be copied into the upstream request body",
+    );
+    await assertCredentialIsPrivate("after request");
+
+    await clickTestId(client, sessionId, "link-settings");
+    await waitForTestId(client, sessionId, "input-api-key-v2");
+    await setControlValue(client, sessionId, "input-api-key-v2", rotatedApiKey);
+    await clickTestId(client, sessionId, "button-save-settings");
+    await waitForPageText(
+      client,
+      sessionId,
+      "Provider settings updated and encrypted in the database.",
+    );
+    await assertCredentialIsPrivate("after rotation");
+
+    await clickTestId(client, sessionId, "link-back-workspace");
+    await waitForTestId(client, sessionId, "button-parse-job-description");
+    await setTextarea(
+      client,
+      sessionId,
+      "textarea-job-description",
+      "Senior platform engineer building reliable TypeScript and React products.",
+    );
+    await clickTestId(client, sessionId, "button-parse-job-description");
+    await waitForTestIdText(
+      client,
+      sessionId,
+      "job-description-feedback",
+      "parsed and saved",
+    );
+    assert.equal(
+      upstreamRequests.at(-1)?.authorization,
+      `Bearer ${rotatedApiKey}`,
+      "the next request must use the rotated in-memory credential",
+    );
+
+    await clickTestId(client, sessionId, "link-settings");
+    await waitForTestId(client, sessionId, "input-provider-profile-name");
+    const deleteButton = await evaluate(
+      client,
+      sessionId,
+      `document.querySelector('[data-testid^="button-delete-provider-profile-"]')?.getAttribute("data-testid")`,
+    );
+    assert.match(deleteButton ?? "", /^button-delete-provider-profile-/);
+    await clickTestId(client, sessionId, deleteButton);
+    await evaluate(
+      client,
+      sessionId,
+      `new Promise((resolve, reject) => {
+        const deadline = Date.now() + 20000;
+        const check = () => {
+          const text = document.body.textContent ?? "";
+          if (text.includes("Provider credential deleted.")) {
+            resolve(true);
+            return;
+          }
+          if (Date.now() >= deadline) {
+            reject(new Error("Timed out waiting for provider deletion feedback."));
+            return;
+          }
+          setTimeout(check, 100);
+        };
+        check();
+      })`,
+    );
+    await waitForMissingTestId(
+      client,
+      sessionId,
+      deleteButton.replace("button-delete-provider-profile-", "button-select-provider-profile-"),
+    );
+    await assertCredentialIsPrivate("after deletion");
+    assert.equal(
+      consoleMessages.some((message) =>
+        new RegExp(`${firstApiKey}|${rotatedApiKey}`).test(message),
+      ),
+      false,
+      "browser diagnostics must not expose provider keys",
+    );
+  } finally {
+    await client?.close();
+    await stopProcess(browser);
+    await stopProcess(appProcess);
+    await stopProcess(apiProcess);
+    await new Promise((resolve) => upstreamServer.close(resolve));
+    await rm(browserProfile, {
+      recursive: true,
+      force: true,
+      maxRetries: 10,
+      retryDelay: 100,
+    });
+  }
+});
+
 test("restores saved provider profiles after reload and in a new tab", async () => {
   const appPort = await getFreePort();
   const appProcess = spawn(
