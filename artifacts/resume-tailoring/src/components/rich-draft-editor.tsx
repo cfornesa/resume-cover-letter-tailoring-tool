@@ -30,6 +30,7 @@ type RichDraftEditorProps = {
   content: string;
   conflict?: Generation;
   onSave: (content: string) => Promise<boolean>;
+  onDirtyChange?: (isDirty: boolean) => void;
   onUseNewer?: () => void;
   onClose: () => void;
 };
@@ -194,6 +195,7 @@ export function RichDraftEditor({
   content,
   conflict,
   onSave,
+  onDirtyChange,
   onUseNewer,
   onClose,
 }: RichDraftEditorProps) {
@@ -232,6 +234,11 @@ export function RichDraftEditor({
       document.body.style.overflow = previousOverflow;
     };
   }, []);
+
+  useEffect(() => {
+    onDirtyChange?.(isDirty);
+    return () => onDirtyChange?.(false);
+  }, [isDirty, onDirtyChange]);
 
   useEffect(() => {
     editor?.commands.focus('start');

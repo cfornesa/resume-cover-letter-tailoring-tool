@@ -199,6 +199,17 @@ function Home() {
   >([]);
   const [generations, setGenerations] = useState<Generation[]>([]);
   const [richEditorType, setRichEditorType] = useState<GenerationType>();
+  const [richEditorDirtyType, setRichEditorDirtyType] =
+    useState<GenerationType>();
+  const handleRichEditorDirtyChange = useCallback(
+    (isDirty: boolean) => {
+      setRichEditorDirtyType((current) => {
+        if (isDirty) return richEditorType;
+        return current === richEditorType ? undefined : current;
+      });
+    },
+    [richEditorType],
+  );
   const [generatedDrafts, setGeneratedDrafts] = useState<
     Partial<Record<GenerationType, string>>
   >({});
@@ -3178,6 +3189,7 @@ function Home() {
                 providerReady={providerReady}
                 resumeResult={generatedDrafts.resume}
                 coverLetterResult={generatedDrafts.coverLetter}
+                richEditorDirtyType={richEditorDirtyType}
                 resumeGeneration={generationRecord('resume')}
                 coverLetterGeneration={generationRecord('coverLetter')}
                 resumeConflict={generationConflicts.resume}
@@ -3246,8 +3258,12 @@ function Home() {
                   content={generatedDrafts[richEditorType]}
                   conflict={generationConflicts[richEditorType]}
                   onSave={(content) => saveGeneratedEdit(richEditorType, content)}
+                  onDirtyChange={handleRichEditorDirtyChange}
                   onUseNewer={() => useNewerGeneratedDraft(richEditorType)}
-                  onClose={() => setRichEditorType(undefined)}
+                  onClose={() => {
+                    setRichEditorType(undefined);
+                    setRichEditorDirtyType(undefined);
+                  }}
                 />
               )}
               <div className="rounded-2xl border border-border bg-card/75 p-5 shadow-[var(--shadow-soft)]">
@@ -3515,6 +3531,7 @@ function OutputCard({
   providerReady,
   resumeResult,
   coverLetterResult,
+  richEditorDirtyType,
   resumeGeneration,
   coverLetterGeneration,
   resumeConflict,
@@ -3548,6 +3565,7 @@ function OutputCard({
   providerReady: boolean;
   resumeResult?: string;
   coverLetterResult?: string;
+  richEditorDirtyType?: GenerationType;
   resumeGeneration?: Generation;
   coverLetterGeneration?: Generation;
   resumeConflict?: Generation;
@@ -3650,7 +3668,7 @@ function OutputCard({
       }));
       return;
     }
-    if (!generation || generation.content !== content) {
+    if (richEditorDirtyType === type || !generation || generation.content !== content) {
       setExportFeedback((current) => ({
         ...current,
         [type]: {

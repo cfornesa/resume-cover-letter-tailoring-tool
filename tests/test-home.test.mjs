@@ -12927,6 +12927,31 @@ test("supports full-screen rich editing for cover letters with save, reset, clos
       })()`,
     );
 
+    await installDownloadMock(client, sessionId);
+    // The full-screen editor keeps its changes local until Save changes is
+    // pressed. Export attempts must use the same save-before-export feedback
+    // as compact editor changes, even when the saved generation itself is
+    // otherwise exportable.
+    for (const format of ["markdown", "pdf", "docx"]) {
+      await clearDownloadedFiles(client, sessionId);
+      await clickTestId(
+        client,
+        sessionId,
+        `button-export-coverLetter-${format}`,
+      );
+      await waitForTestIdText(
+        client,
+        sessionId,
+        "export-feedback-coverLetter",
+        "Save your draft edits before exporting this version.",
+      );
+      assert.equal(
+        (await readDownloadedFiles(client, sessionId)).length,
+        0,
+        `${format} export must remain blocked while the rich edit is unsaved`,
+      );
+    }
+
     await clickTestId(client, sessionId, "button-save-rich-editor-coverLetter");
     await waitForTestIdText(
       client,
@@ -12957,6 +12982,36 @@ test("supports full-screen rich editing for cover letters with save, reset, clos
     assert.match(persisted, /draftline-rich-document:v1/);
     assert.match(persisted, /<strong>/);
     assert.match(persisted, /https:\/\/example.com/);
+
+    // Once the rich edit is saved, every supported export must contain the
+    // newly saved text rather than the previous generation baseline.
+    await setDownloadMockMode(client, sessionId, "success");
+    for (const format of ["markdown", "pdf", "docx"]) {
+      await clearDownloadedFiles(client, sessionId);
+      await clickTestId(
+        client,
+        sessionId,
+        `button-export-coverLetter-${format}`,
+      );
+      await waitForTestIdText(
+        client,
+        sessionId,
+        "export-feedback-coverLetter",
+        `${format.toUpperCase()} downloaded`,
+      );
+      const file = (await readDownloadedFiles(client, sessionId))[0];
+      const body = Buffer.from(file.bytes).toString("utf8");
+      assert.match(
+        body,
+        /Existing saved cover-letter draft/,
+        `${format} export must contain the newly saved cover-letter text`,
+      );
+      assert.match(
+        body,
+        /portfolio/,
+        `${format} export must contain the newly saved link label`,
+      );
+    }
 
     // A dismissed browser save dialog must not create an artifact or mutate
     // the saved rich document. Saving the rich draft clears the stale ATS
