@@ -339,7 +339,9 @@ function richBlockToPdfLines(
   } else if (block.kind === 'list-item') {
     indent = 16 + level * 14;
     const key = richListKey(block);
-    const itemNumber = (listIndexes.get(key) ?? 0) + 1;
+    const itemNumber =
+      (listIndexes.get(key) ?? block.listStart ?? 1) +
+      (listIndexes.has(key) ? 1 : 0);
     listIndexes.set(key, itemNumber);
     runs.unshift({
       text: block.ordered ? `${itemNumber}. ` : '• ',
@@ -635,12 +637,22 @@ function wordNumberingLevels(ordered: boolean): string {
 
 type WordNumbering = {
   ids: Map<string, number>;
-  definitions: Array<{ numId: number; ordered: boolean }>;
+  definitions: Array<{
+    numId: number;
+    ordered: boolean;
+    level: number;
+    start?: number;
+  }>;
 };
 
 function createNumbering(blocks: RichDocumentBlock[]): WordNumbering {
   const ids = new Map<string, number>();
-  const definitions: Array<{ numId: number; ordered: boolean }> = [];
+  const definitions: Array<{
+    numId: number;
+    ordered: boolean;
+    level: number;
+    start?: number;
+  }> = [];
   let nextNumId = 3;
   let bulletBaseAssigned = false;
   let orderedBaseAssigned = false;
@@ -661,7 +673,12 @@ function createNumbering(blocks: RichDocumentBlock[]): WordNumbering {
       numId = nextNumId++;
     }
     ids.set(key, numId);
-    definitions.push({ numId, ordered: Boolean(block.ordered) });
+    definitions.push({
+      numId,
+      ordered: Boolean(block.ordered),
+      level: block.level ?? 0,
+      start: block.listStart,
+    });
   }
 
   return { ids, definitions };
@@ -728,7 +745,7 @@ function createDocxBlob(title: string, content: string): Blob {
       ? [
           {
             name: 'word/numbering.xml',
-            data: `<?xml version="1.0" encoding="UTF-8" standalone="yes"?><w:numbering xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:abstractNum w:abstractNumId="0">${wordNumberingLevels(false)}</w:abstractNum><w:abstractNum w:abstractNumId="1">${wordNumberingLevels(true)}</w:abstractNum>${numbering!.definitions.map(({ numId, ordered }) => `<w:num w:numId="${numId}"><w:abstractNumId w:val="${ordered ? 1 : 0}"/></w:num>`).join('')}</w:numbering>`,
+            data: `<?xml version="1.0" encoding="UTF-8" standalone="yes"?><w:numbering xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:abstractNum w:abstractNumId="0">${wordNumberingLevels(false)}</w:abstractNum><w:abstractNum w:abstractNumId="1">${wordNumberingLevels(true)}</w:abstractNum>${numbering!.definitions.map(({ numId, ordered, level, start }) => `<w:num w:numId="${numId}"><w:abstractNumId w:val="${ordered ? 1 : 0}"/>${ordered && start !== undefined ? `<w:lvlOverride w:ilvl="${level}"><w:startOverride w:val="${start}"/></w:lvlOverride>` : ''}</w:num>`).join('')}</w:numbering>`,
           },
         ]
       : []),

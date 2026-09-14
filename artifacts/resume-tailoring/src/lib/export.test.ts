@@ -25,6 +25,9 @@ const separateOrderedListContent = serializeRichDocument(
 const customOrderedListContent = serializeRichDocument(
   '<ol start="4"><li>Fourth step</li><li>Fifth step</li></ol>',
 );
+const customNestedAndSeparateOrderedListContent = serializeRichDocument(
+  '<ol start="4"><li>Fourth step<ol start="8"><li>Eighth nested step</li><li>Ninth nested step</li></ol></li><li>Fifth step</li></ol><p>Separate section</p><ol start="12"><li>Twelfth step</li><li>Thirteenth step</li></ol>',
+);
 
 test('sanitizes unsafe names deterministically', () => {
   assert.equal(
@@ -280,6 +283,76 @@ test('keeps mixed nested list types and indentation in DOCX downloads', async ()
         [2, 'decimal', 'Deep number'],
       ],
     );
+  }
+});
+
+test('keeps custom ordered-list starts and increments in PDF downloads', async () => {
+  for (const type of ['resume', 'coverLetter'] as const) {
+    const file = createExportFile(
+      type,
+      'pdf',
+      customNestedAndSeparateOrderedListContent,
+    );
+    const text = new TextDecoder().decode(await file.blob.arrayBuffer());
+
+    assert.deepEqual(
+      [...text.matchAll(/\((\d+)\. \) Tj/g)].map((match) => Number(match[1])),
+      [4, 8, 9, 5, 12, 13],
+    );
+    assert.ok(text.includes('Fourth step'));
+    assert.ok(text.includes('Eighth nested step'));
+    assert.ok(text.includes('Twelfth step'));
+  }
+});
+
+test('keeps custom ordered-list starts and increments in DOCX downloads', async () => {
+  for (const type of ['resume', 'coverLetter'] as const) {
+    const file = createExportFile(
+      type,
+      'docx',
+      customNestedAndSeparateOrderedListContent,
+    );
+    const text = new TextDecoder().decode(await file.blob.arrayBuffer());
+    const documentXmlStart = text.indexOf('<w:document ');
+    const documentXmlEnd = text.indexOf('</w:document>', documentXmlStart);
+    const documentXml = text.slice(documentXmlStart, documentXmlEnd);
+    const numberingXmlStart = text.indexOf('<w:numbering ');
+    const numberingXmlEnd = text.indexOf('</w:numbering>', numberingXmlStart);
+    const numberingXml = text.slice(numberingXmlStart, numberingXmlEnd);
+
+    assert.deepEqual(
+      [
+        ...documentXml.matchAll(
+          /<w:numPr><w:ilvl w:val="(\d+)"\/><w:numId w:val="(\d+)"\/><\/w:numPr>/g,
+        ),
+      ].map((match) => [Number(match[1]), Number(match[2])]),
+      [
+        [0, 2],
+        [1, 3],
+        [1, 3],
+        [0, 2],
+        [0, 4],
+        [0, 4],
+      ],
+    );
+    assert.ok(
+      numberingXml.includes(
+        '<w:num w:numId="2"><w:abstractNumId w:val="1"/><w:lvlOverride w:ilvl="0"><w:startOverride w:val="4"/></w:lvlOverride></w:num>',
+      ),
+    );
+    assert.ok(
+      numberingXml.includes(
+        '<w:num w:numId="3"><w:abstractNumId w:val="1"/><w:lvlOverride w:ilvl="1"><w:startOverride w:val="8"/></w:lvlOverride></w:num>',
+      ),
+    );
+    assert.ok(
+      numberingXml.includes(
+        '<w:num w:numId="4"><w:abstractNumId w:val="1"/><w:lvlOverride w:ilvl="0"><w:startOverride w:val="12"/></w:lvlOverride></w:num>',
+      ),
+    );
+    assert.ok(text.includes('Fourth step'));
+    assert.ok(text.includes('Eighth nested step'));
+    assert.ok(text.includes('Twelfth step'));
   }
 });
 
