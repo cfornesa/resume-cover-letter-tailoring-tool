@@ -222,6 +222,7 @@ export function parseStructured<T>(
 type JsonCandidateResult =
   | { kind: "none" }
   | { kind: "parsed"; value: unknown }
+  | { kind: "plain"; content: string }
   | { kind: "invalid" }
   | { kind: "ambiguous" };
 
@@ -295,11 +296,27 @@ function findJsonObjectCandidates(content: string): JsonObjectCandidate[] {
 
 function parseJsonCandidate(content: string): JsonCandidateResult {
   const trimmed = content.trim();
-  const fenced = trimmed.match(/^```(?:json)?\s*([\s\S]*?)\s*```$/i);
+  const fenced = trimmed.match(/^```([^\r\n]*)\r?\n([\s\S]*?)\s*```$/i);
   if (trimmed.startsWith("```") && !fenced) {
     return { kind: "invalid" };
   }
-  const sources = fenced?.[1] ? [fenced[1].trim()] : [trimmed];
+  const fenceLanguage = fenced?.[1]?.trim().toLowerCase() ?? "";
+  if (
+    fenced &&
+    fenceLanguage &&
+    !["json", "jsonc", "md", "markdown", "text", "plaintext", "resume", "cover-letter", "coverletter"].includes(
+      fenceLanguage,
+    )
+  ) {
+    return { kind: "invalid" };
+  }
+  if (
+    fenced &&
+    !["", "json", "jsonc"].includes(fenceLanguage)
+  ) {
+    return { kind: "plain", content: (fenced[2] ?? "").trim() };
+  }
+  const sources = fenced ? [(fenced[2] ?? "").trim()] : [trimmed];
 
   for (const source of sources) {
     try {
@@ -346,6 +363,14 @@ export function parseGeneratedContent(
   const structured = parseJsonCandidate(trimmed);
   if (structured.kind === "parsed") {
     const parsed = GenerateResponseSchema.safeParse(structured.value);
+    if (parsed.success) return parsed.data;
+    throw providerError(provider, "malformed_response", false);
+  }
+  if (structured.kind === "plain") {
+    const parsed = GenerateResponseSchema.safeParse({
+      type,
+      content: structured.content,
+    });
     if (parsed.success) return parsed.data;
     throw providerError(provider, "malformed_response", false);
   }

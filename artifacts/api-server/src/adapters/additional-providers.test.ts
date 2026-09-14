@@ -540,6 +540,28 @@ for (const providerCase of cases) {
     }
   });
 
+  test(`${providerCase.provider} normalizes closed markdown fences as generated prose`, async () => {
+    for (const type of ["resume", "coverLetter"] as const) {
+      const draft =
+        type === "resume"
+          ? "# Tailored resume\n\n- Built platform tooling"
+          : "# Cover letter\n\nDear hiring team,\n\nI am excited to apply.";
+      const adapter = providerCase.createAdapter(() =>
+        providerResponse(
+          providerCase.provider,
+          ` \n\`\`\`markdown\n${draft}\n\`\`\` \n`,
+        ),
+      );
+
+      assert.deepEqual(
+        await adapter.generate(
+          generationRequest(providerCase.provider, type),
+        ),
+        { type, content: draft },
+      );
+    }
+  });
+
   test(`${providerCase.provider} sends direct cover-letter prompts for null and omitted profiles`, async () => {
     for (const profileValue of [null, undefined] as const) {
       const requests: RequestInit[] = [];

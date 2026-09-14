@@ -467,6 +467,35 @@ test("normalizes brace-heavy plain prose for each generation type", async () => 
   }
 });
 
+test("normalizes closed markdown fences as generated prose", async () => {
+  for (const type of ["resume", "coverLetter"] as const) {
+    const draft =
+      type === "resume"
+        ? "# Tailored resume\n\n- Built platform tooling"
+        : "# Cover letter\n\nDear hiring team,\n\nI am excited to apply.";
+    const adapter = new OpenAIAdapter({
+      transport: transportFor(
+        completion(` \n\`\`\`markdown\n${draft}\n\`\`\` \n`),
+      ),
+    });
+
+    assert.deepEqual(
+      await adapter.generate({
+        type,
+        profile,
+        resumeText: "Candidate resume source material.",
+        parsedJD,
+        ...(type === "coverLetter"
+          ? { options: { format: "markdown" as const } }
+          : {}),
+        provider: "openai",
+        apiKey: "private-provider-key",
+      }),
+      { type, content: draft },
+    );
+  }
+});
+
 test("rejects ambiguous generated objects for each type", async () => {
   for (const type of ["resume", "coverLetter"] as const) {
     const validResponse = JSON.stringify({

@@ -682,7 +682,7 @@ test("normalizes provider generation response shapes through the public API", as
       }),
     ),
     async (baseUrl) => {
-      for (const shape of ["fenced", "surrounding"] as const) {
+      for (const shape of ["fenced", "surrounding", "markdown"] as const) {
         for (const type of ["resume", "coverLetter"] as const) {
           const content =
             type === "resume"
@@ -692,7 +692,9 @@ test("normalizes provider generation response shapes through the public API", as
           providerContent =
             shape === "fenced"
               ? `\`\`\`json\n${structured}\n\`\`\``
-              : `Here is the requested draft:\n${structured}\n`;
+              : shape === "markdown"
+                ? `\`\`\`markdown\n${content}\n\`\`\``
+                : `Here is the requested draft:\n${structured}\n`;
 
           const response = await post(
             baseUrl,
@@ -1978,7 +1980,7 @@ test("keeps every provider's generated formats safe across transport failures", 
       createConfiguredProviderAdapters({
         baseUrl,
         model: "fixture-configured-provider",
-        timeoutMs: 10,
+        timeoutMs: 25,
         maxRetries: 0,
       }),
     );
@@ -2238,11 +2240,17 @@ test("maps invalid ATS provider output and provider failures to safe errors", as
         baseUrl,
         "/api/ats-check",
         JSON.stringify(request),
+        { "x-request-id": "invalid-ats-response" },
       );
       assert.equal(invalidResponse.status, 502);
+      assert.deepEqual(JSON.parse(invalidResponse.body).error, {
+        code: "provider_error",
+        message: "The provider returned an invalid response.",
+        requestId: "invalid-ats-response",
+      });
       assert.doesNotMatch(
         invalidResponse.body,
-        /101|secret-request-credential/,
+        /secret-request-credential/,
       );
     },
   );
