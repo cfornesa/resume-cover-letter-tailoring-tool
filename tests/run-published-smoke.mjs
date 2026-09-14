@@ -49,6 +49,12 @@ const requiredConfiguration = [
     process.env.PUBLISHED_SMOKE_MALFORMED_RESPONSE_MARKER,
   ],
 ];
+const PUBLISHED_SMOKE_PROVIDER = process.env.PUBLISHED_SMOKE_PROVIDER?.trim();
+const PUBLISHED_SMOKE_API_KEY = process.env.PUBLISHED_SMOKE_API_KEY?.trim();
+const PUBLISHED_SMOKE_MALFORMED_PROVIDER_BASE_URL =
+  process.env.PUBLISHED_SMOKE_MALFORMED_PROVIDER_BASE_URL?.trim();
+const PUBLISHED_SMOKE_MALFORMED_RESPONSE_MARKER =
+  process.env.PUBLISHED_SMOKE_MALFORMED_RESPONSE_MARKER?.trim();
 const missingConfiguration = requiredConfiguration
   .filter(([, value]) => !value?.trim())
   .map(([name]) => name);
@@ -66,17 +72,15 @@ const approvedProviders = new Set([
   "opencode-go",
 ]);
 if (
-  process.env.PUBLISHED_SMOKE_PROVIDER &&
-  !approvedProviders.has(process.env.PUBLISHED_SMOKE_PROVIDER.trim())
+  PUBLISHED_SMOKE_PROVIDER &&
+  !approvedProviders.has(PUBLISHED_SMOKE_PROVIDER)
 ) {
   fail("PUBLISHED_SMOKE_PROVIDER is not a supported provider.");
 }
 
-if (process.env.PUBLISHED_SMOKE_MALFORMED_PROVIDER_BASE_URL) {
+if (PUBLISHED_SMOKE_MALFORMED_PROVIDER_BASE_URL) {
   try {
-    const malformedUrl = new URL(
-      process.env.PUBLISHED_SMOKE_MALFORMED_PROVIDER_BASE_URL,
-    );
+    const malformedUrl = new URL(PUBLISHED_SMOKE_MALFORMED_PROVIDER_BASE_URL);
     if (
       !["http:", "https:"].includes(malformedUrl.protocol) ||
       malformedUrl.username ||
@@ -93,7 +97,211 @@ if (process.env.PUBLISHED_SMOKE_MALFORMED_PROVIDER_BASE_URL) {
   }
 }
 
-if (process.exitCode) process.exit();
+const DEFAULT_MODELS = {
+  openai: "gpt-4o-mini",
+  anthropic: "claude-3-5-haiku-latest",
+  gemini: "gemini-2.5-flash",
+  mistral: "mistral-small-latest",
+  "opencode-go": "big-pickle",
+};
+
+const PROVIDER_ENVIRONMENT_PREFIXES = {
+  openai: "OPENAI",
+  anthropic: "ANTHROPIC",
+  gemini: "GEMINI",
+  mistral: "MISTRAL",
+  "opencode-go": "OPENCODE",
+};
+
+const PROBE_SYSTEM_PROMPT =
+  "You are a provider configuration probe. Return the approved test scenario exactly.";
+const PROBE_USER_PROMPT = "Return the configured malformed-response scenario.";
+
+function endpointFor(baseUrl, path) {
+  const url = new URL(baseUrl);
+  url.search = "";
+  url.hash = "";
+  url.pathname = `${url.pathname.replace(/\/+$/, "")}/${path}`;
+  return url;
+}
+
+function configuredModel(provider) {
+  const prefix = PROVIDER_ENVIRONMENT_PREFIXES[provider];
+  return process.env[`${prefix}_MODEL`]?.trim() || DEFAULT_MODELS[provider];
+}
+
+function buildProbeRequest(provider, baseUrl, apiKey) {
+  const model = configuredModel(provider);
+
+  if (provider === "anthropic") {
+    return {
+      url: endpointFor(baseUrl, "messages"),
+      headers: {
+        Accept: "application/json",
+        "Content-Type": "application/json",
+        "anthropic-version": "2023-06-01",
+        "x-api-key": apiKey,
+      },
+      body: {
+        model,
+        max_tokens: 128,
+        system: PROBE_SYSTEM_PROMPT,
+        messages: [{ role: "user", content: PROBE_USER_PROMPT }],
+      },
+    };
+  }
+
+  if (provider === "gemini") {
+    const url = endpointFor(
+      baseUrl,
+      `models/${encodeURIComponent(model)}:generateContent`,
+    );
+    url.searchParams.set("key", apiKey);
+    return {
+      url,
+      headers: {
+        Accept: "application/json",
+        "Content-Type": "application/json",
+      },
+      body: {
+        contents: [
+          {
+            role: "user",
+            parts: [
+              {
+                text: `${PROBE_SYSTEM_PROMPT}\n${PROBE_USER_PROMPT}`,
+              },
+            ],
+          },
+        ],
+        generationConfig: { responseMimeType: "application/json" },
+      },
+    };
+  }
+
+  return {
+    url: endpointFor(baseUrl, "chat/completions"),
+    headers: {
+      Accept: "application/json",
+      Authorization: `Bearer ${apiKey}`,
+      "Content-Type": "application/json",
+    },
+    body: {
+      model,
+      messages: [
+        { role: "system", content: PROBE_SYSTEM_PROMPT },
+        { role: "user", content: PROBE_USER_PROMPT },
+      ],
+      response_format: { type: "json_object" },
+    },
+  };
+}
+
+function extractProbeContent(provider, body) {
+  if (provider === "anthropic") {
+    if (!Array.isArray(body?.content)) return undefined;
+    const content = body.content
+      .map((block) =>
+        block?.type === "text" && typeof block.text === "string"
+          ? block.text
+          : "",
+      )
+      .join("");
+    return content || undefined;
+  }
+
+  if (provider === "gemini") {
+    const parts = body?.candidates?.[0]?.content?.parts;
+    if (!Array.isArray(parts)) return undefined;
+    const content = parts
+      .map((part) => (typeof part?.text === "string" ? part.text : ""))
+      .join("");
+    return content || undefined;
+  }
+
+  const content = body?.choices?.[0]?.message?.content;
+  return typeof content === "string" && content ? content : undefined;
+}
+
+function hasUnclosedFence(content) {
+  const trimmed = content.trim();
+  return (
+    trimmed.startsWith("```") && (trimmed.match(/```/g)?.length ?? 0) === 1
+  );
+}
+
+async function checkApprovedMalformedProvider() {
+  const request = buildProbeRequest(
+    PUBLISHED_SMOKE_PROVIDER,
+    PUBLISHED_SMOKE_MALFORMED_PROVIDER_BASE_URL,
+    PUBLISHED_SMOKE_API_KEY,
+  );
+  const controller = new AbortController();
+  const timeout = setTimeout(() => controller.abort(), 10_000);
+
+  let response;
+  try {
+    response = await fetch(request.url, {
+      method: "POST",
+      headers: request.headers,
+      body: JSON.stringify(request.body),
+      signal: controller.signal,
+    });
+  } catch {
+    return {
+      ok: false,
+      message:
+        "approved malformed-response provider configuration check could not reach the endpoint.",
+    };
+  } finally {
+    if (!response) clearTimeout(timeout);
+  }
+
+  try {
+    if (!response.ok) {
+      return {
+        ok: false,
+        message: `approved malformed-response provider configuration check returned HTTP ${response.status}.`,
+      };
+    }
+
+    let body;
+    try {
+      body = await response.json();
+    } catch {
+      return {
+        ok: false,
+        message:
+          "approved malformed-response provider configuration check returned an invalid JSON response.",
+      };
+    }
+
+    const content = extractProbeContent(PUBLISHED_SMOKE_PROVIDER, body);
+    if (
+      !content ||
+      !content.includes(PUBLISHED_SMOKE_MALFORMED_RESPONSE_MARKER) ||
+      !hasUnclosedFence(content)
+    ) {
+      return {
+        ok: false,
+        message:
+          "approved malformed-response provider configuration check did not match the approved scenario.",
+      };
+    }
+
+    return { ok: true };
+  } finally {
+    clearTimeout(timeout);
+  }
+}
+
+if (process.exitCode) process.exit(process.exitCode);
+
+const malformedProviderCheck = await checkApprovedMalformedProvider();
+if (!malformedProviderCheck.ok) {
+  fail(malformedProviderCheck.message);
+  process.exit(process.exitCode);
+}
 
 const child = spawn(
   "pnpm",
