@@ -12958,6 +12958,48 @@ test("supports full-screen rich editing for cover letters with save, reset, clos
     assert.match(persisted, /<strong>/);
     assert.match(persisted, /https:\/\/example.com/);
 
+    // A dismissed browser save dialog must not create an artifact or mutate
+    // the saved rich document. Saving the rich draft clears the stale ATS
+    // report, so each format reaches the picker directly.
+    await installDownloadMock(client, sessionId);
+    await setDownloadMockMode(client, sessionId, "cancel");
+    for (const format of ["markdown", "pdf", "docx"]) {
+      await clearDownloadedFiles(client, sessionId);
+      await clickTestId(
+        client,
+        sessionId,
+        `button-export-coverLetter-${format}`,
+      );
+      await waitForTestIdText(
+        client,
+        sessionId,
+        "export-feedback-coverLetter",
+        "Export canceled. Your draft remains unchanged.",
+      );
+      assert.equal(
+        (await readDownloadedFiles(client, sessionId)).length,
+        0,
+        `${format} cancellation must not record a file`,
+      );
+      assert.equal(
+        await readGeneratedValue(client, sessionId, "coverLetter"),
+        "Existing saved cover-letter draft with portfolio (https://example.com)",
+        `${format} cancellation must preserve the saved cover-letter preview`,
+      );
+      assert.equal(
+        await evaluate(
+          client,
+          sessionId,
+          `import("/src/lib/indexed-db.ts").then(async ({ createLocalStore }) =>
+            (await createLocalStore().getGeneration(${JSON.stringify(seeded.generationIds.coverLetter)}))?.content
+          )`,
+        ),
+        persisted,
+        `${format} cancellation must preserve the saved rich document`,
+      );
+    }
+    await setDownloadMockMode(client, sessionId, "success");
+
     await evaluate(
       client,
       sessionId,
