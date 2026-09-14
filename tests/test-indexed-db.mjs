@@ -1444,9 +1444,69 @@ async function installJobDescriptionMock(client, sessionId) {
       window.__jdMock = {
         mode: "success",
         requests: [],
+        credentialRequests: [],
+        credentials: [],
+        nextCredentialId: 0,
       };
       window.fetch = async (input, init) => {
         const url = typeof input === "string" ? input : input.url;
+        const method = init?.method ?? "GET";
+        if (url.endsWith("/api/provider-credentials")) {
+          const body = typeof init?.body === "string" ? JSON.parse(init.body) : {};
+          window.__jdMock.credentialRequests.push({ method, body });
+          if (method === "GET") {
+            return new Response(JSON.stringify(
+              window.__jdMock.credentials.map(({ apiKey, ...metadata }) => metadata),
+            ), {
+              status: 200,
+              headers: { "content-type": "application/json" },
+            });
+          }
+          if (method === "POST") {
+            const now = new Date().toISOString();
+            const credential = {
+              id: "fixture-credential-" + (++window.__jdMock.nextCredentialId),
+              provider: body.provider,
+              apiKey: body.apiKey,
+              options: body.options ?? {},
+              ...(body.label ? { label: body.label } : {}),
+              createdAt: now,
+              updatedAt: now,
+            };
+            window.__jdMock.credentials.push(credential);
+            const { apiKey, ...metadata } = credential;
+            return new Response(JSON.stringify(metadata), {
+              status: 201,
+              headers: { "content-type": "application/json" },
+            });
+          }
+        }
+        const credentialPath = "/api/provider-credentials/";
+        const credentialUrlIndex = url.indexOf(credentialPath);
+        if (credentialUrlIndex >= 0) {
+          const credentialRoute = url.slice(credentialUrlIndex + credentialPath.length);
+          const [credentialId, action] = credentialRoute.split("/");
+          const credential = window.__jdMock.credentials.find(
+            (candidate) => candidate.id === credentialId,
+          );
+          const body = typeof init?.body === "string" ? JSON.parse(init.body) : {};
+          window.__jdMock.credentialRequests.push({ method, body, credentialId, action });
+          if (method === "POST" && action === "reveal" && credential) {
+            return new Response(JSON.stringify({ apiKey: credential.apiKey }), {
+              status: 200,
+              headers: { "content-type": "application/json" },
+            });
+          }
+          return new Response(JSON.stringify({
+            error: {
+              code: "not_found",
+              message: "Credential not found.",
+            },
+          }), {
+            status: 404,
+            headers: { "content-type": "application/json" },
+          });
+        }
         if (!url.endsWith("/api/parse-jd")) {
           return realFetch(input, init);
         }
@@ -1459,7 +1519,7 @@ async function installJobDescriptionMock(client, sessionId) {
           return new Response(JSON.stringify({
             error: {
               code: "provider_error",
-              message: "Mock provider unavailable",
+              message: "The provider request failed.",
               provider: "openai",
               retryable: true,
             },
@@ -1501,6 +1561,14 @@ async function readJobDescriptionMockRequests(client, sessionId) {
     client,
     sessionId,
     `window.__jdMock?.requests ?? []`,
+  );
+}
+
+async function readJobDescriptionCredentialRequests(client, sessionId) {
+  return evaluate(
+    client,
+    sessionId,
+    `window.__jdMock?.credentialRequests ?? []`,
   );
 }
 
@@ -1732,7 +1800,8 @@ test("covers the job-description workflow with a mocked provider", async () => {
     );
     assert.deepEqual(await readJobDescriptionMockRequests(client, sessionId), []);
 
-    // Configure a transient test key through the same settings UI users use.
+    // Configure a test key through the encrypted provider-credential API path
+    // used by the current settings UI.
     await clickTestId(client, sessionId, "link-settings");
     await waitForTestId(client, sessionId, "input-api-key");
     await setControlValue(client, sessionId, "input-api-key", "test-provider-key");
@@ -1740,7 +1809,7 @@ test("covers the job-description workflow with a mocked provider", async () => {
     await waitForPageText(
       client,
       sessionId,
-      "Provider settings saved",
+      "Provider settings saved and encrypted in the database.",
     );
     await clickTestId(client, sessionId, "link-back-workspace");
     await waitForTestId(client, sessionId, "button-parse-job-description");
@@ -1783,7 +1852,7 @@ test("covers the job-description workflow with a mocked provider", async () => {
       client,
       sessionId,
       "job-description-feedback",
-      "Mock provider unavailable",
+      "The provider request failed.",
     );
     await setJobDescriptionMockMode(client, sessionId, "success");
     await clickTestId(client, sessionId, "button-parse-job-description");
@@ -1900,6 +1969,24 @@ test("covers the job-description workflow with a mocked provider", async () => {
     assert.equal(
       requests.some((request) => request.apiKey === "test-provider-key"),
       true,
+    );
+    const credentialRequests = await readJobDescriptionCredentialRequests(
+      client,
+      sessionId,
+    );
+    assert.equal(
+      credentialRequests.some(
+        (request) =>
+          request.method === "POST" &&
+          request.body.apiKey === "test-provider-key",
+      ),
+      true,
+      "saving the profile must use the credential API",
+    );
+    assert.equal(
+      credentialRequests.some((request) => request.body.apiKey === undefined),
+      true,
+      "credential metadata and reveal requests must not require a plaintext key",
     );
     assert.equal(
       JSON.stringify(requests).includes("raw-upstream-provider-payload"),

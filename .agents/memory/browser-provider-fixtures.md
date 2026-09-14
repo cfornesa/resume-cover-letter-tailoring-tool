@@ -14,3 +14,9 @@ Fixture-backed requests are already authorized by the fixture setting, so their 
 **Why:** A successful fixture response was previously discarded after the request completed because the shared guard still looked for a transient API-key profile. The UI then showed no generated content or success feedback even though the fixture endpoint succeeded.
 
 **How to apply:** When adding or changing parse, generation, or ATS completion guards, branch authorization by request mode and keep the existing revocation epoch check for both modes.
+
+Browser fixtures for provider-backed settings must mirror the encrypted credential API: accept create/list/reveal calls, return metadata without the plaintext key, and return the key only from reveal so settings tests exercise the real save path.
+
+**Why:** The settings UI no longer persists provider keys through the legacy local-settings-only flow; a fixture that omits the credential route makes profile save hang or fail before the provider workflow can run.
+
+**How to apply:** Keep credential API request records separate from provider-operation records, assert the current sanitized save feedback, and use only the sanitized provider error message in mocked failure responses.
