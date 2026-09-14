@@ -338,7 +338,7 @@ function richBlockToPdfLines(
     runs.unshift({ text: '│ ' });
   } else if (block.kind === 'list-item') {
     indent = 16 + level * 14;
-    const key = `${block.ordered ? 'ordered' : 'bullet'}:${level}`;
+    const key = richListKey(block);
     const itemNumber = (listIndexes.get(key) ?? 0) + 1;
     listIndexes.set(key, itemNumber);
     runs.unshift({
@@ -592,9 +592,16 @@ function wordRichRun(run: RichTextRun, links: Map<string, string>): string {
   return `<w:hyperlink r:id="${links.get(run.href)}">${rendered}</w:hyperlink>`;
 }
 
+function richListKey(block: RichDocumentBlock): string {
+  return block.listId === undefined
+    ? `fallback:${block.ordered ? 'ordered' : 'bullet'}:${block.level ?? 0}`
+    : `list:${block.listId}`;
+}
+
 function wordRichParagraph(
   block: RichDocumentBlock,
   links: Map<string, string>,
+  numberingIds: Map<string, number>,
 ): string {
   const properties: string[] = [];
   if (block.kind === 'heading') {
@@ -602,7 +609,7 @@ function wordRichParagraph(
   }
   if (block.kind === 'list-item') {
     properties.push(
-      `<w:numPr><w:ilvl w:val="${block.level ?? 0}"/><w:numId w:val="${block.ordered ? 2 : 1}"/></w:numPr>`,
+      `<w:numPr><w:ilvl w:val="${block.level ?? 0}"/><w:numId w:val="${numberingIds.get(richListKey(block))}"/></w:numPr>`,
     );
   }
   if (block.kind === 'blockquote') {
@@ -626,11 +633,48 @@ function wordNumberingLevels(ordered: boolean): string {
   }).join('');
 }
 
+type WordNumbering = {
+  ids: Map<string, number>;
+  definitions: Array<{ numId: number; ordered: boolean }>;
+};
+
+function createNumbering(blocks: RichDocumentBlock[]): WordNumbering {
+  const ids = new Map<string, number>();
+  const definitions: Array<{ numId: number; ordered: boolean }> = [];
+  let nextNumId = 3;
+  let bulletBaseAssigned = false;
+  let orderedBaseAssigned = false;
+
+  for (const block of blocks) {
+    if (block.kind !== 'list-item') continue;
+    const key = richListKey(block);
+    if (ids.has(key)) continue;
+
+    let numId: number;
+    if (block.ordered && !orderedBaseAssigned) {
+      numId = 2;
+      orderedBaseAssigned = true;
+    } else if (!block.ordered && !bulletBaseAssigned) {
+      numId = 1;
+      bulletBaseAssigned = true;
+    } else {
+      numId = nextNumId++;
+    }
+    ids.set(key, numId);
+    definitions.push({ numId, ordered: Boolean(block.ordered) });
+  }
+
+  return { ids, definitions };
+}
+
 function createDocxBlob(title: string, content: string): Blob {
   const richBlocks = richDocumentToBlocks(content);
   const links = new Map<string, string>();
+  const numbering = richBlocks ? createNumbering(richBlocks) : undefined;
   const paragraphs = richBlocks
-    ? richBlocks.map((block) => wordRichParagraph(block, links)).join('')
+    ? richBlocks
+        .map((block) => wordRichParagraph(block, links, numbering!.ids))
+        .join('')
     : normalizeDocumentText(richDocumentToPlainText(content))
         .split('\n')
         .map((line) => wordParagraph(line))
@@ -684,7 +728,7 @@ function createDocxBlob(title: string, content: string): Blob {
       ? [
           {
             name: 'word/numbering.xml',
-            data: `<?xml version="1.0" encoding="UTF-8" standalone="yes"?><w:numbering xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:abstractNum w:abstractNumId="0">${wordNumberingLevels(false)}</w:abstractNum><w:abstractNum w:abstractNumId="1">${wordNumberingLevels(true)}</w:abstractNum><w:num w:numId="1"><w:abstractNumId w:val="0"/></w:num><w:num w:numId="2"><w:abstractNumId w:val="1"/></w:num></w:numbering>`,
+            data: `<?xml version="1.0" encoding="UTF-8" standalone="yes"?><w:numbering xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:abstractNum w:abstractNumId="0">${wordNumberingLevels(false)}</w:abstractNum><w:abstractNum w:abstractNumId="1">${wordNumberingLevels(true)}</w:abstractNum>${numbering!.definitions.map(({ numId, ordered }) => `<w:num w:numId="${numId}"><w:abstractNumId w:val="${ordered ? 1 : 0}"/></w:num>`).join('')}</w:numbering>`,
           },
         ]
       : []),

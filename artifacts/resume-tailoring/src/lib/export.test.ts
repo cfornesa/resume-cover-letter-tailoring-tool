@@ -13,6 +13,9 @@ import { serializeRichDocument } from './rich-document';
 const nestedListContent = serializeRichDocument(
   '<ul><li>Primary bullet<ul><li>Nested bullet</li></ul></li></ul><ol><li>Primary number<ol><li>Nested number</li></ol></li></ol>',
 );
+const separateOrderedListContent = serializeRichDocument(
+  '<ol><li>First list, first item</li><li>First list, second item</li></ol><p>Separate section</p><ol><li>Second list, first item</li><li>Second list, second item</li></ol>',
+);
 
 test('sanitizes unsafe names deterministically', () => {
   assert.equal(
@@ -160,6 +163,34 @@ test('keeps nested list levels and indentation in DOCX downloads', async () => {
     assert.ok(text.includes('Nested bullet'));
     assert.ok(text.includes('Primary number'));
     assert.ok(text.includes('Nested number'));
+  }
+});
+
+test('restarts separate ordered lists at one in PDF downloads', async () => {
+  for (const type of ['resume', 'coverLetter'] as const) {
+    const file = createExportFile(type, 'pdf', separateOrderedListContent);
+    const text = new TextDecoder().decode(await file.blob.arrayBuffer());
+
+    assert.equal((text.match(/\(1\. \) Tj/g) ?? []).length, 2);
+    assert.equal((text.match(/\(2\. \) Tj/g) ?? []).length, 2);
+    assert.ok(text.includes('First list, first item'));
+    assert.ok(text.includes('Second list, first item'));
+  }
+});
+
+test('keeps separate ordered lists independent in DOCX downloads', async () => {
+  for (const type of ['resume', 'coverLetter'] as const) {
+    const file = createExportFile(type, 'docx', separateOrderedListContent);
+    const text = new TextDecoder().decode(await file.blob.arrayBuffer());
+    const orderedListIds = [
+      ...text.matchAll(
+        /<w:numPr><w:ilvl w:val="0"\/><w:numId w:val="(\d+)"\/><\/w:numPr>/g,
+      ),
+    ].map((match) => match[1]);
+
+    assert.deepEqual(orderedListIds, ['2', '2', '3', '3']);
+    assert.ok(text.includes('First list, first item'));
+    assert.ok(text.includes('Second list, first item'));
   }
 });
 

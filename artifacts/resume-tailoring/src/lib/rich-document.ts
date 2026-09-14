@@ -13,6 +13,7 @@ export type RichDocumentBlock =
       kind: 'paragraph' | 'heading' | 'blockquote' | 'list-item';
       level?: number;
       ordered?: boolean;
+      listId?: number;
       text: RichTextRun[];
     };
 
@@ -143,8 +144,10 @@ function listBlocks(
   node: HtmlNode,
   ordered: boolean,
   level: number,
+  listIds: { next: number },
 ): RichDocumentBlock[] {
   const blocks: RichDocumentBlock[] = [];
+  const listId = listIds.next++;
   for (const child of node.children) {
     if (typeof child === 'string' || child.tag !== 'li') continue;
     const inline = inlineChildren(child);
@@ -152,11 +155,14 @@ function listBlocks(
       kind: 'list-item',
       ordered,
       level,
+      listId,
       text: inlineRuns(inline),
     });
     for (const nested of child.children) {
       if (typeof nested !== 'string' && /^(?:ul|ol)$/i.test(nested.tag)) {
-        blocks.push(...listBlocks(nested, nested.tag === 'ol', level + 1));
+        blocks.push(
+          ...listBlocks(nested, nested.tag === 'ol', level + 1, listIds),
+        );
       }
     }
   }
@@ -166,6 +172,7 @@ function listBlocks(
 function blockNodes(
   nodes: Array<HtmlNode | string>,
   blocks: RichDocumentBlock[],
+  listIds: { next: number },
 ): void {
   for (const node of nodes) {
     if (typeof node === 'string') {
@@ -182,7 +189,7 @@ function blockNodes(
       blocks.push({ kind: 'paragraph', text: inlineRuns(node.children) });
     } else if (/^blockquote$/i.test(node.tag)) {
       const nested: RichDocumentBlock[] = [];
-      blockNodes(node.children, nested);
+      blockNodes(node.children, nested, listIds);
       if (nested.length) {
         blocks.push(
           ...nested.map((block) => ({
@@ -194,9 +201,9 @@ function blockNodes(
         blocks.push({ kind: 'blockquote', text: inlineRuns(node.children) });
       }
     } else if (/^(?:ul|ol)$/i.test(node.tag)) {
-      blocks.push(...listBlocks(node, node.tag === 'ol', 0));
+      blocks.push(...listBlocks(node, node.tag === 'ol', 0, listIds));
     } else if (/^(?:div|section|article)$/i.test(node.tag)) {
-      blockNodes(node.children, blocks);
+      blockNodes(node.children, blocks, listIds);
     } else if (node.tag !== 'br') {
       const text = inlineRuns(node.children);
       if (text.length) blocks.push({ kind: 'paragraph', text });
@@ -210,7 +217,7 @@ export function richDocumentToBlocks(
   const html = storedHtml(value);
   if (!html) return undefined;
   const blocks: RichDocumentBlock[] = [];
-  blockNodes(parseHtml(html).children, blocks);
+  blockNodes(parseHtml(html).children, blocks, { next: 0 });
   return blocks;
 }
 
