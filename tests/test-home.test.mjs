@@ -12552,6 +12552,191 @@ test("supports full-screen rich editing with save, reset, close protection, and 
   }
 });
 
+test("supports full-screen rich editing for cover letters with save, reset, close protection, and reload persistence", async () => {
+  const appPort = await getFreePort();
+  const appProcess = spawn(
+    "pnpm",
+    ["--filter", "@workspace/resume-tailoring", "run", "dev"],
+    {
+      env: {
+        ...process.env,
+        BASE_PATH: "/",
+        PORT: String(appPort),
+        NODE_ENV: "test",
+      },
+      detached: true,
+      stdio: "ignore",
+    },
+  );
+  const browserProfile = await mkdtemp(
+    join(tmpdir(), "cover-letter-rich-editor-browser-"),
+  );
+  let browser;
+  let client;
+  let sessionId;
+
+  try {
+    const appUrl = `http://127.0.0.1:${appPort}/`;
+    await waitForHttp(appUrl);
+    ({ browser, client, sessionId } = await launchBrowser(
+      appUrl,
+      browserProfile,
+    ));
+
+    const seeded = await seedMalformedGenerationWorkspace(client, sessionId);
+    await reloadBrowserPage(client, sessionId);
+    await waitForTestId(client, sessionId, "textarea-generated-coverLetter");
+    assert.equal(
+      await readGeneratedValue(client, sessionId, "coverLetter"),
+      "Existing saved cover-letter draft",
+      "the compact cover-letter preview must load from the saved generation",
+    );
+    await waitForTestId(client, sessionId, "ats-panel-coverLetter");
+    await waitForTestId(
+      client,
+      sessionId,
+      "button-export-coverLetter-markdown",
+    );
+
+    await clickTestId(client, sessionId, "button-open-editor-coverLetter");
+    await waitForTestId(client, sessionId, "rich-editor-coverLetter");
+    await evaluate(
+      client,
+      sessionId,
+      `(() => {
+        const editor = document.querySelector(".ProseMirror");
+        if (!(editor instanceof HTMLElement)) throw new Error("Rich editor was not mounted");
+        editor.innerHTML = '<p><strong>Existing saved cover-letter draft</strong> with <a href="https://example.com">portfolio</a></p>';
+        editor.dispatchEvent(new InputEvent("input", {
+          bubbles: true,
+          inputType: "insertText",
+          data: "portfolio",
+        }));
+        return editor.innerHTML;
+      })()`,
+    );
+
+    await clickTestId(client, sessionId, "button-save-rich-editor-coverLetter");
+    await waitForTestIdText(
+      client,
+      sessionId,
+      "generation-feedback-coverLetter",
+      "Your edits were saved locally.",
+    );
+    assert.equal(
+      await readGeneratedValue(client, sessionId, "coverLetter"),
+      "Existing saved cover-letter draft with portfolio (https://example.com)",
+      "the compact preview must expose the saved rich content as exportable text",
+    );
+    await waitForTestId(client, sessionId, "ats-panel-coverLetter");
+    await waitForTestId(
+      client,
+      sessionId,
+      "button-export-coverLetter-markdown",
+    );
+    await waitForTestId(client, sessionId, "button-analyze-ats-coverLetter");
+
+    const persisted = await evaluate(
+      client,
+      sessionId,
+      `import("/src/lib/indexed-db.ts").then(async ({ createLocalStore }) =>
+        (await createLocalStore().getGeneration(${JSON.stringify(seeded.generationIds.coverLetter)}))?.content
+      )`,
+    );
+    assert.match(persisted, /draftline-rich-document:v1/);
+    assert.match(persisted, /<strong>/);
+    assert.match(persisted, /https:\/\/example.com/);
+
+    await evaluate(
+      client,
+      sessionId,
+      `(() => {
+        const editor = document.querySelector(".ProseMirror");
+        if (!(editor instanceof HTMLElement)) throw new Error("Rich editor was not mounted");
+        editor.innerHTML = "<p>Temporary unsaved cover-letter text</p>";
+        editor.dispatchEvent(new InputEvent("input", {
+          bubbles: true,
+          inputType: "insertText",
+          data: "Temporary unsaved cover-letter text",
+        }));
+        return true;
+      })()`,
+    );
+    await waitForEnabledTestId(
+      client,
+      sessionId,
+      "button-reset-rich-editor-coverLetter",
+    );
+    await clickTestId(client, sessionId, "button-reset-rich-editor-coverLetter");
+    assert.equal(
+      await evaluate(
+        client,
+        sessionId,
+        `Boolean(document.querySelector(".ProseMirror strong") && document.querySelector('.ProseMirror a[href="https://example.com"]'))`,
+      ),
+      true,
+      "reset should restore the last saved formatted cover letter",
+    );
+
+    await evaluate(
+      client,
+      sessionId,
+      `(() => {
+        const editor = document.querySelector(".ProseMirror");
+        if (!(editor instanceof HTMLElement)) throw new Error("Rich editor was not mounted");
+        editor.innerHTML = "<p>Unsaved cover letter before close</p>";
+        editor.dispatchEvent(new InputEvent("input", {
+          bubbles: true,
+          inputType: "insertText",
+          data: "Unsaved cover letter before close",
+        }));
+        return true;
+      })()`,
+    );
+    await clickTestId(client, sessionId, "button-close-rich-editor-coverLetter");
+    await waitForTestId(
+      client,
+      sessionId,
+      "rich-editor-close-dialog-coverLetter",
+    );
+    await clickTestId(
+      client,
+      sessionId,
+      "button-discard-rich-editor-coverLetter",
+    );
+    await waitForMissingTestId(client, sessionId, "rich-editor-coverLetter");
+
+    await reloadBrowserPage(client, sessionId);
+    await waitForTestId(client, sessionId, "textarea-generated-coverLetter");
+    assert.equal(
+      await readGeneratedValue(client, sessionId, "coverLetter"),
+      "Existing saved cover-letter draft with portfolio (https://example.com)",
+      "the saved cover-letter preview must survive reload",
+    );
+    await clickTestId(client, sessionId, "button-open-editor-coverLetter");
+    await waitForTestId(client, sessionId, "rich-editor-coverLetter");
+    assert.equal(
+      await evaluate(
+        client,
+        sessionId,
+        `Boolean(document.querySelector(".ProseMirror strong") && document.querySelector('.ProseMirror a[href="https://example.com"]'))`,
+      ),
+      true,
+      "saved cover-letter formatting should survive reload",
+    );
+  } finally {
+    await client?.close();
+    await stopProcess(browser);
+    await stopProcess(appProcess);
+    await rm(browserProfile, {
+      recursive: true,
+      force: true,
+      maxRetries: 10,
+      retryDelay: 100,
+    });
+  }
+});
+
 test("preserves unrelated workspace content while deleting a restored saved job description", async () => {
   const appPort = await getFreePort();
   const appProcess = spawn(
