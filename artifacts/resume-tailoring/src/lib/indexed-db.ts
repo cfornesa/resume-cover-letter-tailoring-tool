@@ -1429,7 +1429,7 @@ export function createLocalStore(options: LocalStoreOptions = {}): LocalStore {
     options?: LibraryRecordSaveOptions,
   ): Promise<JobDescription> => {
     const validatedInput = JobDescriptionSchema.partial()
-      .pick({ jdText: true, parsedResult: true, label: true })
+      .pick({ jdText: true, parsedResult: true, label: true, richText: true })
       .parse(input);
     const normalizedRichText =
       "richText" in input ? normalizeRichText(input.richText) : undefined;

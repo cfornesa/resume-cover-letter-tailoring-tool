@@ -33,6 +33,49 @@ const PRIVATE_UNICODE_MARKERS = [
   PRIVATE_UNICODE_RESUME,
   PRIVATE_UNICODE_GENERATED_CONTENT,
 ];
+const RICH_RESUME_HTML = [
+  "<h2>Alex Candidate</h2>",
+  "<p>Frontend Engineer</p>",
+  '<ul><li>Built <a href="https://safe.example/portfolio">portfolio</a> with <strong>TypeScript</strong></li>',
+  '<li>Improved reliability <a href="javascript:alert(1)">unsafe link</a><script>drop-this-script()</script></li></ul>',
+].join("");
+const RICH_JOB_DESCRIPTION_HTML = [
+  "<h2>Senior Platform Engineer</h2>",
+  '<p>Build resilient services with <a href="https://jobs.example/role">TypeScript</a>.</p>',
+  "<ol><li>Lead <strong>React</strong> delivery</li></ol>",
+  '<p><a href="javascript:alert(1)">unsafe link</a><script>drop-this-script()</script></p>',
+].join("");
+const RICH_RESUME_TEXT =
+  "Alex Candidate\nFrontend Engineer\n- Built portfolio (https://safe.example/portfolio) with TypeScript\n- Improved reliability unsafe link";
+const RICH_JOB_DESCRIPTION_TEXT =
+  "Senior Platform Engineer\nBuild resilient services with TypeScript (https://jobs.example/role).\n- Lead React delivery\nunsafe link";
+const RICH_RESUME_VISIBLE_FRAGMENTS = [
+  "Alex Candidate",
+  "Frontend Engineer",
+  "portfolio",
+  "https://safe.example/portfolio",
+  "- Built",
+  "TypeScript",
+  "unsafe link",
+];
+const RICH_JOB_DESCRIPTION_VISIBLE_FRAGMENTS = [
+  "Senior Platform Engineer",
+  "Build resilient services with TypeScript",
+  "https://jobs.example/role",
+  "- Lead React delivery",
+  "unsafe link",
+];
+const RICH_MARKUP_OR_UNSAFE_MARKERS = [
+  "<!-- draftline-rich-document:v1 -->",
+  "<h2>",
+  "<p>",
+  "<ul>",
+  "<ol>",
+  "<a ",
+  "<script",
+  "javascript:",
+  "drop-this-script",
+];
 const SUPPORTED_BASE_PATHS = [
   "/resume-tailoring/",
   "/candidate-review",
@@ -2843,6 +2886,26 @@ async function readGeneratedValue(client, sessionId, type) {
   );
 }
 
+function providerBodyContainsText(body, expectedText) {
+  let parsed;
+  try {
+    parsed = JSON.parse(body);
+  } catch {
+    return false;
+  }
+
+  const containsText = (value) => {
+    if (typeof value === "string") return value.includes(expectedText);
+    if (Array.isArray(value)) return value.some(containsText);
+    if (value && typeof value === "object") {
+      return Object.values(value).some(containsText);
+    }
+    return false;
+  };
+
+  return containsText(parsed);
+}
+
 async function waitForGeneratedValue(client, sessionId, type, expected, timeout = 5_000) {
   const deadline = Date.now() + timeout;
   let lastValue;
@@ -2887,6 +2950,87 @@ async function seedSourceRecords(client, sessionId, basePath = "/") {
         resumeText: resume.rawText,
       });
       return { profileId: profile.id, resumeId: resume.id };
+    })`,
+  );
+}
+
+async function seedRichSourceRecords(client, sessionId, basePath = "/") {
+  const indexedDbModulePath = JSON.stringify(
+    `${basePath}src/lib/indexed-db.ts`,
+  );
+  const richDocumentModulePath = JSON.stringify(
+    `${basePath}src/lib/rich-document.ts`,
+  );
+  return evaluate(
+    client,
+    sessionId,
+    `Promise.all([
+      import(${indexedDbModulePath}),
+      import(${richDocumentModulePath}),
+    ]).then(async ([{ createLocalStore }, {
+      richDocumentToPlainText,
+      serializeRichDocument,
+    }]) => {
+      const store = createLocalStore();
+      const resumeRichText = serializeRichDocument(${JSON.stringify(
+        RICH_RESUME_HTML,
+      )});
+      const jobDescriptionRichText = serializeRichDocument(${JSON.stringify(
+        RICH_JOB_DESCRIPTION_HTML,
+      )});
+      const resumeText = richDocumentToPlainText(resumeRichText);
+      const jobDescriptionText = richDocumentToPlainText(jobDescriptionRichText);
+      const profile = await store.createProfile({
+        name: "Alex Candidate",
+        skills: ["TypeScript", "React"],
+        workHistory: [{
+          company: "Example Labs",
+          title: "Frontend Engineer",
+          startDate: "2021",
+          current: true,
+          bullets: ["Built reliable web products"],
+        }],
+        achievements: ["Improved product reliability"],
+        education: [],
+      });
+      const resume = await store.createResume({
+        profileId: profile.id,
+        rawText: resumeText,
+        richText: resumeRichText,
+        source: "paste",
+      });
+      const job = await store.createJobDescription({
+        jdText: jobDescriptionText,
+        richText: jobDescriptionRichText,
+        parsedResult: {
+          requiredKeywords: ["TypeScript", "React"],
+          preferredKeywords: ["GraphQL"],
+          industry: "Technology",
+          seniorityLevel: "Senior",
+        },
+      });
+      await store.createGeneration({
+        profileId: profile.id,
+        jdId: job.id,
+        type: "resume",
+        content: ${JSON.stringify(`Tailored resume ${PRIVATE_GENERATED_CONTENT}`)},
+      });
+      await store.saveWorkspaceDraft({
+        profileId: profile.id,
+        resumeId: resume.id,
+        jdId: job.id,
+        resumeText,
+        jobDescriptionText,
+        resumeRichText,
+        jobDescriptionRichText,
+      });
+      return {
+        profileId: profile.id,
+        resumeId: resume.id,
+        jdId: job.id,
+        resumeText,
+        jobDescriptionText,
+      };
     })`,
   );
 }
@@ -16834,7 +16978,7 @@ async function runRealProviderGenerationAndAtsScenario(
   const normalizedBasePath = basePath.endsWith("/")
     ? basePath
     : `${basePath}/`;
-  const initialJobDescription = `Senior platform engineer ${PRIVATE_BROWSER_INPUT}`;
+  const initialJobDescription = RICH_JOB_DESCRIPTION_TEXT;
   const updatedJobDescription = `Staff platform engineer ${PRIVATE_UPDATED_JOB_DESCRIPTION}`;
   const apiPort = await getFreePort();
   const appPort = await getFreePort();
@@ -17037,55 +17181,10 @@ async function runRealProviderGenerationAndAtsScenario(
       5_000,
       normalizedBasePath,
     );
-    const sourceRecords = await seedSourceRecords(
-      client,
-      sessionId,
-      normalizedBasePath,
-    );
-    const encodedPrivateResume = JSON.stringify(
-      `Alex Candidate\nFrontend Engineer\n${PRIVATE_BROWSER_INPUT}`,
-    );
-    const encodedPrivateGeneratedContent = JSON.stringify(
-      `Tailored resume ${PRIVATE_GENERATED_CONTENT}`,
-    );
-    await evaluate(
-      client,
-      sessionId,
-      `import(${JSON.stringify(`${normalizedBasePath}src/lib/indexed-db.ts`)}).then(async ({ createLocalStore }) => {
-        const store = createLocalStore();
-        const job = await store.createJobDescription({
-          jdText: ${JSON.stringify(initialJobDescription)},
-          parsedResult: {
-            requiredKeywords: ["TypeScript", "React"],
-            preferredKeywords: ["GraphQL"],
-            industry: "Technology",
-            seniorityLevel: "Senior",
-          },
-        });
-        await store.updateResume(${JSON.stringify(
-          sourceRecords.resumeId,
-        )}, {
-          rawText: ${encodedPrivateResume},
-        });
-        await store.createGeneration({
-          profileId: ${JSON.stringify(sourceRecords.profileId)},
-          jdId: job.id,
-          type: "resume",
-          content: ${encodedPrivateGeneratedContent},
-        });
-        await store.saveWorkspaceDraft({
-          profileId: ${JSON.stringify(sourceRecords.profileId)},
-          resumeId: ${JSON.stringify(sourceRecords.resumeId)},
-          jdId: job.id,
-          resumeText: ${encodedPrivateResume},
-          jobDescriptionText: ${JSON.stringify(initialJobDescription)},
-        });
-        return job.id;
-      })`,
-    );
+    await seedRichSourceRecords(client, sessionId, normalizedBasePath);
     await reloadPage(client, sessionId);
     await waitForTextareas(client, sessionId, {
-      resume: `Alex Candidate\nFrontend Engineer\n${PRIVATE_BROWSER_INPUT}`,
+      resume: RICH_RESUME_TEXT,
       jobDescription: initialJobDescription,
     });
     await waitForTestId(client, sessionId, "textarea-resume");
@@ -17117,7 +17216,7 @@ async function runRealProviderGenerationAndAtsScenario(
     await waitForPageText(client, sessionId, "Provider settings saved");
     await clickTestId(client, sessionId, "link-back-workspace");
     await waitForTextareas(client, sessionId, {
-      resume: `Alex Candidate\nFrontend Engineer\n${PRIVATE_BROWSER_INPUT}`,
+      resume: RICH_RESUME_TEXT,
       jobDescription: initialJobDescription,
     });
     await waitForTestId(client, sessionId, "button-generate-coverLetter");
@@ -17129,12 +17228,20 @@ async function runRealProviderGenerationAndAtsScenario(
 
     upstreamMode = "success";
     await clickTestId(client, sessionId, "button-parse-job-description");
-    await waitForTestIdText(
+    await waitForTestId(
       client,
       sessionId,
       "job-description-feedback",
-      "parsed and saved",
       15_000,
+    );
+    assert.equal(
+      await evaluate(
+        client,
+        sessionId,
+        `document.querySelector('[data-testid="job-description-feedback"]')?.textContent ?? ""`,
+      ),
+      "Job description parsed and saved in this browser.",
+      `${provider} rich job-description parsing should save the normalized result`,
     );
     const parseFeedbackState = await evaluate(
       client,
@@ -17325,7 +17432,7 @@ async function runRealProviderGenerationAndAtsScenario(
     assert.equal(generationFeedbackState.actionDisabled, false);
     assert.equal(
       generationFeedbackState.resumeText,
-      `Alex Candidate\nFrontend Engineer\n${PRIVATE_BROWSER_INPUT}`,
+      RICH_RESUME_TEXT,
     );
     assert.equal(
       generationFeedbackState.jobDescriptionText,
@@ -17458,7 +17565,7 @@ async function runRealProviderGenerationAndAtsScenario(
     );
     assert.equal(
       atsFeedbackState.resumeText,
-      `Alex Candidate\nFrontend Engineer\n${PRIVATE_BROWSER_INPUT}`,
+      RICH_RESUME_TEXT,
     );
     assert.equal(
       atsFeedbackState.jobDescriptionText,
@@ -17538,7 +17645,7 @@ async function runRealProviderGenerationAndAtsScenario(
       "the successful ATS retry should persist the recovered report",
     );
     await reloadPage(client, sessionId, {
-      resumeText: `Alex Candidate\nFrontend Engineer\n${PRIVATE_BROWSER_INPUT}`,
+      resumeText: RICH_RESUME_TEXT,
       jobDescriptionText: updatedJobDescription,
     });
     await waitForTestId(client, sessionId, "parsed-job-description");
@@ -17591,9 +17698,11 @@ async function runRealProviderGenerationAndAtsScenario(
       providerRequests.some(
         ({ operation, body }) =>
           operation === "parse-jd" &&
-          body.includes(initialJobDescription),
+          RICH_JOB_DESCRIPTION_VISIBLE_FRAGMENTS.every((fragment) =>
+            providerBodyContainsText(body, fragment),
+          ),
       ),
-      `${provider} parsing must include the submitted job description upstream`,
+      `${provider} parsing must include normalized rich job-description text upstream`,
     );
     assert.ok(
       providerRequests.some(
@@ -17605,9 +17714,24 @@ async function runRealProviderGenerationAndAtsScenario(
     assert.ok(
       providerRequests.some(
         ({ operation, body }) =>
-          operation === "generate" && body.includes(PRIVATE_BROWSER_INPUT),
+          operation === "generate" &&
+          RICH_RESUME_VISIBLE_FRAGMENTS.every((fragment) =>
+            providerBodyContainsText(body, fragment),
+          ),
       ),
-      `${provider} generation must include the submitted resume upstream`,
+      `${provider} generation must include normalized rich resume text upstream`,
+    );
+    const richSourceRequests = providerRequests.filter(
+      ({ operation }) => operation === "parse-jd" || operation === "generate",
+    );
+    assert.ok(
+      richSourceRequests.length > 0 &&
+        richSourceRequests.every(({ body }) =>
+          RICH_MARKUP_OR_UNSAFE_MARKERS.every(
+            (marker) => !body.includes(marker),
+          ),
+        ),
+      `${provider} source payloads must not include rich HTML or unsafe markup`,
     );
     assert.ok(
       providerRequests.some(
