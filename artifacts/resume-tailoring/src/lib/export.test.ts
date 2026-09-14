@@ -17,7 +17,7 @@ const formattedNestedListContent = serializeRichDocument(
   '<ul><li>Primary <strong>bullet</strong><ul><li><a href="https://example.com/nested">Nested link</a> with <em>emphasis</em><br><strong>continued</strong></li></ul></li></ul><ol><li>Primary <em>number</em><ol><li><strong>Nested number</strong> with <a href="https://example.com/step">step link</a></li></ol></li></ol>',
 );
 const mixedNestedListContent = serializeRichDocument(
-  '<ul><li>Primary bullet<ol><li>Nested number</li></ol></li></ul><ol><li>Primary number<ul><li>Nested bullet</li></ul></li></ol>',
+  '<ul><li>Primary bullet<ol><li>Nested number<ul><li>Deep bullet</li></ul></li></ol></li></ul><ol><li>Primary number<ul><li>Nested bullet<ol><li>Deep number</li></ol></li></ul></li></ol>',
 );
 const separateOrderedListContent = serializeRichDocument(
   '<ol><li>First list, first item</li><li>First list, second item</li></ol><p>Separate section</p><ol><li>Second list, first item</li><li>Second list, second item</li></ol>',
@@ -52,7 +52,7 @@ test('keeps nested list hierarchy in downloadable Markdown', () => {
 test('keeps mixed nested list types and indentation in downloadable Markdown', () => {
   assert.equal(
     serializeMarkdown('resume', mixedNestedListContent),
-    '# Tailored Resume\n\n- Primary bullet\n  1. Nested number\n\n1. Primary number\n  - Nested bullet\n',
+    '# Tailored Resume\n\n- Primary bullet\n  1. Nested number\n    - Deep bullet\n\n1. Primary number\n  - Nested bullet\n    1. Deep number\n',
   );
 });
 
@@ -208,19 +208,23 @@ test('keeps mixed nested list types and indentation in PDF downloads', async () 
     const file = createExportFile(type, 'pdf', mixedNestedListContent);
     const text = new TextDecoder().decode(await file.blob.arrayBuffer());
     const markers = [...text.matchAll(
-      /1 0 0 1 (70|84)\.0 [\d.]+ Tm \((\\225 |1\. )\) Tj/g,
+      /1 0 0 1 (70|84|98)\.0 [\d.]+ Tm \((\\225 |1\. )\) Tj/g,
     )].map((match) => [Number(match[1]), match[2]]);
 
     assert.deepEqual(markers, [
       [70, '\\225 '],
       [84, '1. '],
+      [98, '\\225 '],
       [70, '1. '],
       [84, '\\225 '],
+      [98, '1. '],
     ]);
     assert.ok(text.includes('Primary bullet'));
     assert.ok(text.includes('Nested number'));
+    assert.ok(text.includes('Deep bullet'));
     assert.ok(text.includes('Primary number'));
     assert.ok(text.includes('Nested bullet'));
+    assert.ok(text.includes('Deep number'));
   }
 });
 
@@ -270,8 +274,10 @@ test('keeps mixed nested list types and indentation in DOCX downloads', async ()
       [
         [0, 'bullet', 'Primary bullet'],
         [1, 'decimal', 'Nested number'],
+        [2, 'bullet', 'Deep bullet'],
         [0, 'decimal', 'Primary number'],
         [1, 'bullet', 'Nested bullet'],
+        [2, 'decimal', 'Deep number'],
       ],
     );
   }
