@@ -33,6 +33,13 @@ test('serializes Markdown with a stable title and normalized line endings', () =
   );
 });
 
+test('keeps nested list hierarchy in downloadable Markdown', () => {
+  assert.equal(
+    serializeMarkdown('resume', nestedListContent),
+    '# Tailored Resume\n\n- Primary bullet\n  - Nested bullet\n\n1. Primary number\n  1. Nested number\n',
+  );
+});
+
 test('creates readable, multi-page PDF output without network access', async () => {
   const content = Array.from(
     { length: 130 },

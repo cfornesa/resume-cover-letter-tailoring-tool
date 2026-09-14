@@ -237,10 +237,6 @@ export function richDocumentToEditorHtml(value: string): string {
   return storedHtml(value) ?? plainTextToEditorHtml(value);
 }
 
-function stripTags(value: string): string {
-  return value.replace(/<[^>]*>/g, '');
-}
-
 export function richDocumentToPlainText(value: string): string {
   const html = storedHtml(value);
   if (!html) return value.replace(/\r\n?/g, '\n').trim();
@@ -259,61 +255,69 @@ export function richDocumentToPlainText(value: string): string {
     .trim();
 }
 
-function inlineMarkdown(value: string): string {
-  return value
-    .replace(
-      /<a\b[^>]*href=(['"])(.*?)\1[^>]*>([\s\S]*?)<\/a>/gi,
-      (_, _quote, href, label) => `[${stripTags(label).trim()}](${href})`,
-    )
-    .replace(/<(strong|b)\b[^>]*>([\s\S]*?)<\/\1>/gi, '**$2**')
-    .replace(/<(em|i)\b[^>]*>([\s\S]*?)<\/\1>/gi, '*$2*')
-    .replace(/<(s|strike|del)\b[^>]*>([\s\S]*?)<\/\1>/gi, '~~$2~~')
-    .replace(/<br\s*\/?>/gi, '\n')
-    .replace(/<[^>]*>/g, '')
-    .replace(/&(?:nbsp|amp|lt|gt|quot|#39|#x27);/gi, decodeHtml)
+function richRunsToMarkdown(runs: RichTextRun[]): string {
+  return runs
+    .map((run) => {
+      let text = run.text;
+      if (run.href) text = `[${text}](${run.href})`;
+      if (run.bold) text = `**${text}**`;
+      if (run.italic) text = `*${text}*`;
+      if (run.strike) text = `~~${text}~~`;
+      return text;
+    })
+    .join('')
     .trim();
 }
 
 export function richDocumentToMarkdown(value: string): string {
-  const html = storedHtml(value);
-  if (!html) return value.replace(/\r\n?/g, '\n').trim();
+  const blocks = richDocumentToBlocks(value);
+  if (!blocks) return value.replace(/\r\n?/g, '\n').trim();
 
-  const markdown = html
-    .replace(
-      /<h([1-6])\b[^>]*>([\s\S]*?)<\/h\1>/gi,
-      (_, level, content) => `${'#'.repeat(Number(level))} ${inlineMarkdown(content)}\n\n`,
-    )
-    .replace(
-      /<blockquote\b[^>]*>([\s\S]*?)<\/blockquote>/gi,
-      (_, content) =>
-        inlineMarkdown(content)
+  const listIndexes = new Map<string, number>();
+  const lines: string[] = [];
+  let previous: RichDocumentBlock | undefined;
+
+  for (const block of blocks) {
+    if (previous) {
+      const previousWasList = previous.kind === 'list-item';
+      const currentIsList = block.kind === 'list-item';
+      const separateRootLists =
+        previousWasList &&
+        currentIsList &&
+        (block.level ?? 0) === 0 &&
+        previous.listId !== block.listId;
+
+      if (!previousWasList || !currentIsList || separateRootLists) {
+        lines.push('');
+      }
+    }
+
+    const text = richRunsToMarkdown(block.text);
+    if (block.kind === 'heading') {
+      lines.push(`${'#'.repeat(block.level ?? 1)} ${text}`);
+    } else if (block.kind === 'blockquote') {
+      lines.push(
+        ...text
           .split('\n')
-          .map((line) => `> ${line}`)
-          .join('\n') + '\n\n',
-    )
-    .replace(
-      /<ol\b[^>]*>([\s\S]*?)<\/ol>/gi,
-      (_, content) => {
-        let index = 0;
-        return `${content.replace(/<li\b[^>]*>([\s\S]*?)<\/li>/gi, (_match: string, item: string) => {
-          index += 1;
-          return `${index}. ${inlineMarkdown(item)}\n`;
-        })}\n`;
-      },
-    )
-    .replace(
-      /<ul\b[^>]*>([\s\S]*?)<\/ul>/gi,
-      (_, content) =>
-        `${content.replace(/<li\b[^>]*>([\s\S]*?)<\/li>/gi, (_match: string, item: string) => `- ${inlineMarkdown(item)}\n`)}\n`,
-    )
-    .replace(
-      /<p\b[^>]*>([\s\S]*?)<\/p>/gi,
-      (_, content) => `${inlineMarkdown(content)}\n\n`,
-    );
+          .map((line) => `> ${line}`),
+      );
+    } else if (block.kind === 'list-item') {
+      const listKey =
+        block.listId === undefined
+          ? `fallback:${block.ordered ? 'ordered' : 'bullet'}:${block.level ?? 0}`
+          : `list:${block.listId}`;
+      const itemNumber = (listIndexes.get(listKey) ?? 0) + 1;
+      listIndexes.set(listKey, itemNumber);
+      const marker = block.ordered ? `${itemNumber}.` : '-';
+      lines.push(`${'  '.repeat(block.level ?? 0)}${marker} ${text}`);
+    } else {
+      lines.push(text);
+    }
+    previous = block;
+  }
 
-  return markdown
-    .replace(/<br\s*\/?>/gi, '\n')
-    .replace(/<[^>]*>/g, '')
+  return lines
+    .join('\n')
     .replace(/\n{3,}/g, '\n\n')
     .trim();
 }

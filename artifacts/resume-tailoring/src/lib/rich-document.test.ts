@@ -50,4 +50,14 @@ describe('rich document conversion', () => {
       '## Experience\n\n**Built** *reliable* products\n\n1. Improved [delivery](https://example.com)',
     );
   });
+
+  test('preserves nested list markers and indentation in Markdown exports', () => {
+    const stored = serializeRichDocument(
+      '<ul><li>Primary bullet<ul><li>Nested bullet</li></ul></li></ul><ol><li>Primary number<ol><li>Nested number</li></ol></li></ol>',
+    );
+    assert.equal(
+      richDocumentToMarkdown(stored),
+      '- Primary bullet\n  - Nested bullet\n\n1. Primary number\n  1. Nested number',
+    );
+  });
 });
