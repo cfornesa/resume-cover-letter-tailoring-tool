@@ -9,7 +9,7 @@ export type {
   Profile,
   Resume,
 } from "@workspace/api-zod";
-import { jsonb, pgTable, text, timestamp } from "drizzle-orm/pg-core";
+import { integer, jsonb, pgTable, text, timestamp } from "drizzle-orm/pg-core";
 
 export const providerCredentialsTable = pgTable("provider_credentials", {
   id: text("id").primaryKey(),
@@ -20,6 +20,8 @@ export const providerCredentialsTable = pgTable("provider_credentials", {
   ciphertext: text("ciphertext").notNull(),
   iv: text("iv").notNull(),
   tag: text("tag").notNull(),
+  encryptionVersion: integer("encryption_version").notNull().default(1),
+  encryptionStatus: text("encryption_status").notNull().default("active"),
   createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
   updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
 });

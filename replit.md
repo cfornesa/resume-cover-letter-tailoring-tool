@@ -21,6 +21,19 @@ An application skeleton for tailoring resumes and cover letters to job descripti
   `DATABASE_URL` is required when credential management is enabled.
 - Provider keys are encrypted with the application `SESSION_SECRET`; they are
   never read from environment variables or Replit Secrets.
+- To rotate the credential-encryption secret, first deploy the schema change
+  that adds `encryption_version` and `encryption_status`, then set the new
+  `SESSION_SECRET`, keep the old value in `SESSION_SECRET_PREVIOUS`, and set
+  `PROVIDER_CREDENTIAL_ENCRYPTION_VERSION` to the next positive integer. Run
+  `pnpm --filter @workspace/api-server run credentials:rotate` once while both
+  secrets are configured. The command reports counts only, re-encrypts
+  decryptable rows with the new key, and exits nonzero while marking rows that
+  cannot be decrypted as `needs_recovery`. Do not remove
+  `SESSION_SECRET_PREVIOUS` until the command completes successfully and the
+  application has been restarted with only the new secret. Rows marked
+  `needs_recovery` remain key-free and return a safe 409 response asking the
+  user to enter the provider API key again; plaintext keys and ciphertext are
+  never included in rotation output or API metadata.
 
 ## Stack
 

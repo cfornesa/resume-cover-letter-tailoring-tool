@@ -7,7 +7,7 @@ import {
 } from "../adapters";
 import { createProviderFixtureRouter } from "./provider-fixture";
 import { createProviderCredentialRouter } from "./provider-credentials";
-import { ProviderCredentialService, sessionCrypto } from "../provider-credentials/service";
+import { ProviderCredentialService, sessionCryptoVersioned } from "../provider-credentials/service";
 import { databaseCredentialRepository } from "../provider-credentials/repository";
 
 export function createApiRouter(): IRouter {
@@ -20,8 +20,15 @@ export function createApiRouter(): IRouter {
     ),
   );
   try {
+    const version = Number.parseInt(process.env.PROVIDER_CREDENTIAL_ENCRYPTION_VERSION ?? "1", 10);
+    const previousVersion = Number.parseInt(process.env.PROVIDER_CREDENTIAL_PREVIOUS_VERSION ?? String(version - 1), 10);
+    const previousSecret = process.env.SESSION_SECRET_PREVIOUS;
     router.use("/provider-credentials", createProviderCredentialRouter(
-      new ProviderCredentialService(databaseCredentialRepository, sessionCrypto()),
+      new ProviderCredentialService(
+        databaseCredentialRepository,
+        sessionCryptoVersioned(undefined, version),
+        previousSecret ? { previousCrypto: sessionCryptoVersioned(previousSecret, previousVersion) } : {},
+      ),
     ));
   } catch {
     // Keep product-router imports usable in local tests without credentials.

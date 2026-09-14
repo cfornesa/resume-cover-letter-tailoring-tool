@@ -4758,7 +4758,7 @@ function SettingsPageV2() {
     } catch {
       setFeedback({
         kind: 'error',
-        message: 'That provider credential could not be restored. Try refreshing saved profiles.',
+        message: 'This saved provider credential could not be restored. Enter the API key again to replace it.',
       });
       return;
     }
