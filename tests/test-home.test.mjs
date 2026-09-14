@@ -12601,6 +12601,162 @@ test("preserves unsaved workspace edits while deleting a copied generated result
   }
 });
 
+test("autosaves rich edits after a pause and recovers from a failed write", async () => {
+  const appPort = await getFreePort();
+  const appProcess = spawn(
+    "pnpm",
+    ["--filter", "@workspace/resume-tailoring", "run", "dev"],
+    {
+      env: {
+        ...process.env,
+        BASE_PATH: "/",
+        PORT: String(appPort),
+        NODE_ENV: "test",
+      },
+      detached: true,
+      stdio: "ignore",
+    },
+  );
+  const browserProfile = await mkdtemp(
+    join(tmpdir(), "rich-editor-autosave-browser-"),
+  );
+  let browser;
+  let client;
+  let sessionId;
+
+  try {
+    const appUrl = `http://127.0.0.1:${appPort}/`;
+    await waitForHttp(appUrl);
+    ({ browser, client, sessionId } = await launchBrowser(
+      appUrl,
+      browserProfile,
+      storageRetryControllerDocumentScript,
+    ));
+
+    const seeded = await seedMalformedGenerationWorkspace(client, sessionId);
+    await reloadBrowserPage(client, sessionId);
+    await waitForTestId(client, sessionId, "button-open-editor-resume");
+    await clickTestId(client, sessionId, "button-open-editor-resume");
+    await waitForTestId(client, sessionId, "rich-editor-resume");
+
+    const firstAutosavedHtml = "<p>Autosaved after the typing pause.</p>";
+    await evaluate(
+      client,
+      sessionId,
+      `(() => {
+        const editor = document.querySelector(".ProseMirror");
+        if (!(editor instanceof HTMLElement)) throw new Error("Rich editor was not mounted");
+        editor.innerHTML = ${JSON.stringify(firstAutosavedHtml)};
+        editor.dispatchEvent(new InputEvent("input", {
+          bubbles: true,
+          inputType: "insertText",
+          data: "Autosaved after the typing pause.",
+        }));
+        return true;
+      })()`,
+    );
+    await waitForTestIdText(
+      client,
+      sessionId,
+      "rich-editor-save-status-resume",
+      "Saved",
+    );
+    assert.match(
+      await evaluate(
+        client,
+        sessionId,
+        `import("/src/lib/indexed-db.ts").then(async ({ createLocalStore }) =>
+          (await createLocalStore().getGeneration(${JSON.stringify(
+            seeded.generationIds.resume,
+          )}))?.content
+        )`,
+      ),
+      /Autosaved after the typing pause/,
+      "a paused rich edit should be persisted without pressing Save changes",
+    );
+
+    await setStorageRetryMode(client, sessionId, "fail");
+    const failedAutosaveHtml = "<p>Keep this content while storage is unavailable.</p>";
+    await evaluate(
+      client,
+      sessionId,
+      `(() => {
+        const editor = document.querySelector(".ProseMirror");
+        if (!(editor instanceof HTMLElement)) throw new Error("Rich editor was not mounted");
+        editor.innerHTML = ${JSON.stringify(failedAutosaveHtml)};
+        editor.dispatchEvent(new InputEvent("input", {
+          bubbles: true,
+          inputType: "insertText",
+          data: "Keep this content while storage is unavailable.",
+        }));
+        return true;
+      })()`,
+    );
+    await waitForTestIdText(
+      client,
+      sessionId,
+      "rich-editor-save-status-resume",
+      "Save failed",
+    );
+    await waitForTestId(client, sessionId, "button-retry-rich-editor-resume");
+    assert.equal(
+      await evaluate(
+        client,
+        sessionId,
+        `document.querySelector(".ProseMirror")?.innerHTML`,
+      ),
+      failedAutosaveHtml,
+      "a failed autosave must keep the current rich content in the editor",
+    );
+
+    await setStorageRetryMode(client, sessionId, "success");
+    await clickTestId(client, sessionId, "button-retry-rich-editor-resume");
+    await waitForTestIdText(
+      client,
+      sessionId,
+      "rich-editor-save-status-resume",
+      "Saved",
+    );
+    assert.match(
+      await evaluate(
+        client,
+        sessionId,
+        `import("/src/lib/indexed-db.ts").then(async ({ createLocalStore }) =>
+          (await createLocalStore().getGeneration(${JSON.stringify(
+            seeded.generationIds.resume,
+          )}))?.content
+        )`,
+      ),
+      /Keep this content while storage is unavailable/,
+      "retrying a failed autosave should persist the unchanged editor content",
+    );
+
+    await reloadBrowserPage(client, sessionId);
+    await waitForTestId(client, sessionId, "button-open-editor-resume");
+    await clickTestId(client, sessionId, "button-open-editor-resume");
+    await waitForTestId(client, sessionId, "rich-editor-resume");
+    assert.equal(
+      await evaluate(
+        client,
+        sessionId,
+        `document.querySelector(".ProseMirror")?.innerHTML`,
+      ),
+      failedAutosaveHtml,
+      "autosaved rich content should survive a refresh",
+    );
+  } finally {
+    await client?.close();
+    await stopProcess(browser);
+    await stopProcess(appProcess);
+    await rm(browserProfile, {
+      recursive: true,
+      force: true,
+      maxRetries: 10,
+      retryDelay: 100,
+    });
+  }
+});
+
 test("supports full-screen rich editing with save, reset, close protection, and reload persistence", async () => {
   const appPort = await getFreePort();
   const appProcess = spawn(

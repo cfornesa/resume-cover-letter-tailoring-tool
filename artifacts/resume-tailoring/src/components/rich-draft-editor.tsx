@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { EditorContent, useEditor, type Editor } from '@tiptap/react';
 import StarterKit from '@tiptap/starter-kit';
 import Link from '@tiptap/extension-link';
@@ -34,6 +34,10 @@ type RichDraftEditorProps = {
   onUseNewer?: () => void;
   onClose: () => void;
 };
+
+const RICH_EDITOR_AUTOSAVE_DELAY_MS = 750;
+
+type SaveStatus = 'saved' | 'pending' | 'saving' | 'failed';
 
 function ToolbarButton({
   label,
@@ -203,8 +207,17 @@ export function RichDraftEditor({
   const [savedHtml, setSavedHtml] = useState(initialHtml);
   const [currentHtml, setCurrentHtml] = useState(initialHtml);
   const [closePromptOpen, setClosePromptOpen] = useState(false);
-  const [saving, setSaving] = useState(false);
+  const [saveStatus, setSaveStatus] = useState<SaveStatus>('saved');
+  const currentHtmlRef = useRef(initialHtml);
+  const savedHtmlRef = useRef(initialHtml);
+  const saveTimerRef = useRef<number | null>(null);
+  const saveInFlightRef = useRef<Promise<boolean> | null>(null);
+  const saveLatestRef = useRef<(closeAfter?: boolean) => Promise<boolean>>(
+    async () => false,
+  );
+  const allowUnmountSaveRef = useRef(true);
   const isDirty = currentHtml.trim() !== savedHtml.trim();
+  const saving = saveStatus === 'saving';
   const editor = useEditor({
     extensions: [
       StarterKit.configure({
@@ -218,7 +231,14 @@ export function RichDraftEditor({
     ],
     content: initialHtml,
     immediatelyRender: false,
-    onUpdate: ({ editor: nextEditor }) => setCurrentHtml(nextEditor.getHTML()),
+    onUpdate: ({ editor: nextEditor }) => {
+      const nextHtml = nextEditor.getHTML();
+      currentHtmlRef.current = nextHtml;
+      setCurrentHtml(nextHtml);
+      setSaveStatus(
+        nextHtml.trim() === savedHtmlRef.current.trim() ? 'saved' : 'pending',
+      );
+    },
     editorProps: {
       attributes: {
         class: 'tiptap rich-editor-content',
@@ -244,6 +264,132 @@ export function RichDraftEditor({
     editor?.commands.focus('start');
   }, [editor]);
 
+  const saveLatest = useCallback(
+    async (closeAfter = false): Promise<boolean> => {
+      if (saveTimerRef.current !== null) {
+        window.clearTimeout(saveTimerRef.current);
+        saveTimerRef.current = null;
+      }
+
+      // A single editor must not issue two writes against the same baseline.
+      // Waiting here also lets an explicit save safely finish an autosave that
+      // started just before the button was pressed.
+      const inFlightSave = saveInFlightRef.current;
+      if (inFlightSave) {
+        const didSave = await inFlightSave;
+        if (!didSave) return false;
+      }
+
+      const nextHtml = currentHtmlRef.current;
+      if (nextHtml.trim() === savedHtmlRef.current.trim()) {
+        setSaveStatus('saved');
+        if (closeAfter) {
+          allowUnmountSaveRef.current = false;
+          setClosePromptOpen(false);
+          onClose();
+        }
+        return true;
+      }
+
+      setSaveStatus('saving');
+      const savePromise = (async () => {
+        try {
+          const didSave = await onSave(serializeRichDocument(nextHtml));
+          if (!didSave) {
+            setSaveStatus('failed');
+            return false;
+          }
+
+          savedHtmlRef.current = nextHtml;
+          setSavedHtml(nextHtml);
+          const stillCurrent =
+            currentHtmlRef.current.trim() === nextHtml.trim();
+          setSaveStatus(stillCurrent ? 'saved' : 'pending');
+          if (closeAfter && stillCurrent) {
+            allowUnmountSaveRef.current = false;
+            setClosePromptOpen(false);
+            onClose();
+          }
+          return true;
+        } catch {
+          setSaveStatus('failed');
+          return false;
+        }
+      })();
+      saveInFlightRef.current = savePromise;
+
+      try {
+        return await savePromise;
+      } finally {
+        if (saveInFlightRef.current === savePromise) {
+          saveInFlightRef.current = null;
+        }
+      }
+    },
+    [onClose, onSave],
+  );
+  saveLatestRef.current = saveLatest;
+
+  useEffect(() => {
+    if (!isDirty) {
+      setSaveStatus('saved');
+      return;
+    }
+    if (conflict) return;
+
+    if (saveTimerRef.current !== null) {
+      window.clearTimeout(saveTimerRef.current);
+    }
+    saveTimerRef.current = window.setTimeout(() => {
+      saveTimerRef.current = null;
+      void saveLatestRef.current();
+    }, RICH_EDITOR_AUTOSAVE_DELAY_MS);
+
+    return () => {
+      if (saveTimerRef.current !== null) {
+        window.clearTimeout(saveTimerRef.current);
+        saveTimerRef.current = null;
+      }
+    };
+  }, [conflict, isDirty, currentHtml, savedHtml]);
+
+  useEffect(() => {
+    const warnBeforeUnload = (event: BeforeUnloadEvent) => {
+      if (!isDirty && !saveInFlightRef.current) return;
+      event.preventDefault();
+      event.returnValue = '';
+    };
+    const flushWhenHidden = () => {
+      if (document.visibilityState === 'hidden') {
+        void saveLatestRef.current();
+      }
+    };
+    window.addEventListener('beforeunload', warnBeforeUnload);
+    document.addEventListener('visibilitychange', flushWhenHidden);
+    window.addEventListener('pagehide', flushWhenHidden);
+    return () => {
+      window.removeEventListener('beforeunload', warnBeforeUnload);
+      document.removeEventListener('visibilitychange', flushWhenHidden);
+      window.removeEventListener('pagehide', flushWhenHidden);
+    };
+  }, [isDirty]);
+
+  useEffect(
+    () => () => {
+      if (saveTimerRef.current !== null) {
+        window.clearTimeout(saveTimerRef.current);
+        saveTimerRef.current = null;
+      }
+      if (
+        allowUnmountSaveRef.current &&
+        currentHtmlRef.current.trim() !== savedHtmlRef.current.trim()
+      ) {
+        void saveLatestRef.current();
+      }
+    },
+    [],
+  );
+
   useEffect(() => {
     const handleKeyDown = (event: KeyboardEvent) => {
       if (event.key !== 'Escape') return;
@@ -257,35 +403,54 @@ export function RichDraftEditor({
 
   if (!editor) return null;
 
-  const save = async (closeAfter = false) => {
-    setSaving(true);
-    const didSave = await onSave(serializeRichDocument(currentHtml));
-    setSaving(false);
-    if (!didSave) return;
-    setSavedHtml(currentHtml);
-    setClosePromptOpen(false);
-    if (closeAfter) onClose();
-  };
-
   const reset = () => {
+    if (saveTimerRef.current !== null) {
+      window.clearTimeout(saveTimerRef.current);
+      saveTimerRef.current = null;
+    }
     editor.commands.setContent(savedHtml, { emitUpdate: false });
+    currentHtmlRef.current = savedHtml;
     setCurrentHtml(savedHtml);
+    setSaveStatus('saved');
   };
 
   const useNewerVersion = () => {
     if (!conflict) return;
     const newerHtml = richDocumentToEditorHtml(conflict.content);
+    if (saveTimerRef.current !== null) {
+      window.clearTimeout(saveTimerRef.current);
+      saveTimerRef.current = null;
+    }
     editor.commands.setContent(newerHtml, { emitUpdate: false });
+    currentHtmlRef.current = newerHtml;
+    savedHtmlRef.current = newerHtml;
     setSavedHtml(newerHtml);
     setCurrentHtml(newerHtml);
+    setSaveStatus('saved');
     setClosePromptOpen(false);
     onUseNewer?.();
   };
 
   const requestClose = () => {
     if (isDirty) setClosePromptOpen(true);
-    else onClose();
+    else {
+      allowUnmountSaveRef.current = false;
+      onClose();
+    }
   };
+
+  const save = (closeAfter = false) => {
+    void saveLatest(closeAfter);
+  };
+
+  const statusLabel =
+    saveStatus === 'saving'
+      ? 'Saving…'
+      : saveStatus === 'failed'
+        ? 'Save failed'
+        : saveStatus === 'pending'
+          ? 'Changes pending'
+          : 'Saved';
 
   return (
     <div
@@ -298,10 +463,18 @@ export function RichDraftEditor({
           <h2 className="truncate font-serif text-xl font-semibold sm:text-2xl">{title}</h2>
         </div>
         <div className="flex shrink-0 items-center gap-2">
-          <span className={`hidden rounded-full px-2 py-1 text-[10px] font-bold uppercase tracking-[0.12em] sm:inline ${
-            isDirty ? 'bg-accent/15 text-accent' : 'bg-primary/10 text-primary'
-          }`}>
-            {isDirty ? 'Unsaved changes' : 'Saved'}
+          <span
+            className={`rounded-full px-2 py-1 text-[10px] font-bold uppercase tracking-[0.12em] ${
+              saveStatus === 'failed'
+                ? 'bg-destructive/10 text-destructive'
+                : saveStatus === 'saved'
+                  ? 'bg-primary/10 text-primary'
+                  : 'bg-accent/15 text-accent'
+            }`}
+            data-testid={`rich-editor-save-status-${type}`}
+            aria-live="polite"
+          >
+            {statusLabel}
           </span>
           <button type="button" onClick={requestClose} aria-label="Close editor" title="Close editor" data-testid={`button-close-rich-editor-${type}`} className="inline-flex h-10 w-10 items-center justify-center rounded-lg border border-border text-muted-foreground transition hover:bg-secondary hover:text-foreground">
             <X className="h-5 w-5" />
@@ -355,14 +528,27 @@ export function RichDraftEditor({
         </div>
       </main>
       <footer className="flex shrink-0 flex-wrap items-center justify-between gap-3 border-t border-border bg-card px-4 py-3 sm:px-7">
-        <p className="text-xs text-muted-foreground">
-          {type === 'resume' ? 'Resume' : 'Cover letter'} · Formatting is saved locally in this browser.
-        </p>
+        <div className="flex items-center gap-3 text-xs text-muted-foreground">
+          <p>
+            {type === 'resume' ? 'Resume' : 'Cover letter'} · Changes autosave
+            locally after you pause.
+          </p>
+          {saveStatus === 'failed' && (
+            <button
+              type="button"
+              onClick={() => void saveLatestRef.current()}
+              data-testid={`button-retry-rich-editor-${type}`}
+              className="font-bold text-destructive underline underline-offset-2 hover:no-underline"
+            >
+              Retry save
+            </button>
+          )}
+        </div>
         <div className="flex flex-wrap gap-2">
           <button type="button" onClick={reset} disabled={!isDirty || saving} data-testid={`button-reset-rich-editor-${type}`} className="inline-flex items-center gap-2 rounded-lg border border-border px-3 py-2 text-xs font-bold text-foreground transition hover:bg-secondary disabled:cursor-not-allowed disabled:opacity-40">
             <RotateCcw className="h-3.5 w-3.5" /> Reset
           </button>
-          <button type="button" onClick={() => void save()} disabled={!isDirty || saving} data-testid={`button-save-rich-editor-${type}`} className="inline-flex items-center gap-2 rounded-lg bg-primary px-3 py-2 text-xs font-bold text-primary-foreground transition hover:bg-primary/90 disabled:cursor-not-allowed disabled:opacity-40">
+          <button type="button" onClick={() => save()} disabled={!isDirty || saving} data-testid={`button-save-rich-editor-${type}`} className="inline-flex items-center gap-2 rounded-lg bg-primary px-3 py-2 text-xs font-bold text-primary-foreground transition hover:bg-primary/90 disabled:cursor-not-allowed disabled:opacity-40">
             <Save className="h-3.5 w-3.5" /> {saving ? 'Saving…' : 'Save changes'}
           </button>
           <button type="button" onClick={requestClose} className="inline-flex items-center gap-2 rounded-lg border border-border px-3 py-2 text-xs font-bold text-foreground transition hover:bg-secondary">
@@ -377,8 +563,8 @@ export function RichDraftEditor({
             <p className="mt-2 text-sm leading-6 text-muted-foreground">You have unsaved formatting or text changes.</p>
             <div className="mt-5 flex flex-wrap justify-end gap-2">
               <button type="button" onClick={() => setClosePromptOpen(false)} data-testid={`button-keep-editing-${type}`} className="rounded-lg border border-border px-3 py-2 text-xs font-bold text-foreground hover:bg-secondary">Keep editing</button>
-              <button type="button" onClick={() => void save(true)} disabled={saving} data-testid={`button-save-and-close-${type}`} className="rounded-lg bg-primary px-3 py-2 text-xs font-bold text-primary-foreground disabled:opacity-50">Save and close</button>
-              <button type="button" onClick={onClose} data-testid={`button-discard-rich-editor-${type}`} className="rounded-lg border border-destructive/30 px-3 py-2 text-xs font-bold text-destructive hover:bg-destructive/10">Discard changes</button>
+              <button type="button" onClick={() => save(true)} disabled={saving} data-testid={`button-save-and-close-${type}`} className="rounded-lg bg-primary px-3 py-2 text-xs font-bold text-primary-foreground disabled:opacity-50">Save and close</button>
+              <button type="button" onClick={() => { allowUnmountSaveRef.current = false; onClose(); }} data-testid={`button-discard-rich-editor-${type}`} className="rounded-lg border border-destructive/30 px-3 py-2 text-xs font-bold text-destructive hover:bg-destructive/10">Discard changes</button>
             </div>
           </div>
         </div>
