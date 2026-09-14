@@ -12475,6 +12475,94 @@ test("supports full-screen rich editing with save, reset, close protection, and 
     assert.match(persisted, /<strong>/);
     assert.match(persisted, /https:\/\/example.com/);
 
+    // Export the saved rich document rather than the compact preview. The
+    // seeded critical ATS gap must still gate every format, and each local
+    // artifact must retain both the bold run and its link.
+    await clickTestId(
+      client,
+      sessionId,
+      "button-close-rich-editor-coverLetter",
+    );
+    await waitForMissingTestId(client, sessionId, "rich-editor-coverLetter");
+    await installDownloadMock(client, sessionId);
+    const richExportExpectations = {
+      markdown: {
+        filename: "cover-letter.md",
+        assertBody: (body) => {
+          assert.match(body, /\*\*Existing saved cover-letter draft\*\*/);
+          assert.match(body, /\[portfolio\]\(https:\/\/example\.com\)/);
+        },
+      },
+      pdf: {
+        filename: "cover-letter.pdf",
+        assertBody: (body) => {
+          assert.match(body, /\/F2 10 Tf [^(]*\(Existing saved cover-letter draft\)/);
+          assert.match(body, /\/Subtype \/Link/);
+          assert.match(body, /\/URI \(https:\/\/example\.com\)/);
+        },
+      },
+      docx: {
+        filename: "cover-letter.docx",
+        assertBody: (body) => {
+          assert.match(body, /<w:b\/>/);
+          assert.match(body, /Existing saved cover-letter draft/);
+          assert.match(body, /Target="https:\/\/example\.com"/);
+        },
+      },
+    };
+    for (const [format, expectation] of Object.entries(
+      richExportExpectations,
+    )) {
+      await clearDownloadedFiles(client, sessionId);
+      await clickTestId(
+        client,
+        sessionId,
+        `button-export-coverLetter-${format}`,
+      );
+      await waitForTestId(client, sessionId, "export-gate-coverLetter");
+      assert.equal(
+        await evaluate(
+          client,
+          sessionId,
+          `document.querySelector('[data-testid="button-confirm-export-override"]')?.disabled`,
+        ),
+        true,
+        `${format} export must remain gated by the critical ATS gap`,
+      );
+      assert.equal(
+        (await readDownloadedFiles(client, sessionId)).length,
+        0,
+        `${format} export must not download before the ATS override is acknowledged`,
+      );
+      await clickTestId(client, sessionId, "checkbox-export-override");
+      await clickTestId(client, sessionId, "button-confirm-export-override");
+      await waitForTestIdText(
+        client,
+        sessionId,
+        "export-feedback-coverLetter",
+        `${format.toUpperCase()} downloaded`,
+      );
+
+      const files = await readDownloadedFiles(client, sessionId);
+      assert.equal(files.length, 1);
+      const file = files[0];
+      const body = Buffer.from(file.bytes).toString("utf8");
+      assert.equal(file.filename, expectation.filename);
+      assert.match(
+        body,
+        /Existing saved cover-letter draft/,
+        `${format} export must contain the saved cover-letter text`,
+      );
+      assert.match(
+        body,
+        /portfolio/,
+        `${format} export must contain the saved link label`,
+      );
+      expectation.assertBody(body);
+    }
+
+    await clickTestId(client, sessionId, "button-open-editor-coverLetter");
+    await waitForTestId(client, sessionId, "rich-editor-coverLetter");
     await evaluate(
       client,
       sessionId,
