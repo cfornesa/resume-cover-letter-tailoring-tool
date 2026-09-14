@@ -3861,6 +3861,103 @@ async function captureProviderFixtureRequests(client, sessionId) {
   return requests;
 }
 
+function providerCredentialOperation(method, url) {
+  const pathname = new URL(url).pathname.replace(/\/+$/, "");
+  if (pathname === "/api/provider-credentials") {
+    if (method === "GET") return "list";
+    if (method === "POST") return "create";
+    return undefined;
+  }
+  if (pathname.endsWith("/reveal") && method === "POST") return "reveal";
+  if (
+    pathname.startsWith("/api/provider-credentials/") &&
+    method === "PATCH"
+  ) {
+    return "update";
+  }
+  return undefined;
+}
+
+async function captureProviderCredentialResponses(client, sessionId) {
+  const responses = [];
+  const requests = new Map();
+  const inFlight = new Set();
+  await client.send("Network.enable", {}, sessionId);
+
+  const requestListeners =
+    client.listeners.get("Network.requestWillBeSent") ?? new Set();
+  client.listeners.set("Network.requestWillBeSent", requestListeners);
+  requestListeners.add((message) => {
+    if (message.sessionId !== sessionId) return;
+    const request = message.params.request;
+    const operation = providerCredentialOperation(
+      request.method,
+      request.url,
+    );
+    if (!operation) return;
+    requests.set(message.params.requestId, {
+      method: request.method,
+      operation,
+      url: request.url,
+    });
+  });
+
+  const responseListeners =
+    client.listeners.get("Network.responseReceived") ?? new Set();
+  client.listeners.set("Network.responseReceived", responseListeners);
+  responseListeners.add((message) => {
+    if (message.sessionId !== sessionId) return;
+    const request = requests.get(message.params.requestId);
+    if (!request) return;
+    requests.set(message.params.requestId, {
+      ...request,
+      status: message.params.response.status,
+    });
+  });
+
+  const loadingListeners =
+    client.listeners.get("Network.loadingFinished") ?? new Set();
+  client.listeners.set("Network.loadingFinished", loadingListeners);
+  loadingListeners.add((message) => {
+    if (message.sessionId !== sessionId) return;
+    const request = requests.get(message.params.requestId);
+    if (!request) return;
+    requests.delete(message.params.requestId);
+    const capture = (async () => {
+      let body;
+      try {
+        body = (
+          await client.send(
+            "Network.getResponseBody",
+            { requestId: message.params.requestId },
+            sessionId,
+          )
+        ).body;
+      } catch {
+        body = undefined;
+      }
+      responses.push({
+        body,
+        operation: request.operation,
+        status: request.status,
+        url: request.url,
+      });
+    })();
+    inFlight.add(capture);
+    void capture.finally(() => inFlight.delete(capture));
+  });
+
+  return {
+    responses,
+    async flush() {
+      for (let attempt = 0; attempt < 3; attempt += 1) {
+        await Promise.all([...inFlight]);
+        await new Promise((resolve) => setTimeout(resolve, 0));
+      }
+    },
+  };
+}
+
 async function captureProductRequests(client, sessionId) {
   const requests = [];
   await client.send("Network.enable", {}, sessionId);
@@ -19159,6 +19256,8 @@ test("keeps remote provider credentials out of browser surfaces across refresh, 
   const secondProfileName = "Mounted secondary credential smoke profile";
   const revealFailureFlag = "draftline-test-fail-next-provider-reveal";
   const consoleMessages = [];
+  let firstCredentialResponses;
+  let secondCredentialResponses;
 
   const readCredentialExposure = (browserClient = client, browserSessionId = sessionId) =>
     evaluate(
@@ -19209,6 +19308,103 @@ test("keeps remote provider credentials out of browser surfaces across refresh, 
         `${firstApiKey}|${rotatedApiKey}|${secondApiKey}|${secondRotatedApiKey}`,
       ),
       `${label}: provider keys must stay out of browser storage and rendered content`,
+    );
+  };
+
+  const credentialStorageFields = [
+    "apiKey",
+    "ciphertext",
+    "iv",
+    "tag",
+    "ownerId",
+    "encryptionVersion",
+    "encryptionStatus",
+  ];
+  const hasObjectKey = (value, field) => {
+    if (Array.isArray(value)) {
+      return value.some((item) => hasObjectKey(item, field));
+    }
+    if (typeof value !== "object" || value === null) return false;
+    return Object.entries(value).some(
+      ([key, child]) => key === field || hasObjectKey(child, field),
+    );
+  };
+  const assertCredentialResponsesAreSafe = async (
+    label,
+    capture,
+    requiredOperations = ["list", "create", "update"],
+  ) => {
+    await capture.flush();
+    const relevantResponses = capture.responses.filter(({ operation }) =>
+      ["list", "create", "update", "reveal"].includes(operation),
+    );
+    for (const operation of requiredOperations) {
+      assert.equal(
+        relevantResponses.some((response) => response.operation === operation),
+        true,
+        `${label}: a ${operation} response must be captured`,
+      );
+    }
+
+    let plaintextBoundaryObserved = false;
+    for (const response of relevantResponses) {
+      assert.equal(
+        typeof response.body,
+        "string",
+        `${label}: ${response.operation} response body must be readable for inspection`,
+      );
+      const body = response.body ?? "";
+      const hasKnownPlaintext = [
+        firstApiKey,
+        rotatedApiKey,
+        secondApiKey,
+        secondRotatedApiKey,
+      ].some((key) => body.includes(key));
+      if (hasKnownPlaintext) {
+        plaintextBoundaryObserved = true;
+        assert.equal(
+          response.operation,
+          "reveal",
+          `${label}: plaintext provider keys may only cross the reveal boundary`,
+        );
+      }
+      if (response.operation === "reveal") continue;
+
+      let parsed;
+      try {
+        parsed = JSON.parse(body);
+      } catch {
+        parsed = undefined;
+      }
+      assert.equal(
+        parsed !== undefined,
+        true,
+        `${label}: ${response.operation} response must be valid JSON metadata`,
+      );
+      for (const field of credentialStorageFields) {
+        assert.equal(
+          hasObjectKey(parsed, field),
+          false,
+          `${label}: ${response.operation} response must not include ${field}`,
+        );
+      }
+      for (const key of [
+        firstApiKey,
+        rotatedApiKey,
+        secondApiKey,
+        secondRotatedApiKey,
+      ]) {
+        assert.equal(
+          body.includes(key),
+          false,
+          `${label}: ${response.operation} response must not include a provider key`,
+        );
+      }
+    }
+    assert.equal(
+      plaintextBoundaryObserved,
+      true,
+      `${label}: a successful reveal must be the only observed plaintext boundary`,
     );
   };
 
@@ -19368,6 +19564,10 @@ test("keeps remote provider credentials out of browser surfaces across refresh, 
       );
     };
     captureConsoleMessages(client, sessionId);
+    firstCredentialResponses = await captureProviderCredentialResponses(
+      client,
+      sessionId,
+    );
 
     await seedSourceRecords(client, sessionId);
     await reloadPage(client, sessionId);
@@ -19408,6 +19608,10 @@ test("keeps remote provider credentials out of browser surfaces across refresh, 
       sessionId: secondSessionId,
     } = await launchBrowser(appUrl, secondBrowserProfile));
     captureConsoleMessages(secondClient, secondSessionId);
+    secondCredentialResponses = await captureProviderCredentialResponses(
+      secondClient,
+      secondSessionId,
+    );
     const firstClientId = await readClientIdentity(client, sessionId);
     const secondClientId = await readClientIdentity(secondClient, secondSessionId);
     assert.match(
@@ -19679,6 +19883,15 @@ test("keeps remote provider credentials out of browser surfaces across refresh, 
       "second browser after first browser deletion",
       secondClient,
       secondSessionId,
+    );
+    await assertCredentialResponsesAreSafe(
+      "first browser credential responses",
+      firstCredentialResponses,
+    );
+    await assertCredentialResponsesAreSafe(
+      "second browser credential responses",
+      secondCredentialResponses,
+      ["list", "create"],
     );
     assert.equal(
       consoleMessages.some((message) =>
