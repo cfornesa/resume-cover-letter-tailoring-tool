@@ -4608,6 +4608,8 @@ const workspaceHydrationDelayDocumentScript = `(() => {
 const storageRetryControllerDocumentScript = `(() => {
   const realTransaction = IDBDatabase.prototype.transaction;
   const realPut = IDBObjectStore.prototype.put;
+  const realSetItem = Storage.prototype.setItem;
+  const realRemoveItem = Storage.prototype.removeItem;
   window.__storageRetryTest = {
     mode: "success",
     writeAttempts: 0,
@@ -4622,6 +4624,26 @@ const storageRetryControllerDocumentScript = `(() => {
       const pending = this.pendingTransactions.splice(0);
       for (const callback of pending) callback();
     },
+  };
+  Storage.prototype.setItem = function (key, value) {
+    if (
+      window.__storageRetryTest.mode === "block-autosave-cleanup" &&
+      (key === "draftline-rich-draft-last-saved" ||
+        key === "draftline-rich-draft-save-failures")
+    ) {
+      throw new DOMException("Autosave cleanup is temporarily blocked", "QuotaExceededError");
+    }
+    return realSetItem.call(this, key, value);
+  };
+  Storage.prototype.removeItem = function (key) {
+    if (
+      window.__storageRetryTest.mode === "block-autosave-cleanup" &&
+      (key === "draftline-rich-draft-last-saved" ||
+        key === "draftline-rich-draft-save-failures")
+    ) {
+      throw new DOMException("Autosave cleanup is temporarily blocked", "QuotaExceededError");
+    }
+    return realRemoveItem.call(this, key);
   };
   IDBDatabase.prototype.transaction = function (...args) {
     const mode = args[1] ?? "readonly";
@@ -13070,6 +13092,13 @@ test("removes autosave metadata when saved generations are deleted", async () =>
     for (const type of ["resume", "coverLetter"]) {
       const generationId = seeded.generationIds[type];
       const deleteTestId = `button-delete-generation-${generationId}`;
+      if (type === "resume") {
+        await setStorageRetryMode(
+          client,
+          sessionId,
+          "block-autosave-cleanup",
+        );
+      }
       await waitForTestId(client, sessionId, deleteTestId);
       await clickTestId(client, sessionId, deleteTestId);
       await waitForTestIdText(
@@ -13082,7 +13111,60 @@ test("removes autosave metadata when saved generations are deleted", async () =>
       await waitForMissingTestId(client, sessionId, "library-dialog");
       await waitForMissingTestId(client, sessionId, deleteTestId);
 
-      const metadata = await readAutosaveMetadata();
+      let metadata = await readAutosaveMetadata();
+      if (type === "resume") {
+        assert.equal(
+          await evaluate(
+            client,
+            sessionId,
+            `import("/src/lib/indexed-db.ts").then(async ({ createLocalStore }) =>
+              (await createLocalStore().getGeneration(${JSON.stringify(
+                generationId,
+              )}))
+            )`,
+          ),
+          undefined,
+          "the generation should be deleted even while metadata cleanup is blocked",
+        );
+        assert.equal(
+          metadata.times[generationId],
+          "2026-09-15T10:00:00.000Z",
+          "a blocked cleanup should leave the autosave time until retry",
+        );
+        assert.equal(
+          metadata.failures[generationId],
+          "2026-09-15T10:02:00.000Z",
+          "a blocked cleanup should leave the failure marker until retry",
+        );
+        await releaseStorageRetry(client, sessionId);
+        await evaluate(
+          client,
+          sessionId,
+          `new Promise((resolve, reject) => {
+            const deadline = Date.now() + 5_000;
+            const check = () => {
+              const times = JSON.parse(
+                localStorage.getItem("draftline-rich-draft-last-saved") || "{}",
+              );
+              const failures = JSON.parse(
+                sessionStorage.getItem("draftline-rich-draft-save-failures") || "{}",
+              );
+              if (!((${JSON.stringify(generationId)}) in times) &&
+                  !((${JSON.stringify(generationId)}) in failures)) {
+                resolve(true);
+                return;
+              }
+              if (Date.now() >= deadline) {
+                reject(new Error("Timed out waiting for autosave cleanup retry."));
+                return;
+              }
+              setTimeout(check, 25);
+            };
+            check();
+          })`,
+        );
+        metadata = await readAutosaveMetadata();
+      }
       assert.equal(
         metadata.times[generationId],
         undefined,

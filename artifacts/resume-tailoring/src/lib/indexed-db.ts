@@ -264,6 +264,7 @@ const RICH_DRAFT_LAST_SAVED_CHANNEL_NAME =
   "draftline-rich-draft-last-saved-updates";
 const RICH_DRAFT_LAST_SAVED_SIGNAL_KEY =
   `${RICH_DRAFT_LAST_SAVED_CHANNEL_NAME}:signal`;
+const RICH_DRAFT_AUTOSAVE_CLEANUP_RETRY_DELAY_MS = 250;
 
 export interface PendingAtsRecovery {
   generationId: string;
@@ -671,9 +672,9 @@ function getRichDraftSaveFailures(): Map<string, string | undefined> {
 
 function setRichDraftSaveFailures(
   failures: Map<string, string | undefined>,
-): void {
+): boolean {
   const storage = browserRecoveryStorage();
-  if (!storage) return;
+  if (!storage) return false;
   try {
     if (failures.size === 0) {
       storage.removeItem(RICH_DRAFT_SAVE_FAILURE_STORAGE_KEY);
@@ -690,8 +691,10 @@ function setRichDraftSaveFailures(
         ),
       );
     }
+    return true;
   } catch {
     // A blocked recovery write must not replace the actual save error.
+    return false;
   }
 }
 
@@ -720,9 +723,76 @@ export function clearRichDraftSaveFailure(generationId: string): void {
   setRichDraftSaveFailures(failures);
 }
 
+const pendingRichDraftAutosaveCleanups = new Set<string>();
+let richDraftAutosaveCleanupRetryTimer:
+  | ReturnType<typeof setTimeout>
+  | undefined;
+
+function clearRichDraftAutosaveCleanupRetryTimer(): void {
+  if (richDraftAutosaveCleanupRetryTimer === undefined) return;
+  clearTimeout(richDraftAutosaveCleanupRetryTimer);
+  richDraftAutosaveCleanupRetryTimer = undefined;
+}
+
+function attemptRichDraftAutosaveMetadataCleanup(generationId: string): boolean {
+  const clearedLastSavedAt = (() => {
+    const times = getRichDraftLastSavedTimes();
+    delete times[generationId];
+    const saved = setRichDraftLastSavedTimes(times);
+    if (saved) {
+      publishRichDraftLastSavedChange({ generationId });
+    }
+    return saved;
+  })();
+  const clearedSaveFailure = (() => {
+    const failures = getRichDraftSaveFailures();
+    failures.delete(generationId);
+    return setRichDraftSaveFailures(failures);
+  })();
+  return clearedLastSavedAt && clearedSaveFailure;
+}
+
+function retryPendingRichDraftAutosaveCleanups(): void {
+  richDraftAutosaveCleanupRetryTimer = undefined;
+  for (const generationId of pendingRichDraftAutosaveCleanups) {
+    if (attemptRichDraftAutosaveMetadataCleanup(generationId)) {
+      pendingRichDraftAutosaveCleanups.delete(generationId);
+    }
+  }
+  if (pendingRichDraftAutosaveCleanups.size > 0) {
+    scheduleRichDraftAutosaveCleanupRetry();
+  }
+}
+
+function scheduleRichDraftAutosaveCleanupRetry(): void {
+  if (
+    richDraftAutosaveCleanupRetryTimer !== undefined ||
+    pendingRichDraftAutosaveCleanups.size === 0 ||
+    typeof window === "undefined"
+  ) {
+    return;
+  }
+  richDraftAutosaveCleanupRetryTimer = setTimeout(
+    retryPendingRichDraftAutosaveCleanups,
+    RICH_DRAFT_AUTOSAVE_CLEANUP_RETRY_DELAY_MS,
+  );
+}
+
 export function clearRichDraftAutosaveMetadata(generationId: string): void {
-  clearRichDraftLastSavedAt(generationId);
-  clearRichDraftSaveFailure(generationId);
+  if (attemptRichDraftAutosaveMetadataCleanup(generationId)) {
+    pendingRichDraftAutosaveCleanups.delete(generationId);
+    if (pendingRichDraftAutosaveCleanups.size === 0) {
+      clearRichDraftAutosaveCleanupRetryTimer();
+    }
+    return;
+  }
+  pendingRichDraftAutosaveCleanups.add(generationId);
+  scheduleRichDraftAutosaveCleanupRetry();
+}
+
+export function retryRichDraftAutosaveMetadataCleanup(): void {
+  if (pendingRichDraftAutosaveCleanups.size === 0) return;
+  retryPendingRichDraftAutosaveCleanups();
 }
 
 export interface LocalStoreOptions {

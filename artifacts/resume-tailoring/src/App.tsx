@@ -70,6 +70,7 @@ import {
   listProfiles,
   listResumes,
   markRichDraftSaveFailure,
+  retryRichDraftAutosaveMetadataCleanup,
   saveWorkspaceDraft,
   setRichDraftLastSavedAt,
   subscribeToRichDraftLastSaved,
@@ -777,6 +778,19 @@ function Home() {
       }
     }
   }, [activeProfileId, generatedDrafts, generations, jobDescriptionId]);
+
+  useEffect(() => {
+    const retryAutosaveCleanup = () => {
+      retryRichDraftAutosaveMetadataCleanup();
+    };
+    window.addEventListener('focus', retryAutosaveCleanup);
+    document.addEventListener('visibilitychange', retryAutosaveCleanup);
+    retryAutosaveCleanup();
+    return () => {
+      window.removeEventListener('focus', retryAutosaveCleanup);
+      document.removeEventListener('visibilitychange', retryAutosaveCleanup);
+    };
+  }, []);
 
   useEffect(() => {
     const unsubscribe = subscribeToLibrary((change) => {
