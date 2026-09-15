@@ -10,6 +10,8 @@ import { serializeRichDocument } from "./rich-document";
 import {
   docxFixture,
   inheritedHeadingStyles,
+  nonParagraphStyleParagraphs,
+  nonParagraphStyles,
   styledHeadingParagraphs,
 } from "./resume-import.fixtures";
 
@@ -220,6 +222,39 @@ test("preserves custom paragraph styles that inherit from Word headings", async 
     imported.richText ?? "",
     /<h2>Experience<\/h2><h2>Selected work<\/h2>/,
   );
+});
+
+test("rejects paragraphs that reference non-paragraph Word styles", async () => {
+  await assert.rejects(
+    () =>
+      importResumeFile(
+        file(
+          "non-paragraph-styles.docx",
+          docxFixture(nonParagraphStyleParagraphs, nonParagraphStyles),
+          "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+        ),
+      ),
+    (error: unknown) =>
+      error instanceof ResumeImportError &&
+      error.code === "unreadable" &&
+      /DOCX could not be read reliably/.test(error.message),
+  );
+});
+
+test("ignores unrelated non-paragraph Word styles for normal paragraphs", async () => {
+  const imported = await importResumeFile(
+    file(
+      "unrelated-non-paragraph-styles.docx",
+      docxFixture(
+        '<w:p><w:r><w:t>Plain paragraph</w:t></w:r></w:p>',
+        nonParagraphStyles,
+      ),
+      "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+    ),
+  );
+
+  assert.equal(imported.rawText, "Plain paragraph");
+  assert.match(imported.richText ?? "", /<p>Plain paragraph<\/p>/);
 });
 
 test("rejects malformed or cyclic paragraph style inheritance", async () => {

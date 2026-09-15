@@ -107,3 +107,15 @@ export const inheritedHeadingStyles = [
   '<w:style w:type="paragraph" w:styleId="ResumeSection"><w:basedOn w:val="Heading2"/></w:style>',
   '<w:style w:type="paragraph" w:styleId="ResumeSubsection"><w:basedOn w:val="ResumeSection"/></w:style>',
 ].join("");
+
+export const nonParagraphStyleParagraphs = [
+  '<w:p><w:pPr><w:pStyle w:val="ResumeCharacter"/></w:pPr><w:r><w:t>Character style</w:t></w:r></w:p>',
+  '<w:p><w:pPr><w:pStyle w:val="ResumeTable"/></w:pPr><w:r><w:t>Table style</w:t></w:r></w:p>',
+  '<w:p><w:pPr><w:pStyle w:val="ResumeNumbering"/></w:pPr><w:r><w:t>Numbering style</w:t></w:r></w:p>',
+].join("");
+
+export const nonParagraphStyles = [
+  '<w:style w:type="character" w:styleId="ResumeCharacter"><w:basedOn w:val="Heading2"/></w:style>',
+  '<w:style w:type="table" w:styleId="ResumeTable"><w:basedOn w:val="Heading2"/></w:style>',
+  '<w:style w:type="numbering" w:styleId="ResumeNumbering"><w:basedOn w:val="Heading2"/></w:style>',
+].join("");
