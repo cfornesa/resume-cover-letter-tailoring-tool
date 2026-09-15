@@ -92,6 +92,16 @@ describe('rich document conversion', () => {
     );
   });
 
+  test('preserves unusual URL delimiters in Markdown link destinations', () => {
+    const stored = serializeRichDocument(
+      '<p><a href="https://example.com/path&lt;angle&gt;">Angle target</a> <a href="https://example.com/path\\segment">Backslash target</a> <a href="https://example.com/path with spaces">Whitespace target</a></p>',
+    );
+    assert.equal(
+      richDocumentToMarkdown(stored),
+      '[Angle target](<https://example.com/path\\<angle\\>>) [Backslash target](<https://example.com/path\\\\segment>) [Whitespace target](<https://example.com/path with spaces>)',
+    );
+  });
+
   test('preserves custom ordered-list numbering in Markdown exports', () => {
     const stored = serializeRichDocument(
       '<ol start="4"><li>Fourth step</li><li>Fifth step</li></ol>',
