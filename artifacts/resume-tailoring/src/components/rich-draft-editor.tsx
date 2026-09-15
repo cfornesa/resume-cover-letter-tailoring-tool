@@ -94,6 +94,17 @@ function EditorToolbar({
     editor.getAttributes('link').href ?? '',
   );
 
+  useEffect(() => {
+    const syncLinkUrl = () => {
+      setLinkUrl(editor.getAttributes('link').href ?? '');
+    };
+
+    editor.on('selectionUpdate', syncLinkUrl);
+    return () => {
+      editor.off('selectionUpdate', syncLinkUrl);
+    };
+  }, [editor]);
+
   const applyLink = () => {
     const value = linkUrl.trim();
     if (!value) {

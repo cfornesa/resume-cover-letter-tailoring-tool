@@ -14674,6 +14674,7 @@ test("keeps compact editors usable on narrow mobile screens", async () => {
       ].join(""),
     ).join("");
     const existingGeneratedUrl = "https://generated.example/work-1";
+    const secondExistingGeneratedUrl = "https://generated.example/work-2";
     const formattedGeneratedResumeHtml = Array.from(
       { length: 8 },
       (_, index) =>
@@ -15134,6 +15135,45 @@ test("keeps compact editors usable on narrow mobile screens", async () => {
       generatedLinkState.documentScrollWidth <= generatedLinkState.viewportWidth,
       "the mobile generated link popover should not widen the document",
     );
+    const secondGeneratedLinkState = await evaluate(
+      client,
+      sessionId,
+      `(() => {
+        const root = document.querySelector('[data-testid="rich-editor-resume"]');
+        const editor = root?.querySelector('.ProseMirror');
+        const link = editor?.querySelector('a[href="${secondExistingGeneratedUrl}"]');
+        if (!(editor instanceof HTMLElement) || !(link instanceof HTMLElement)) {
+          throw new Error("The second mobile generated link was not mounted.");
+        }
+        const selection = window.getSelection();
+        const range = document.createRange();
+        range.selectNodeContents(link);
+        selection?.removeAllRanges();
+        selection?.addRange(range);
+        editor.focus();
+        document.dispatchEvent(new Event("selectionchange"));
+        return selection?.toString();
+      })()`,
+    );
+    assert.equal(
+      secondGeneratedLinkState,
+      "supporting work",
+      "the second generated link should be selectable while the link control is open",
+    );
+    await evaluate(
+      client,
+      sessionId,
+      `new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)))`,
+    );
+    assert.equal(
+      await evaluate(
+        client,
+        sessionId,
+        `document.querySelector('[data-testid="rich-editor-resume"] input[aria-label="Link URL"]')?.value`,
+      ),
+      secondExistingGeneratedUrl,
+      "switching generated links should update the open link control to the selected URL",
+    );
     const mobileGeneratedUrl = "https://example.com/mobile-generated-resume";
     await setControlValue(
       client,
@@ -15170,8 +15210,15 @@ test("keeps compact editors usable on narrow mobile screens", async () => {
       generatedLinkAfterApply.links.some(
         (link) => link.href === existingGeneratedUrl,
       ),
+      true,
+      "replacing the second mobile generated link should preserve the first URL",
+    );
+    assert.equal(
+      generatedLinkAfterApply.links.some(
+        (link) => link.href === secondExistingGeneratedUrl,
+      ),
       false,
-      "replacing a mobile generated link should remove its old URL",
+      "replacing a mobile generated link should remove only its selected old URL",
     );
     assert.equal(
       replacementLinks[0].text,
@@ -15236,11 +15283,13 @@ test("keeps compact editors usable on narrow mobile screens", async () => {
       `(() => {
         const root = document.querySelector('[data-testid="rich-editor-resume"]');
         const link = root?.querySelector('a[href="${mobileGeneratedUrl}"]');
-        const oldLink = root?.querySelector('a[href="${existingGeneratedUrl}"]');
+        const preservedLink = root?.querySelector('a[href="${existingGeneratedUrl}"]');
+        const oldLink = root?.querySelector('a[href="${secondExistingGeneratedUrl}"]');
         const editor = root?.querySelector('.ProseMirror');
         if (
           !(editor instanceof HTMLElement) ||
-          !(link instanceof HTMLElement)
+          !(link instanceof HTMLElement) ||
+          !(preservedLink instanceof HTMLElement)
         ) {
           throw new Error("The saved mobile generated link was not restored.");
         }
@@ -15253,11 +15302,17 @@ test("keeps compact editors usable on narrow mobile screens", async () => {
         return {
           href: link.getAttribute("href"),
           text: link.textContent,
+          preservedLinkHref: preservedLink.getAttribute("href"),
           oldLinkPresent: Boolean(oldLink),
         };
       })()`,
     );
     assert.equal(reopenedGeneratedLink.href, mobileGeneratedUrl);
+    assert.equal(
+      reopenedGeneratedLink.preservedLinkHref,
+      existingGeneratedUrl,
+      "reopening the editor should preserve the other generated link URL",
+    );
     assert.equal(reopenedGeneratedLink.oldLinkPresent, false);
     assert.equal(
       reopenedGeneratedLink.text,
