@@ -4889,6 +4889,114 @@ test("gives a safe recovery step when IndexedDB is unavailable", async () => {
   });
 });
 
+test("keeps undefined Word styles as plain paragraphs in the browser import flow", async () => {
+  const appPort = await getFreePort();
+  const appProcess = spawn(
+    "pnpm",
+    ["--filter", "@workspace/resume-tailoring", "run", "dev"],
+    {
+      env: {
+        ...process.env,
+        BASE_PATH: "/",
+        PORT: String(appPort),
+        NODE_ENV: "test",
+      },
+      detached: true,
+      stdio: "ignore",
+    },
+  );
+  const browserProfile = await mkdtemp(
+    join(tmpdir(), "unknown-style-import-browser-"),
+  );
+  let browser;
+  let client;
+  let sessionId;
+
+  try {
+    const appUrl = `http://127.0.0.1:${appPort}/`;
+    await waitForHttp(appUrl);
+    ({ browser, client, sessionId } = await launchBrowser(
+      appUrl,
+      browserProfile,
+    ));
+
+    await waitForTestId(client, sessionId, "textarea-resume");
+    await waitForTextareas(client, sessionId, {
+      resume: "",
+      jobDescription: "",
+    });
+    await evaluate(
+      client,
+      sessionId,
+      `import("/src/lib/resume-import.fixtures.ts").then(({ docxFixture, unknownStyleParagraphs }) => {
+        const input = document.querySelector('[data-testid="input-resume-file"]');
+        if (!(input instanceof HTMLInputElement)) {
+          throw new Error("The resume file input was not mounted.");
+        }
+        const bytes = docxFixture(
+          unknownStyleParagraphs,
+          '<w:style w:type="paragraph" w:styleId="Normal"/>',
+        );
+        const transfer = new DataTransfer();
+        transfer.items.add(
+          new File(
+            [bytes],
+            "unknown-style.docx",
+            { type: "application/vnd.openxmlformats-officedocument.wordprocessingml.document" },
+          ),
+        );
+        input.files = transfer.files;
+        input.dispatchEvent(new Event("change", { bubbles: true }));
+        return true;
+      })`,
+    );
+
+    await waitForTextareas(client, sessionId, {
+      resume: "Plain paragraph",
+      jobDescription: "",
+    });
+    await waitForTestIdText(
+      client,
+      sessionId,
+      "resume-feedback",
+      "Formatted DOCX imported and saved locally.",
+    );
+    const editorState = await evaluate(
+      client,
+      sessionId,
+      `(() => {
+        const editor = document.querySelector(
+          '[data-testid="rich-source-editor-resume"] [contenteditable="true"]',
+        );
+        return {
+          text: editor?.textContent ?? "",
+          html: editor?.innerHTML ?? "",
+          headingCount: editor?.querySelectorAll("h1,h2,h3,h4,h5,h6").length ?? 0,
+        };
+      })()`,
+    );
+    assert.deepEqual(
+      editorState,
+      {
+        text: "Plain paragraph",
+        html: "<p>Plain paragraph</p>",
+        headingCount: 0,
+      },
+      "an undefined Word style must render as a normal paragraph in the visible editor",
+    );
+  } finally {
+    await client?.close();
+    await stopProcess(browser);
+    await stopProcess(appProcess);
+    await rm(browserProfile, {
+      recursive: true,
+      force: true,
+      maxRetries: 10,
+      retryDelay: 100,
+    });
+  }
+});
+
 test("restores parsed job insights and generated results after storage retry", async () => {
   const appPort = await getFreePort();
   const appProcess = spawn(
