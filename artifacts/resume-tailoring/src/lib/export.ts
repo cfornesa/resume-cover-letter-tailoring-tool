@@ -260,7 +260,11 @@ type PdfLine = {
   height: number;
 };
 
-function appendPdfRun(runs: RichTextRun[], run: RichTextRun): void {
+function appendPdfRun(
+  runs: RichTextRun[],
+  run: RichTextRun,
+  sameSourceRun = false,
+): void {
   if (!run.text) return;
   const previous = runs[runs.length - 1];
   if (
@@ -268,7 +272,8 @@ function appendPdfRun(runs: RichTextRun[], run: RichTextRun): void {
     previous.bold === run.bold &&
     previous.italic === run.italic &&
     previous.strike === run.strike &&
-    previous.href === run.href
+    previous.href === run.href &&
+    (sameSourceRun || !(previous.href && run.href))
   ) {
     previous.text += run.text;
   } else {
@@ -287,6 +292,7 @@ function wrapRichRuns(runs: RichTextRun[], maxCharacters: number): RichTextRun[]
   };
 
   for (const run of runs) {
+    let hasRenderedSourceText = false;
     const segments = run.text.split('\n');
     for (const [segmentIndex, segment] of segments.entries()) {
       if (segment) {
@@ -301,7 +307,8 @@ function wrapRichRuns(runs: RichTextRun[], maxCharacters: number): RichTextRun[]
             appendPdfRun(lines[lines.length - 1], {
               ...run,
               text: remaining.slice(0, maxCharacters),
-            });
+            }, hasRenderedSourceText);
+            hasRenderedSourceText = true;
             remaining = remaining.slice(maxCharacters);
             length = maxCharacters;
             newLine();
@@ -310,7 +317,8 @@ function wrapRichRuns(runs: RichTextRun[], maxCharacters: number): RichTextRun[]
             appendPdfRun(lines[lines.length - 1], {
               ...run,
               text: remaining,
-            });
+            }, hasRenderedSourceText);
+            hasRenderedSourceText = true;
             length += remaining.length;
           }
         }

@@ -208,7 +208,8 @@ function inlineRuns(
       previous.bold === run.bold &&
       previous.italic === run.italic &&
       previous.strike === run.strike &&
-      previous.href === run.href
+      previous.href === run.href &&
+      !(previous.href && run.href)
     ) {
       previous.text += run.text;
     } else {

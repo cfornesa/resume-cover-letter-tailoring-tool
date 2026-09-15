@@ -31,6 +31,9 @@ const customNestedAndSeparateOrderedListContent = serializeRichDocument(
 const unusualLinkContent = serializeRichDocument(
   '<p><a href="https://example.com/path&lt;angle&gt;">Angle target</a> <a href="https://example.com/path\\segment">Backslash target</a> <a href="https://example.com/path with spaces">Whitespace target</a></p>',
 );
+const repeatedLinkContent = serializeRichDocument(
+  '<p><a href="https://example.com/repeated">First</a><a href="https://example.com/repeated">Adjacent</a> <a href="https://example.com/repeated">Repeated</a></p>',
+);
 
 test('sanitizes unsafe names deterministically', () => {
   assert.equal(
@@ -199,6 +202,49 @@ test('keeps unusual rich link targets in DOCX downloads', async () => {
     assert.ok(text.includes('Target="https://example.com/path&lt;angle&gt;"'));
     assert.ok(text.includes('Target="https://example.com/path\\segment"'));
     assert.ok(text.includes('Target="https://example.com/path with spaces"'));
+  }
+});
+
+test('keeps repeated adjacent rich links independently clickable in PDF downloads', async () => {
+  for (const type of ['resume', 'coverLetter'] as const) {
+    const file = createExportFile(type, 'pdf', repeatedLinkContent);
+    const text = new TextDecoder().decode(await file.blob.arrayBuffer());
+
+    assert.equal(
+      (text.match(/\/Type \/Annot \/Subtype \/Link\b/g) ?? []).length,
+      3,
+    );
+    assert.equal(
+      (text.match(/\/URI \(https:\/\/example\.com\/repeated\)/g) ?? []).length,
+      3,
+    );
+    assert.ok(text.includes('First'));
+    assert.ok(text.includes('Adjacent'));
+    assert.ok(text.includes('Repeated'));
+  }
+});
+
+test('keeps repeated rich links in separate DOCX runs with one relationship target', async () => {
+  for (const type of ['resume', 'coverLetter'] as const) {
+    const file = createExportFile(type, 'docx', repeatedLinkContent);
+    const text = new TextDecoder().decode(await file.blob.arrayBuffer());
+    const documentXmlStart = text.indexOf('<w:document ');
+    const documentXmlEnd = text.indexOf('</w:document>', documentXmlStart);
+    const documentXml = text.slice(documentXmlStart, documentXmlEnd);
+    const repeatedHyperlinks = [
+      ...documentXml.matchAll(
+        /<w:hyperlink r:id="rId2">([\s\S]*?)<\/w:hyperlink>/g,
+      ),
+    ];
+
+    assert.deepEqual(
+      repeatedHyperlinks.map((match) => match[1].replace(/<[^>]*>/g, '')),
+      ['First', 'Adjacent', 'Repeated'],
+    );
+    assert.equal(
+      (text.match(/<Relationship Id="rId2"[^>]*Target="https:\/\/example\.com\/repeated"/g) ?? []).length,
+      1,
+    );
   }
 });
 

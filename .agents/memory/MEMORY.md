@@ -38,3 +38,4 @@
 - [Credential rotation schema](provider-credential-rotation.md) — apply additive credential encryption columns before restarting code that selects them.
 - [TipTap package targeting](tiptap-package-targeting.md) — add editor dependencies to the frontend workspace package, not the monorepo root.
 - [Rich source persistence validation](rich-source-persistence.md) — parsed job saves must preserve optional rich source data while validating normalized visible text.
+- [Export link boundaries](export-link-boundaries.md) — keep adjacent same-target links distinct while allowing wrapped chunks from one link to merge.
