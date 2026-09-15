@@ -13,6 +13,7 @@ import {
   nonParagraphStyleParagraphs,
   nonParagraphStyles,
   styledHeadingParagraphs,
+  unknownStyleParagraphs,
 } from "./resume-import.fixtures";
 
 function file(name: string, contents: Uint8Array, type = "") {
@@ -222,6 +223,23 @@ test("preserves custom paragraph styles that inherit from Word headings", async 
     imported.richText ?? "",
     /<h2>Experience<\/h2><h2>Selected work<\/h2>/,
   );
+});
+
+test("keeps paragraphs with undefined Word styles as normal paragraphs", async () => {
+  const imported = await importResumeFile(
+    file(
+      "unknown-style.docx",
+      docxFixture(
+        unknownStyleParagraphs,
+        '<w:style w:type="paragraph" w:styleId="Normal"/>',
+      ),
+      "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+    ),
+  );
+
+  assert.equal(imported.rawText, "Plain paragraph");
+  assert.match(imported.richText ?? "", /<p>Plain paragraph<\/p>/);
+  assert.doesNotMatch(imported.richText ?? "", /<h[1-6]>/);
 });
 
 test("rejects paragraphs that reference non-paragraph Word styles", async () => {

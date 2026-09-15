@@ -103,6 +103,9 @@ export const styledHeadingParagraphs = [
   '<w:p><w:pPr><w:pStyle w:val="ResumeSubsection"/></w:pPr><w:r><w:t>Selected work</w:t></w:r></w:p>',
 ].join("");
 
+export const unknownStyleParagraphs =
+  '<w:p><w:pPr><w:pStyle w:val="MissingStyle"/></w:pPr><w:r><w:t>Plain paragraph</w:t></w:r></w:p>';
+
 export const inheritedHeadingStyles = [
   '<w:style w:type="paragraph" w:styleId="ResumeSection"><w:basedOn w:val="Heading2"/></w:style>',
   '<w:style w:type="paragraph" w:styleId="ResumeSubsection"><w:basedOn w:val="ResumeSection"/></w:style>',
