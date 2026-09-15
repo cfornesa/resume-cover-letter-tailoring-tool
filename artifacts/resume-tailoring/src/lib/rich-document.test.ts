@@ -1,5 +1,6 @@
 import { describe, test } from 'node:test';
 import assert from 'node:assert/strict';
+import MarkdownIt from 'markdown-it';
 import {
   isRichDocument,
   plainTextToEditorHtml,
@@ -90,6 +91,43 @@ describe('rich document conversion', () => {
       richDocumentToMarkdown(stored),
       '- Root\n  - Nested **bold \\*marker\\*** and \\[plain\\] \\_plain\\_ with ~~struck~~ and [linked \\[label\\]](<https://example.com/nested_(item)>)\n    Continuation \\`code\\` and \\#hash\\: [read more](<https://example.com/continuation_(item)>)\n    - Deep \\(value\\) \\!alert\\! \\+plus \\-dash 1\\. item\n      *Deep \\_continuation\\_* [details](<https://example.com/deep_(item)>)',
     );
+  });
+
+  test('keeps nested punctuation-heavy link targets through a Markdown parser', () => {
+    const stored = serializeRichDocument(
+      '<ul><li>Root<ul><li>Nested <a href="https://example.com/nested_(item)">linked [label]</a><br>Continuation <a href="https://example.com/continuation_(item)">read more</a><ul><li>Deep <a href="https://example.com/deep_(item)">details</a></li></ul></li></ul></li></ul>',
+    );
+    const markdown = richDocumentToMarkdown(stored);
+    const tokens = new MarkdownIt().parse(markdown, {});
+    const links = tokens
+      .flatMap((token) => token.children ?? [])
+      .reduce<Array<{ href: string; label: string }>>(
+        (found, token, index, children) => {
+          if (token.type !== 'link_open') return found;
+          const href = token.attrGet('href');
+          const label = children[index + 1];
+          if (href && label?.type === 'text') {
+            found.push({ href, label: label.content });
+          }
+          return found;
+        },
+        [],
+      );
+
+    assert.deepEqual(links, [
+      {
+        href: 'https://example.com/nested_(item)',
+        label: 'linked [label]',
+      },
+      {
+        href: 'https://example.com/continuation_(item)',
+        label: 'read more',
+      },
+      {
+        href: 'https://example.com/deep_(item)',
+        label: 'details',
+      },
+    ]);
   });
 
   test('preserves unusual URL delimiters in Markdown link destinations', () => {
