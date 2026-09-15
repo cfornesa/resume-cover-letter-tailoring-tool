@@ -135,7 +135,7 @@ function SourceToolbar({ editor }: { editor: Editor }) {
       <ToolbarButton label="Blockquote" active={editor.isActive('blockquote')} onClick={() => editor.chain().focus().toggleBlockquote().run()}>
         <Quote className="h-3.5 w-3.5" />
       </ToolbarButton>
-      <div className="relative">
+      <div className="relative w-full sm:w-auto">
         <ToolbarButton
           label="Add or edit link"
           active={editor.isActive('link')}
@@ -147,7 +147,7 @@ function SourceToolbar({ editor }: { editor: Editor }) {
           <Link2 className="h-3.5 w-3.5" />
         </ToolbarButton>
         {linkOpen && (
-          <div className="absolute left-0 top-10 z-10 flex w-72 gap-2 rounded-lg border border-border bg-card p-2 shadow-xl">
+          <div className="mt-1 flex w-full max-w-full gap-2 rounded-lg border border-border bg-card p-2 shadow-xl sm:absolute sm:left-0 sm:top-10 sm:mt-0 sm:w-72">
             <input
               autoFocus
               value={linkUrl}

@@ -14424,6 +14424,79 @@ test("keeps compact editors usable on narrow mobile screens", async () => {
       "the mobile source editor should not widen the document",
     );
 
+    await evaluate(
+      client,
+      sessionId,
+      `(() => {
+        const root = document.querySelector('[data-testid="rich-source-editor-resume"]');
+        const linkButton = root?.querySelector('[aria-label="Add or edit link"]');
+        if (!(linkButton instanceof HTMLButtonElement)) {
+          throw new Error("The mobile source link control was not mounted.");
+        }
+        linkButton.click();
+        return true;
+      })()`,
+    );
+    const sourceLinkState = await evaluate(
+      client,
+      sessionId,
+      `(() => {
+        const root = document.querySelector('[data-testid="rich-source-editor-resume"]');
+        const input = root?.querySelector('input[aria-label="Link URL"]');
+        const panel = input?.parentElement;
+        const apply = panel?.querySelector('button');
+        if (
+          !(input instanceof HTMLElement) ||
+          !(panel instanceof HTMLElement) ||
+          !(apply instanceof HTMLElement)
+        ) {
+          throw new Error("The mobile source link popover did not open.");
+        }
+        const rect = (element) => {
+          const bounds = element.getBoundingClientRect();
+          return {
+            left: bounds.left,
+            right: bounds.right,
+            width: bounds.width,
+            height: bounds.height,
+          };
+        };
+        return {
+          panel: rect(panel),
+          input: rect(input),
+          apply: rect(apply),
+          documentScrollWidth: document.documentElement.scrollWidth,
+          viewportWidth: window.innerWidth,
+        };
+      })()`,
+    );
+    assert.ok(
+      sourceLinkState.panel.left >= 0 &&
+        sourceLinkState.panel.right <= sourceLinkState.viewportWidth,
+      `the mobile source link popover should stay inside the viewport: ${JSON.stringify(sourceLinkState)}`,
+    );
+    assert.ok(
+      sourceLinkState.input.width > 0 &&
+        sourceLinkState.input.left >= sourceLinkState.panel.left &&
+        sourceLinkState.input.right <= sourceLinkState.panel.right,
+      `the mobile source link URL field should remain reachable: ${JSON.stringify(sourceLinkState)}`,
+    );
+    assert.ok(
+      sourceLinkState.apply.width > 0 &&
+        sourceLinkState.apply.left >= sourceLinkState.panel.left &&
+        sourceLinkState.apply.right <= sourceLinkState.panel.right,
+      `the mobile source link Apply action should remain reachable: ${JSON.stringify(sourceLinkState)}`,
+    );
+    assert.ok(
+      sourceLinkState.documentScrollWidth <= sourceLinkState.viewportWidth,
+      "the mobile source link popover should not widen the document",
+    );
+    await evaluate(
+      client,
+      sessionId,
+      `document.querySelector('[data-testid="rich-source-editor-resume"] [aria-label="Add or edit link"]')?.click()`,
+    );
+
     await clickTestId(
       client,
       sessionId,
@@ -14460,6 +14533,73 @@ test("keeps compact editors usable on narrow mobile screens", async () => {
 
     await clickTestId(client, sessionId, "button-open-editor-resume");
     await waitForTestId(client, sessionId, "rich-editor-resume");
+    await evaluate(
+      client,
+      sessionId,
+      `(() => {
+        const root = document.querySelector('[data-testid="rich-editor-resume"]');
+        const linkButton = root?.querySelector('[aria-label="Add or edit link"]');
+        if (!(linkButton instanceof HTMLButtonElement)) {
+          throw new Error("The mobile generated link control was not mounted.");
+        }
+        linkButton.click();
+        return true;
+      })()`,
+    );
+    const generatedLinkState = await evaluate(
+      client,
+      sessionId,
+      `(() => {
+        const root = document.querySelector('[data-testid="rich-editor-resume"]');
+        const input = root?.querySelector('input[aria-label="Link URL"]');
+        const panel = input?.parentElement;
+        const apply = panel?.querySelector('button');
+        if (
+          !(input instanceof HTMLElement) ||
+          !(panel instanceof HTMLElement) ||
+          !(apply instanceof HTMLElement)
+        ) {
+          throw new Error("The mobile generated link popover did not open.");
+        }
+        const rect = (element) => {
+          const bounds = element.getBoundingClientRect();
+          return {
+            left: bounds.left,
+            right: bounds.right,
+            width: bounds.width,
+            height: bounds.height,
+          };
+        };
+        return {
+          panel: rect(panel),
+          input: rect(input),
+          apply: rect(apply),
+          documentScrollWidth: document.documentElement.scrollWidth,
+          viewportWidth: window.innerWidth,
+        };
+      })()`,
+    );
+    assert.ok(
+      generatedLinkState.panel.left >= 0 &&
+        generatedLinkState.panel.right <= generatedLinkState.viewportWidth,
+      `the mobile generated link popover should stay inside the viewport: ${JSON.stringify(generatedLinkState)}`,
+    );
+    assert.ok(
+      generatedLinkState.input.width > 0 &&
+        generatedLinkState.input.left >= generatedLinkState.panel.left &&
+        generatedLinkState.input.right <= generatedLinkState.panel.right,
+      `the mobile generated link URL field should remain reachable: ${JSON.stringify(generatedLinkState)}`,
+    );
+    assert.ok(
+      generatedLinkState.apply.width > 0 &&
+        generatedLinkState.apply.left >= generatedLinkState.panel.left &&
+        generatedLinkState.apply.right <= generatedLinkState.panel.right,
+      `the mobile generated link Apply action should remain reachable: ${JSON.stringify(generatedLinkState)}`,
+    );
+    assert.ok(
+      generatedLinkState.documentScrollWidth <= generatedLinkState.viewportWidth,
+      "the mobile generated link popover should not widen the document",
+    );
     const compactGeneratedState = await evaluate(
       client,
       sessionId,
