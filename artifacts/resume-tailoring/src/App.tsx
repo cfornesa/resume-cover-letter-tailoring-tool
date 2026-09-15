@@ -49,6 +49,7 @@ import {
   createJobDescription,
   createGeneration,
   clearPendingAtsRecovery,
+  clearRichDraftAutosaveMetadata,
   clearRichDraftLastSavedAt,
   clearRichDraftSaveFailure,
   deleteJobDescription,
@@ -783,6 +784,13 @@ function Home() {
 
       const incoming = change.record as Generation | undefined;
       if (!incoming) {
+        clearRichDraftAutosaveMetadata(change.id);
+        setGenerationLastSavedAt((current) => {
+          if (!(change.id in current)) return current;
+          const next = { ...current };
+          delete next[change.id];
+          return next;
+        });
         setGenerations((current) =>
           current.filter((generation) => generation.id !== change.id),
         );

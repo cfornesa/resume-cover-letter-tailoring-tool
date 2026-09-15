@@ -12989,6 +12989,130 @@ test("autosaves rich edits after a pause and recovers from a failed write", asyn
   }
 });
 
+test("removes autosave metadata when saved generations are deleted", async () => {
+  const appPort = await getFreePort();
+  const appProcess = spawn(
+    "pnpm",
+    ["--filter", "@workspace/resume-tailoring", "run", "dev"],
+    {
+      env: {
+        ...process.env,
+        BASE_PATH: "/",
+        PORT: String(appPort),
+        NODE_ENV: "test",
+      },
+      detached: true,
+      stdio: "ignore",
+    },
+  );
+  const browserProfile = await mkdtemp(
+    join(tmpdir(), "rich-editor-autosave-delete-browser-"),
+  );
+  let browser;
+  let client;
+  let sessionId;
+
+  try {
+    const appUrl = `http://127.0.0.1:${appPort}/`;
+    await waitForHttp(appUrl);
+    ({ browser, client, sessionId } = await launchBrowser(
+      appUrl,
+      browserProfile,
+      storageRetryControllerDocumentScript,
+    ));
+
+    const seeded = await seedMalformedGenerationWorkspace(client, sessionId);
+    await evaluate(
+      client,
+      sessionId,
+      `(() => {
+        localStorage.setItem(
+          "draftline-rich-draft-last-saved",
+          ${JSON.stringify(
+            JSON.stringify({
+              [seeded.generationIds.resume]: "2026-09-15T10:00:00.000Z",
+              [seeded.generationIds.coverLetter]: "2026-09-15T10:01:00.000Z",
+            }),
+          )},
+        );
+        sessionStorage.setItem(
+          "draftline-rich-draft-save-failures",
+          ${JSON.stringify(
+            JSON.stringify({
+              [seeded.generationIds.resume]: "2026-09-15T10:02:00.000Z",
+              [seeded.generationIds.coverLetter]: "2026-09-15T10:03:00.000Z",
+            }),
+          )},
+        );
+        return true;
+      })()`,
+    );
+    await reloadBrowserPage(client, sessionId);
+    await waitForTestId(client, sessionId, "textarea-resume");
+    await clickTestId(client, sessionId, "link-library");
+    await waitForTestId(client, sessionId, "button-new-profile");
+    await clickTestId(client, sessionId, "library-tab-generations");
+
+    const readAutosaveMetadata = () =>
+      evaluate(
+        client,
+        sessionId,
+        `(() => ({
+          times: JSON.parse(
+            localStorage.getItem("draftline-rich-draft-last-saved") || "{}",
+          ),
+          failures: JSON.parse(
+            sessionStorage.getItem("draftline-rich-draft-save-failures") || "{}",
+          ),
+        }))()`,
+      );
+
+    for (const type of ["resume", "coverLetter"]) {
+      const generationId = seeded.generationIds[type];
+      const deleteTestId = `button-delete-generation-${generationId}`;
+      await waitForTestId(client, sessionId, deleteTestId);
+      await clickTestId(client, sessionId, deleteTestId);
+      await waitForTestIdText(
+        client,
+        sessionId,
+        "library-dialog",
+        "This removes only this generated result",
+      );
+      await clickTestId(client, sessionId, "button-confirm-delete");
+      await waitForMissingTestId(client, sessionId, "library-dialog");
+      await waitForMissingTestId(client, sessionId, deleteTestId);
+
+      const metadata = await readAutosaveMetadata();
+      assert.equal(
+        metadata.times[generationId],
+        undefined,
+        `${type} deletion must remove its autosave time`,
+      );
+      assert.equal(
+        metadata.failures[generationId],
+        undefined,
+        `${type} deletion must remove its autosave failure marker`,
+      );
+    }
+
+    assert.deepEqual(
+      await readAutosaveMetadata(),
+      { times: {}, failures: {} },
+      "deleting both saved generations must leave no autosave metadata behind",
+    );
+  } finally {
+    await client?.close();
+    await stopProcess(browser);
+    await stopProcess(appProcess);
+    await rm(browserProfile, {
+      recursive: true,
+      force: true,
+      maxRetries: 10,
+      retryDelay: 100,
+    });
+  }
+});
+
 test("keeps rich autosave times synchronized across open tabs", async () => {
   const appPort = await getFreePort();
   const appProcess = spawn(

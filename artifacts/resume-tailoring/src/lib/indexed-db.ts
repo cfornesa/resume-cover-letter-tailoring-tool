@@ -720,6 +720,11 @@ export function clearRichDraftSaveFailure(generationId: string): void {
   setRichDraftSaveFailures(failures);
 }
 
+export function clearRichDraftAutosaveMetadata(generationId: string): void {
+  clearRichDraftLastSavedAt(generationId);
+  clearRichDraftSaveFailure(generationId);
+}
+
 export interface LocalStoreOptions {
   indexedDB?: IDBFactory;
   databaseName?: string;
@@ -1557,6 +1562,7 @@ export function createLocalStore(options: LocalStoreOptions = {}): LocalStore {
       });
     }
     for (const generation of generations) {
+      clearRichDraftAutosaveMetadata(generation.id);
       publishLibraryChange({
         type: "library-record-changed",
         recordType: "generation",
@@ -1831,6 +1837,7 @@ export function createLocalStore(options: LocalStoreOptions = {}): LocalStore {
       id,
     });
     for (const generation of generations) {
+      clearRichDraftAutosaveMetadata(generation.id);
       publishLibraryChange({
         type: "library-record-changed",
         recordType: "generation",
@@ -1971,6 +1978,7 @@ export function createLocalStore(options: LocalStoreOptions = {}): LocalStore {
       return;
     }
     await deleteRecord(LOCAL_STORE_NAMES.generations, id, options);
+    clearRichDraftAutosaveMetadata(id);
     publishLibraryChange({
       type: "library-record-changed",
       recordType: "generation",
