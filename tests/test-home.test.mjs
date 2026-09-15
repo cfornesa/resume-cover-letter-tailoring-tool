@@ -15263,6 +15263,15 @@ test("keeps compact editors usable on narrow mobile screens", async () => {
       sessionId,
       `document.querySelector('[data-testid="rich-editor-coverLetter"] [aria-label="Add or edit link"]')?.click()`,
     );
+    const mobileCoverLetterUrl =
+      "https://example.com/jobs/senior-frontend-platform-engineer/"
+      + "application-materials/cover-letter-review-and-interview-preparation";
+    await setControlValue(
+      client,
+      sessionId,
+      "input-rich-editor-link-coverLetter",
+      mobileCoverLetterUrl,
+    );
     const coverLetterLinkState = await evaluate(
       client,
       sessionId,
@@ -15291,6 +15300,7 @@ test("keeps compact editors usable on narrow mobile screens", async () => {
           panel: rect(panel),
           input: rect(input),
           apply: rect(apply),
+          inputValue: input.value,
           documentScrollWidth: document.documentElement.scrollWidth,
           viewportWidth: window.innerWidth,
         };
@@ -15307,6 +15317,11 @@ test("keeps compact editors usable on narrow mobile screens", async () => {
         coverLetterLinkState.input.right <= coverLetterLinkState.panel.right,
       `the mobile cover-letter link URL field should remain reachable: ${JSON.stringify(coverLetterLinkState)}`,
     );
+    assert.equal(
+      coverLetterLinkState.inputValue,
+      mobileCoverLetterUrl,
+      "the mobile cover-letter fixture should enter the long URL",
+    );
     assert.ok(
       coverLetterLinkState.apply.width > 0 &&
         coverLetterLinkState.apply.left >= coverLetterLinkState.panel.left &&
@@ -15316,14 +15331,7 @@ test("keeps compact editors usable on narrow mobile screens", async () => {
     assert.ok(
       coverLetterLinkState.documentScrollWidth <=
         coverLetterLinkState.viewportWidth,
-      "the mobile cover-letter link popover should not widen the document",
-    );
-    const mobileCoverLetterUrl = "https://example.com/mobile-cover-letter";
-    await setControlValue(
-      client,
-      sessionId,
-      "input-rich-editor-link-coverLetter",
-      mobileCoverLetterUrl,
+      "the mobile cover-letter link popover should not widen the document after entering a long URL",
     );
     await clickTestId(
       client,
@@ -15339,6 +15347,8 @@ test("keeps compact editors usable on narrow mobile screens", async () => {
         return {
           href: link?.getAttribute("href"),
           text: link?.textContent,
+          documentScrollWidth: document.documentElement.scrollWidth,
+          viewportWidth: window.innerWidth,
         };
       })()`,
     );
@@ -15347,6 +15357,11 @@ test("keeps compact editors usable on narrow mobile screens", async () => {
       coverLetterLinkAfterApply.text,
       "Existing saved cover-letter draft",
       "applying a mobile cover-letter link should preserve the selected content",
+    );
+    assert.ok(
+      coverLetterLinkAfterApply.documentScrollWidth <=
+        coverLetterLinkAfterApply.viewportWidth,
+      `applying a long mobile cover-letter link should not widen the document: ${JSON.stringify(coverLetterLinkAfterApply)}`,
     );
     await clickTestId(
       client,
