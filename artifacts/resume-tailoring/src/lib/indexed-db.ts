@@ -2300,6 +2300,15 @@ export function createLocalStore(options: LocalStoreOptions = {}): LocalStore {
       },
     );
 
+    const importedGenerationIds = new Set(
+      backup.generations.map((generation) => generation.id),
+    );
+    for (const generation of previousGenerations as Generation[]) {
+      if (!importedGenerationIds.has(generation.id)) {
+        clearRichDraftAutosaveMetadata(generation.id);
+      }
+    }
+
     const publishImportedRecords = <Record extends LibraryRecord>(
       recordType: LibraryRecordType,
       previous: Record[],

@@ -13113,6 +13113,177 @@ test("removes autosave metadata when saved generations are deleted", async () =>
   }
 });
 
+test("importing a workspace clears omitted autosave metadata in the same tab", async () => {
+  const appPort = await getFreePort();
+  const appProcess = spawn(
+    "pnpm",
+    ["--filter", "@workspace/resume-tailoring", "run", "dev"],
+    {
+      env: {
+        ...process.env,
+        BASE_PATH: "/",
+        PORT: String(appPort),
+        NODE_ENV: "test",
+      },
+      detached: true,
+      stdio: "ignore",
+    },
+  );
+  const browserProfile = await mkdtemp(
+    join(tmpdir(), "workspace-import-autosave-browser-"),
+  );
+  let browser;
+  let client;
+  let sessionId;
+
+  try {
+    const appUrl = `http://127.0.0.1:${appPort}/`;
+    await waitForHttp(appUrl);
+    ({ browser, client, sessionId } = await launchBrowser(
+      appUrl,
+      browserProfile,
+    ));
+
+    const seeded = await seedMalformedGenerationWorkspace(client, sessionId);
+    await reloadBrowserPage(client, sessionId);
+    const backup = await evaluate(
+      client,
+      sessionId,
+      `import("/src/lib/indexed-db.ts").then(({ exportWorkspaceBackup }) =>
+        exportWorkspaceBackup()
+      )`,
+    );
+    const importedGeneration = backup.generations.find(
+      ({ type }) => type === "coverLetter",
+    );
+    assert.ok(
+      importedGeneration,
+      "the backup must contain a generation to restore",
+    );
+
+    await evaluate(
+      client,
+      sessionId,
+      `(() => {
+        localStorage.setItem(
+          "draftline-rich-draft-last-saved",
+          ${JSON.stringify(
+            JSON.stringify({
+              [seeded.generationIds.resume]: "2026-09-15T10:00:00.000Z",
+              [seeded.generationIds.coverLetter]: "2026-09-15T10:01:00.000Z",
+            }),
+          )},
+        );
+        sessionStorage.setItem(
+          "draftline-rich-draft-save-failures",
+          ${JSON.stringify(
+            JSON.stringify({
+              [seeded.generationIds.resume]: "2026-09-15T10:02:00.000Z",
+              [seeded.generationIds.coverLetter]: "2026-09-15T10:03:00.000Z",
+            }),
+          )},
+        );
+        return true;
+      })()`,
+    );
+
+    const imported = {
+      ...backup,
+      generations: backup.generations.filter(
+        ({ id }) => id === importedGeneration.id,
+      ),
+    };
+    await clickTestId(client, sessionId, "link-settings");
+    await waitForTestId(client, sessionId, "input-import-workspace-backup");
+    await evaluate(
+      client,
+      sessionId,
+      `(() => {
+        const input = document.querySelector(
+          '[data-testid="input-import-workspace-backup"]',
+        );
+        if (!(input instanceof HTMLInputElement)) {
+          throw new Error("The workspace backup input was not mounted.");
+        }
+        const transfer = new DataTransfer();
+        transfer.items.add(
+          new File(
+            [${JSON.stringify(JSON.stringify(imported))}],
+            "draftline-workspace-backup.json",
+            { type: "application/json" },
+          ),
+        );
+        input.files = transfer.files;
+        input.dispatchEvent(new Event("change", { bubbles: true }));
+        return true;
+      })()`,
+    );
+    await waitForPageText(client, sessionId, "Workspace restored.");
+
+    const importedState = await evaluate(
+      client,
+      sessionId,
+      `import("/src/lib/indexed-db.ts").then(async ({
+        getRichDraftLastSavedAt,
+        getRichDraftSaveFailureAt,
+        createLocalStore,
+      }) => {
+        const generations = await createLocalStore().listGenerations();
+        return {
+          generations,
+          omittedLastSavedAt: getRichDraftLastSavedAt(${JSON.stringify(
+            seeded.generationIds.resume,
+          )}),
+          omittedFailureAt: getRichDraftSaveFailureAt(${JSON.stringify(
+            seeded.generationIds.resume,
+          )}),
+          restoredLastSavedAt: getRichDraftLastSavedAt(${JSON.stringify(
+            seeded.generationIds.coverLetter,
+          )}),
+          restoredFailureAt: getRichDraftSaveFailureAt(${JSON.stringify(
+            seeded.generationIds.coverLetter,
+          )}),
+        };
+      })`,
+    );
+
+    assert.equal(
+      importedState.generations.some(
+        ({ id }) => id === seeded.generationIds.resume,
+      ),
+      false,
+      "an omitted generation must stay deleted after import",
+    );
+    assert.deepEqual(
+      importedState.generations,
+      [importedGeneration],
+      "the imported generation record and metadata must be restored unchanged",
+    );
+    assert.equal(importedState.omittedLastSavedAt, undefined);
+    assert.equal(importedState.omittedFailureAt, undefined);
+    assert.equal(
+      importedState.restoredLastSavedAt,
+      "2026-09-15T10:01:00.000Z",
+      "importing must preserve autosave metadata for a restored generation",
+    );
+    assert.equal(
+      importedState.restoredFailureAt,
+      "2026-09-15T10:03:00.000Z",
+      "importing must preserve failure metadata for a restored generation",
+    );
+  } finally {
+    await client?.close();
+    await stopProcess(browser);
+    await stopProcess(appProcess);
+    await rm(browserProfile, {
+      recursive: true,
+      force: true,
+      maxRetries: 10,
+      retryDelay: 100,
+    });
+  }
+});
+
 test("keeps rich autosave times synchronized across open tabs", async () => {
   const appPort = await getFreePort();
   const appProcess = spawn(
