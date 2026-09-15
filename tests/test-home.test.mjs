@@ -14683,6 +14683,21 @@ test("keeps compact editors usable on narrow mobile screens", async () => {
           `<ol><li>Led cross-functional delivery</li><li>Measured the outcome</li></ol>`,
         ].join(""),
     ).join("");
+    const formattedCoverLetterHtml = [
+      "<h2>Application introduction</h2>",
+      "<p>Existing saved cover-letter draft</p>",
+      '<p>I am excited to bring <a href="https://cover-letter.example/portfolio">relevant experience</a> to this role.</p>',
+      "<ul><li>Built reliable product experiences</li><li>Improved delivery quality</li></ul>",
+      ...Array.from(
+        { length: 7 },
+        (_, index) =>
+          [
+            `<h2>Why this role ${index + 1}</h2>`,
+            `<p>I have led cross-functional work with measurable outcomes in section ${index + 1}.</p>`,
+            "<ol><li>Led platform delivery</li><li>Measured the outcome</li></ol>",
+          ].join(""),
+      ),
+    ].join("");
     await evaluate(
       client,
       sessionId,
@@ -14693,6 +14708,7 @@ test("keeps compact editors usable on narrow mobile screens", async () => {
         const store = createLocalStore();
         const resumeRichText = serializeRichDocument(${JSON.stringify(formattedResumeHtml)});
         const generatedRichText = serializeRichDocument(${JSON.stringify(formattedGeneratedResumeHtml)});
+        const coverLetterRichText = serializeRichDocument(${JSON.stringify(formattedCoverLetterHtml)});
         const resumeText = richDocumentToPlainText(resumeRichText);
         await store.updateResume(
           ${JSON.stringify(seeded.resumeId)},
@@ -14701,6 +14717,10 @@ test("keeps compact editors usable on narrow mobile screens", async () => {
         await store.updateGeneration(
           ${JSON.stringify(seeded.generationIds.resume)},
           { content: generatedRichText },
+        );
+        await store.updateGeneration(
+          ${JSON.stringify(seeded.generationIds.coverLetter)},
+          { content: coverLetterRichText },
         );
         await store.saveWorkspaceDraft({
           profileId: ${JSON.stringify(seeded.profileId)},
@@ -14713,6 +14733,7 @@ test("keeps compact editors usable on narrow mobile screens", async () => {
         return {
           resumeText,
           generatedText: richDocumentToPlainText(generatedRichText),
+          coverLetterText: richDocumentToPlainText(coverLetterRichText),
         };
       })`,
     );
@@ -14724,11 +14745,10 @@ test("keeps compact editors usable on narrow mobile screens", async () => {
       /Tailored achievement 1/,
       "formatted generated content should be restored before fullscreen changes",
     );
-    await waitForGeneratedValue(
-      client,
-      sessionId,
-      "coverLetter",
-      "Existing saved cover-letter draft",
+    assert.match(
+      await readGeneratedValue(client, sessionId, "coverLetter"),
+      /Application introduction/,
+      "formatted cover-letter content should be restored before fullscreen changes",
     );
 
     const compactSourceState = await evaluate(
@@ -15382,6 +15402,178 @@ test("keeps compact editors usable on narrow mobile screens", async () => {
       coverLetterLinkAfterApply.documentScrollWidth <=
         coverLetterLinkAfterApply.viewportWidth,
       `applying a long mobile cover-letter link should not widen the document: ${JSON.stringify(coverLetterLinkAfterApply)}`,
+    );
+    const compactCoverLetterState = await evaluate(
+      client,
+      sessionId,
+      `(() => {
+        const root = document.querySelector('[data-testid="rich-editor-coverLetter"]');
+        const scroll = root?.querySelector('[data-testid="rich-editor-coverLetter-scroll"]');
+        const editor = root?.querySelector('.ProseMirror');
+        if (
+          !(root instanceof HTMLElement) ||
+          !(scroll instanceof HTMLElement) ||
+          !(editor instanceof HTMLElement)
+        ) {
+          throw new Error("The mobile compact cover-letter editor was not mounted.");
+        }
+        return {
+          clientHeight: scroll.clientHeight,
+          scrollHeight: scroll.scrollHeight,
+          headingCount: editor.querySelectorAll(":scope > h2").length,
+          listCount: editor.querySelectorAll(":scope > ul, :scope > ol").length,
+          linkCount: editor.querySelectorAll("a").length,
+          documentScrollWidth: document.documentElement.scrollWidth,
+          viewportWidth: window.innerWidth,
+        };
+      })()`,
+    );
+    assert.ok(
+      compactCoverLetterState.scrollHeight > compactCoverLetterState.clientHeight,
+      `long cover-letter content should scroll inside the mobile compact editor: ${JSON.stringify(compactCoverLetterState)}`,
+    );
+    assert.ok(
+      compactCoverLetterState.headingCount > 0 &&
+        compactCoverLetterState.listCount > 0 &&
+        compactCoverLetterState.linkCount > 0,
+      `formatted cover-letter content should retain its rich structure before fullscreen changes: ${JSON.stringify(compactCoverLetterState)}`,
+    );
+    const coverLetterScrollBeforeFullscreen = await evaluate(
+      client,
+      sessionId,
+      `(() => {
+        const root = document.querySelector('[data-testid="rich-editor-coverLetter"]');
+        const scroll = root?.querySelector('[data-testid="rich-editor-coverLetter-scroll"]');
+        const editor = root?.querySelector('.ProseMirror');
+        if (
+          !(scroll instanceof HTMLElement) ||
+          !(editor instanceof HTMLElement)
+        ) {
+          throw new Error("The mobile cover-letter continuity controls were not mounted.");
+        }
+        scroll.scrollTop = Math.min(160, scroll.scrollHeight - scroll.clientHeight);
+        editor.focus();
+        return {
+          scrollTop: scroll.scrollTop,
+          focused: document.activeElement === editor,
+        };
+      })()`,
+    );
+    assert.equal(
+      coverLetterScrollBeforeFullscreen.focused,
+      true,
+      "the mobile cover-letter editor should accept focus before fullscreen changes",
+    );
+    await clickTestId(
+      client,
+      sessionId,
+      "button-toggle-fullscreen-rich-editor-coverLetter",
+    );
+    await evaluate(
+      client,
+      sessionId,
+      `new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)))`,
+    );
+    const fullscreenCoverLetterState = await evaluate(
+      client,
+      sessionId,
+      `(() => {
+        const root = document.querySelector('[data-testid="rich-editor-coverLetter"]');
+        const toggle = root?.querySelector('[data-testid="button-toggle-fullscreen-rich-editor-coverLetter"]');
+        const scroll = root?.querySelector('[data-testid="rich-editor-coverLetter-scroll"]');
+        const editor = root?.querySelector('.ProseMirror');
+        if (
+          !(root instanceof HTMLElement) ||
+          !(toggle instanceof HTMLButtonElement) ||
+          !(scroll instanceof HTMLElement) ||
+          !(editor instanceof HTMLElement)
+        ) {
+          throw new Error("The mobile fullscreen cover-letter editor was not mounted.");
+        }
+        return {
+          position: getComputedStyle(root).position,
+          exitLabel: toggle.getAttribute("aria-label"),
+          scrollTop: scroll.scrollTop,
+          maxScrollTop: Math.max(0, scroll.scrollHeight - scroll.clientHeight),
+          focused: document.activeElement === editor,
+          headingCount: editor.querySelectorAll(":scope > h2").length,
+          listCount: editor.querySelectorAll(":scope > ul, :scope > ol").length,
+          linkCount: editor.querySelectorAll("a").length,
+        };
+      })()`,
+    );
+    assert.equal(fullscreenCoverLetterState.position, "fixed");
+    assert.equal(
+      fullscreenCoverLetterState.exitLabel,
+      "Exit fullscreen editor",
+    );
+    assert.equal(
+      fullscreenCoverLetterState.scrollTop,
+      Math.min(
+        coverLetterScrollBeforeFullscreen.scrollTop,
+        fullscreenCoverLetterState.maxScrollTop,
+      ),
+      "fullscreen cover-letter editing should preserve the compact scroll position within the new bounds",
+    );
+    assert.equal(
+      fullscreenCoverLetterState.focused,
+      true,
+      "fullscreen cover-letter editing should restore focus to the editing surface",
+    );
+    assert.ok(
+      fullscreenCoverLetterState.headingCount > 0 &&
+        fullscreenCoverLetterState.listCount > 0 &&
+        fullscreenCoverLetterState.linkCount > 0,
+      `fullscreen cover-letter editing should retain headings, lists, and links: ${JSON.stringify(fullscreenCoverLetterState)}`,
+    );
+    await clickTestId(
+      client,
+      sessionId,
+      "button-toggle-fullscreen-rich-editor-coverLetter",
+    );
+    await evaluate(
+      client,
+      sessionId,
+      `new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)))`,
+    );
+    const compactCoverLetterAfterFullscreen = await evaluate(
+      client,
+      sessionId,
+      `(() => {
+        const root = document.querySelector('[data-testid="rich-editor-coverLetter"]');
+        const scroll = root?.querySelector('[data-testid="rich-editor-coverLetter-scroll"]');
+        const editor = root?.querySelector('.ProseMirror');
+        if (!(scroll instanceof HTMLElement) || !(editor instanceof HTMLElement)) {
+          throw new Error("The mobile compact cover-letter editor was not restored.");
+        }
+        return {
+          scrollTop: scroll.scrollTop,
+          maxScrollTop: Math.max(0, scroll.scrollHeight - scroll.clientHeight),
+          focused: document.activeElement === editor,
+          headingCount: editor.querySelectorAll(":scope > h2").length,
+          listCount: editor.querySelectorAll(":scope > ul, :scope > ol").length,
+          linkCount: editor.querySelectorAll("a").length,
+        };
+      })()`,
+    );
+    assert.equal(
+      compactCoverLetterAfterFullscreen.scrollTop,
+      Math.min(
+        fullscreenCoverLetterState.scrollTop,
+        compactCoverLetterAfterFullscreen.maxScrollTop,
+      ),
+      "compact cover-letter editing should restore the fullscreen scroll position within the compact bounds",
+    );
+    assert.equal(
+      compactCoverLetterAfterFullscreen.focused,
+      true,
+      "leaving fullscreen should restore focus to the cover-letter editing surface",
+    );
+    assert.ok(
+      compactCoverLetterAfterFullscreen.headingCount > 0 &&
+        compactCoverLetterAfterFullscreen.listCount > 0 &&
+        compactCoverLetterAfterFullscreen.linkCount > 0,
+      `leaving fullscreen should retain cover-letter headings, lists, and links: ${JSON.stringify(compactCoverLetterAfterFullscreen)}`,
     );
     await clickTestId(
       client,
