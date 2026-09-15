@@ -784,10 +784,12 @@ function Home() {
       retryRichDraftAutosaveMetadataCleanup();
     };
     window.addEventListener('focus', retryAutosaveCleanup);
+    window.addEventListener('pageshow', retryAutosaveCleanup);
     document.addEventListener('visibilitychange', retryAutosaveCleanup);
     retryAutosaveCleanup();
     return () => {
       window.removeEventListener('focus', retryAutosaveCleanup);
+      window.removeEventListener('pageshow', retryAutosaveCleanup);
       document.removeEventListener('visibilitychange', retryAutosaveCleanup);
     };
   }, []);

@@ -265,6 +265,7 @@ const RICH_DRAFT_LAST_SAVED_CHANNEL_NAME =
 const RICH_DRAFT_LAST_SAVED_SIGNAL_KEY =
   `${RICH_DRAFT_LAST_SAVED_CHANNEL_NAME}:signal`;
 const RICH_DRAFT_AUTOSAVE_CLEANUP_RETRY_DELAY_MS = 250;
+const RICH_DRAFT_AUTOSAVE_CLEANUP_MAX_AUTOMATED_RETRIES = 4;
 
 export interface PendingAtsRecovery {
   generationId: string;
@@ -727,11 +728,17 @@ const pendingRichDraftAutosaveCleanups = new Set<string>();
 let richDraftAutosaveCleanupRetryTimer:
   | ReturnType<typeof setTimeout>
   | undefined;
+let richDraftAutosaveCleanupRetryCount = 0;
 
 function clearRichDraftAutosaveCleanupRetryTimer(): void {
   if (richDraftAutosaveCleanupRetryTimer === undefined) return;
   clearTimeout(richDraftAutosaveCleanupRetryTimer);
   richDraftAutosaveCleanupRetryTimer = undefined;
+}
+
+function resetRichDraftAutosaveCleanupRetryState(): void {
+  richDraftAutosaveCleanupRetryCount = 0;
+  clearRichDraftAutosaveCleanupRetryTimer();
 }
 
 function attemptRichDraftAutosaveMetadataCleanup(generationId: string): boolean {
@@ -753,6 +760,7 @@ function attemptRichDraftAutosaveMetadataCleanup(generationId: string): boolean 
 }
 
 function retryPendingRichDraftAutosaveCleanups(): void {
+  clearRichDraftAutosaveCleanupRetryTimer();
   richDraftAutosaveCleanupRetryTimer = undefined;
   for (const generationId of pendingRichDraftAutosaveCleanups) {
     if (attemptRichDraftAutosaveMetadataCleanup(generationId)) {
@@ -760,7 +768,10 @@ function retryPendingRichDraftAutosaveCleanups(): void {
     }
   }
   if (pendingRichDraftAutosaveCleanups.size > 0) {
+    richDraftAutosaveCleanupRetryCount += 1;
     scheduleRichDraftAutosaveCleanupRetry();
+  } else {
+    resetRichDraftAutosaveCleanupRetryState();
   }
 }
 
@@ -772,9 +783,18 @@ function scheduleRichDraftAutosaveCleanupRetry(): void {
   ) {
     return;
   }
+  if (
+    richDraftAutosaveCleanupRetryCount >=
+    RICH_DRAFT_AUTOSAVE_CLEANUP_MAX_AUTOMATED_RETRIES
+  ) {
+    return;
+  }
+  const delay =
+    RICH_DRAFT_AUTOSAVE_CLEANUP_RETRY_DELAY_MS *
+    2 ** (richDraftAutosaveCleanupRetryCount - 1);
   richDraftAutosaveCleanupRetryTimer = setTimeout(
     retryPendingRichDraftAutosaveCleanups,
-    RICH_DRAFT_AUTOSAVE_CLEANUP_RETRY_DELAY_MS,
+    delay,
   );
 }
 
@@ -782,11 +802,12 @@ export function clearRichDraftAutosaveMetadata(generationId: string): void {
   if (attemptRichDraftAutosaveMetadataCleanup(generationId)) {
     pendingRichDraftAutosaveCleanups.delete(generationId);
     if (pendingRichDraftAutosaveCleanups.size === 0) {
-      clearRichDraftAutosaveCleanupRetryTimer();
+      resetRichDraftAutosaveCleanupRetryState();
     }
     return;
   }
   pendingRichDraftAutosaveCleanups.add(generationId);
+  richDraftAutosaveCleanupRetryCount += 1;
   scheduleRichDraftAutosaveCleanupRetry();
 }
 

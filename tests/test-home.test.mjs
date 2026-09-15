@@ -4612,6 +4612,7 @@ const storageRetryControllerDocumentScript = `(() => {
   const realRemoveItem = Storage.prototype.removeItem;
   window.__storageRetryTest = {
     mode: "success",
+    autosaveCleanupOperations: 0,
     writeAttempts: 0,
     openedWriteTransactions: 0,
     draftWriteCount: 0,
@@ -4631,6 +4632,7 @@ const storageRetryControllerDocumentScript = `(() => {
       (key === "draftline-rich-draft-last-saved" ||
         key === "draftline-rich-draft-save-failures")
     ) {
+      window.__storageRetryTest.autosaveCleanupOperations += 1;
       throw new DOMException("Autosave cleanup is temporarily blocked", "QuotaExceededError");
     }
     return realSetItem.call(this, key, value);
@@ -4641,6 +4643,7 @@ const storageRetryControllerDocumentScript = `(() => {
       (key === "draftline-rich-draft-last-saved" ||
         key === "draftline-rich-draft-save-failures")
     ) {
+      window.__storageRetryTest.autosaveCleanupOperations += 1;
       throw new DOMException("Autosave cleanup is temporarily blocked", "QuotaExceededError");
     }
     return realRemoveItem.call(this, key);
@@ -13136,7 +13139,57 @@ test("removes autosave metadata when saved generations are deleted", async () =>
           "2026-09-15T10:02:00.000Z",
           "a blocked cleanup should leave the failure marker until retry",
         );
+        const cleanupOperationsBeforePause = await evaluate(
+          client,
+          sessionId,
+          `window.__storageRetryTest.autosaveCleanupOperations`,
+        );
+        await evaluate(
+          client,
+          sessionId,
+          `new Promise((resolve) => setTimeout(resolve, 2_250))`,
+        );
+        const cleanupOperationsAfterPause = await evaluate(
+          client,
+          sessionId,
+          `window.__storageRetryTest.autosaveCleanupOperations`,
+        );
+        assert.ok(
+          cleanupOperationsAfterPause > cleanupOperationsBeforePause,
+          "a blocked cleanup should make bounded background retry attempts",
+        );
+        await evaluate(
+          client,
+          sessionId,
+          `new Promise((resolve) => setTimeout(resolve, 500))`,
+        );
+        assert.equal(
+          await evaluate(
+            client,
+            sessionId,
+            `window.__storageRetryTest.autosaveCleanupOperations`,
+          ),
+          cleanupOperationsAfterPause,
+          "persistent storage blocking should pause autosave cleanup retries",
+        );
         await releaseStorageRetry(client, sessionId);
+        await evaluate(
+          client,
+          sessionId,
+          `(() => {
+            window.dispatchEvent(new Event("focus"));
+            document.dispatchEvent(new Event("visibilitychange"));
+            window.dispatchEvent(new Event("pageshow"));
+            return true;
+          })()`,
+        );
+        await evaluate(
+          client,
+          sessionId,
+          `import("/src/lib/indexed-db.ts").then(({ retryRichDraftAutosaveMetadataCleanup }) => {
+            retryRichDraftAutosaveMetadataCleanup();
+          })`,
+        );
         await evaluate(
           client,
           sessionId,

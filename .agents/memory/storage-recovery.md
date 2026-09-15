@@ -15,6 +15,12 @@ For transient localStorage failures on reload-persistent UI preferences, keep a 
 
 **How to apply:** Use the durable localStorage key as the source of truth after a successful write, clear the fallback then, and give a pending session fallback precedence until it is successfully replayed.
 
+For browser metadata cleanup failures, bound background retries with increasing delays and pause after a small number of failures; keep lifecycle or explicit user retries able to attempt recovery immediately.
+
+**Why:** A storage policy that stays blocked can otherwise leave every open tab doing high-frequency work for its entire lifetime, while storage may become available later without a page reload.
+
+**How to apply:** Reset the retry budget after all pending metadata clears successfully, and let a successful manual retry cancel any pending timer.
+
 When testing cleanup of aggregate browser metadata, block both set and remove operations for the metadata key.
 
 **Why:** Removing one record usually rewrites the remaining map with `setItem`; blocking only `removeItem` does not simulate a failed cleanup while sibling metadata remains.
