@@ -95,6 +95,44 @@ function emptyDocx(): Uint8Array {
   return new Uint8Array([...local, ...central, ...end]);
 }
 
+const unusualRichLinkSource = serializeRichDocument(
+  '<p><a href="https://example.com/path&lt;angle&gt;">Angle target</a> <a href="https://example.com/path\\segment">Backslash target</a> <a href="https://example.com/path with spaces">Whitespace target</a></p>',
+);
+
+const unusualRichLinks = [
+  {
+    label: "Angle target",
+    href: "https://example.com/path<angle>",
+    serializedHref: "https://example.com/path&lt;angle&gt;",
+  },
+  {
+    label: "Backslash target",
+    href: "https://example.com/path\\segment",
+    serializedHref: "https://example.com/path\\segment",
+  },
+  {
+    label: "Whitespace target",
+    href: "https://example.com/path with spaces",
+    serializedHref: "https://example.com/path with spaces",
+  },
+] as const;
+
+function escapeRegExp(value: string): string {
+  return value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+}
+
+async function importExportedResume(
+  format: "pdf" | "docx",
+): Promise<Awaited<ReturnType<typeof importResumeFile>>> {
+  const exported = createExportFile("resume", format, unusualRichLinkSource);
+  return importResumeFile({
+    name: exported.filename,
+    type: exported.mimeType,
+    size: exported.blob.size,
+    arrayBuffer: () => exported.blob.arrayBuffer(),
+  });
+}
+
 test("imports and normalizes UTF-8 plain text without sending file bytes elsewhere", async () => {
   const imported = await importResumeFile(
     file(
@@ -207,6 +245,40 @@ test("imports editable DOCX with supported formatting, lists, and safe links", a
   assert.match(imported.richText ?? "", /<a href="https:\/\/example.com">/);
   assert.match(imported.richText ?? "", /<ul><li>Improved delivery<\/li><\/ul>/);
   assert.match(imported.richText ?? "", /<ol><li>Reduced incidents<\/li><\/ol>/);
+});
+
+test("preserves unusual approved link destinations through a DOCX round trip", async () => {
+  const imported = await importExportedResume("docx");
+
+  assert.equal(imported.format, "docx");
+  assert.match(imported.richText ?? "", /<p>Tailored Resume<\/p>/);
+  for (const link of unusualRichLinks) {
+    assert.match(
+      imported.richText ?? "",
+      new RegExp(
+        `<a href="${escapeRegExp(link.serializedHref)}">${link.label}<\\/a>`,
+      ),
+    );
+    assert.match(
+      imported.rawText,
+      new RegExp(`${link.label} \\(${escapeRegExp(link.href)}\\)`),
+    );
+  }
+});
+
+test("reports the documented PDF text-only limitation without rewriting unusual link destinations", async () => {
+  const imported = await importExportedResume("pdf");
+
+  assert.equal(imported.format, "pdf");
+  assert.equal(imported.richText, undefined);
+  assert.equal(
+    imported.rawText,
+    "Tailored Resume\nAngle target Backslash target Whitespace target",
+  );
+  for (const link of unusualRichLinks) {
+    assert.match(imported.rawText, new RegExp(link.label));
+    assert.doesNotMatch(imported.rawText, new RegExp(escapeRegExp(link.href)));
+  }
 });
 
 test("preserves custom paragraph styles that inherit from Word headings", async () => {
