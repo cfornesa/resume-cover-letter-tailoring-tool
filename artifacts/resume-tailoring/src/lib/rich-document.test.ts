@@ -84,11 +84,11 @@ describe('rich document conversion', () => {
 
   test('escapes Markdown punctuation in deeply nested items and continuations', () => {
     const stored = serializeRichDocument(
-      '<ul><li>Root<ul><li>Nested <strong>bold *marker*</strong> and [plain] _plain_ with <s>struck</s> and <a href="https://example.com">linked [label]</a><br>Continuation `code` and #hash<ul><li>Deep (value) !alert! +plus -dash 1. item<br><em>Deep _continuation_</em></li></ul></li></ul></li></ul>',
+      '<ul><li>Root<ul><li>Nested <strong>bold *marker*</strong> and [plain] _plain_ with <s>struck</s> and <a href="https://example.com/nested_(item)">linked [label]</a><br>Continuation `code` and #hash: <a href="https://example.com/continuation_(item)">read more</a><ul><li>Deep (value) !alert! +plus -dash 1. item<br><em>Deep _continuation_</em> <a href="https://example.com/deep_(item)">details</a></li></ul></li></ul></li></ul>',
     );
     assert.equal(
       richDocumentToMarkdown(stored),
-      '- Root\n  - Nested **bold \\*marker\\*** and \\[plain\\] \\_plain\\_ with ~~struck~~ and [linked \\[label\\]](https://example.com)\n    Continuation \\`code\\` and \\#hash\n    - Deep \\(value\\) \\!alert\\! \\+plus \\-dash 1\\. item\n      *Deep \\_continuation\\_*',
+      '- Root\n  - Nested **bold \\*marker\\*** and \\[plain\\] \\_plain\\_ with ~~struck~~ and [linked \\[label\\]](<https://example.com/nested_(item)>)\n    Continuation \\`code\\` and \\#hash\\: [read more](<https://example.com/continuation_(item)>)\n    - Deep \\(value\\) \\!alert\\! \\+plus \\-dash 1\\. item\n      *Deep \\_continuation\\_* [details](<https://example.com/deep_(item)>)',
     );
   });
 

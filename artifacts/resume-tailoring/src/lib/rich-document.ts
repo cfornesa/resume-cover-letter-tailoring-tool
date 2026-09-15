@@ -368,7 +368,12 @@ function richRunsToMarkdown(runs: RichTextRun[]): string {
         /[!"#$%&'()*+,\-./:;<=>?@[\\\]^_`{|}~]/g,
         '\\$&',
       );
-      if (run.href) text = `[${text}](${run.href})`;
+      if (run.href) {
+        const destination = /[\\()<>\s]/.test(run.href)
+          ? `<${run.href.replace(/[\\<>]/g, '\\$&')}>`
+          : run.href;
+        text = `[${text}](${destination})`;
+      }
       if (run.bold) text = `**${text}**`;
       if (run.italic) text = `*${text}*`;
       if (run.strike) text = `~~${text}~~`;
