@@ -38,3 +38,14 @@ empty-state persistence.
 **How to apply:** On a fresh page, wait for the restoring marker to be absent
 before seeding records; after reload, wait for restored values or a
 state-specific control before continuing.
+
+Rich-editor browser fixtures should wait for the restored generated value before
+opening the editor, then assert the editor's save state after reload. Waiting
+only for the open-editor button can race the generation baseline used to mount
+the editor.
+
+**Why:** Rich editor mounting depends on both the restored draft content and
+its generation baseline, which may settle in separate React renders.
+
+**How to apply:** After each reload in autosave coverage, wait for the expected
+resume or cover-letter generated value before opening the rich editor.

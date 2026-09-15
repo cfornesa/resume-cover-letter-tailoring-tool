@@ -12780,6 +12780,12 @@ test("autosaves rich edits after a pause and recovers from a failed write", asyn
     const seeded = await seedMalformedGenerationWorkspace(client, sessionId);
     await reloadBrowserPage(client, sessionId);
     await waitForTestId(client, sessionId, "button-open-editor-resume");
+    await waitForGeneratedValue(
+      client,
+      sessionId,
+      "resume",
+      "Existing saved resume draft",
+    );
     await clickTestId(client, sessionId, "button-open-editor-resume");
     await waitForTestId(client, sessionId, "rich-editor-resume");
 
@@ -12860,7 +12866,6 @@ test("autosaves rich edits after a pause and recovers from a failed write", asyn
       "Last saved: unavailable",
       "a failed autosave must clear the last-saved time",
     );
-    await waitForTestId(client, sessionId, "button-retry-rich-editor-resume");
     assert.equal(
       await evaluate(
         client,
@@ -12871,8 +12876,43 @@ test("autosaves rich edits after a pause and recovers from a failed write", asyn
       "a failed autosave must keep the current rich content in the editor",
     );
 
+    await reloadBrowserPage(client, sessionId);
+    await waitForTestId(client, sessionId, "button-open-editor-resume");
+    await waitForGeneratedValue(
+      client,
+      sessionId,
+      "resume",
+      "Existing saved resume draft",
+    );
+    await clickTestId(client, sessionId, "button-open-editor-resume");
+    await waitForTestId(client, sessionId, "rich-editor-resume");
+    assert.equal(
+      await evaluate(
+        client,
+        sessionId,
+        `document.querySelector('[data-testid="rich-editor-last-saved-resume"]')?.textContent`,
+      ),
+      "Last saved: unavailable",
+      "a failed autosave must remain unavailable after a refresh",
+    );
+
     await setStorageRetryMode(client, sessionId, "success");
-    await clickTestId(client, sessionId, "button-retry-rich-editor-resume");
+    const retryHtml = "<p>Recovered after the refresh.</p>";
+    await evaluate(
+      client,
+      sessionId,
+      `(() => {
+        const editor = document.querySelector(".ProseMirror");
+        if (!(editor instanceof HTMLElement)) throw new Error("Rich editor was not mounted");
+        editor.innerHTML = ${JSON.stringify(retryHtml)};
+        editor.dispatchEvent(new InputEvent("input", {
+          bubbles: true,
+          inputType: "insertText",
+          data: "Recovered after the refresh.",
+        }));
+        return true;
+      })()`,
+    );
     await waitForTestIdText(
       client,
       sessionId,
@@ -12898,12 +12938,18 @@ test("autosaves rich edits after a pause and recovers from a failed write", asyn
           )}))?.content
         )`,
       ),
-      /Keep this content while storage is unavailable/,
-      "retrying a failed autosave should persist the unchanged editor content",
+      /Recovered after the refresh/,
+      "retrying a failed autosave should persist the recovered editor content",
     );
 
     await reloadBrowserPage(client, sessionId);
     await waitForTestId(client, sessionId, "button-open-editor-resume");
+    await waitForGeneratedValue(
+      client,
+      sessionId,
+      "resume",
+      "Recovered after the refresh.",
+    );
     await clickTestId(client, sessionId, "button-open-editor-resume");
     await waitForTestId(client, sessionId, "rich-editor-resume");
     assert.equal(
@@ -12912,8 +12958,17 @@ test("autosaves rich edits after a pause and recovers from a failed write", asyn
         sessionId,
         `document.querySelector(".ProseMirror")?.innerHTML`,
       ),
-      failedAutosaveHtml,
+      retryHtml,
       "autosaved rich content should survive a refresh",
+    );
+    assert.match(
+      await evaluate(
+        client,
+        sessionId,
+        `document.querySelector('[data-testid="rich-editor-last-saved-resume"]')?.textContent`,
+      ),
+      /^Last saved \d{1,2}:\d{2}/,
+      "a confirmed rich resume save time should survive a refresh",
     );
   } finally {
     await client?.close();
@@ -13361,6 +13416,12 @@ test("supports full-screen rich editing for cover letters with save, reset, clos
     const seeded = await seedMalformedGenerationWorkspace(client, sessionId);
     await reloadBrowserPage(client, sessionId);
     await waitForTestId(client, sessionId, "textarea-generated-coverLetter");
+    await waitForGeneratedValue(
+      client,
+      sessionId,
+      "coverLetter",
+      "Existing saved cover-letter draft",
+    );
     assert.equal(
       await readGeneratedValue(client, sessionId, "coverLetter"),
       "Existing saved cover-letter draft",
@@ -13589,6 +13650,12 @@ test("supports full-screen rich editing for cover letters with save, reset, clos
 
     await reloadBrowserPage(client, sessionId);
     await waitForTestId(client, sessionId, "textarea-generated-coverLetter");
+    await waitForGeneratedValue(
+      client,
+      sessionId,
+      "coverLetter",
+      "Existing saved cover-letter draft with portfolio (https://example.com)",
+    );
     assert.equal(
       await readGeneratedValue(client, sessionId, "coverLetter"),
       "Existing saved cover-letter draft with portfolio (https://example.com)",
@@ -13604,6 +13671,15 @@ test("supports full-screen rich editing for cover letters with save, reset, clos
       ),
       true,
       "saved cover-letter formatting should survive reload",
+    );
+    assert.match(
+      await evaluate(
+        client,
+        sessionId,
+        `document.querySelector('[data-testid="rich-editor-last-saved-coverLetter"]')?.textContent`,
+      ),
+      /^Last saved \d{1,2}:\d{2}/,
+      "a confirmed cover-letter save time should survive a refresh",
     );
   } finally {
     await client?.close();

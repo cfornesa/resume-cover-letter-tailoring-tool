@@ -256,6 +256,10 @@ const localStorageErrorKinds = new Set<LocalStorageErrorKind>([
 
 export const PENDING_ATS_RECOVERY_STORAGE_KEY =
   "draftline-pending-ats-recovery";
+export const RICH_DRAFT_LAST_SAVED_STORAGE_KEY =
+  "draftline-rich-draft-last-saved";
+export const RICH_DRAFT_SAVE_FAILURE_STORAGE_KEY =
+  "draftline-rich-draft-save-failures";
 
 export interface PendingAtsRecovery {
   generationId: string;
@@ -362,6 +366,15 @@ function browserRecoveryStorage(): Storage | undefined {
   }
 }
 
+function browserPersistentStorage(): Storage | undefined {
+  if (typeof window === "undefined") return undefined;
+  try {
+    return window.localStorage;
+  } catch {
+    return browserRecoveryStorage();
+  }
+}
+
 /**
  * ATS provider responses can arrive after the generated record already exists,
  * leaving only the metadata write to recover. Keep that short-lived recovery
@@ -423,6 +436,113 @@ export function clearPendingAtsRecovery(): void {
   } catch {
     // A blocked cleanup must not prevent the in-memory recovery from clearing.
   }
+}
+
+function getRichDraftLastSavedTimes(): Record<string, string> {
+  const storage = browserPersistentStorage();
+  if (!storage) return {};
+  try {
+    const raw = storage.getItem(RICH_DRAFT_LAST_SAVED_STORAGE_KEY);
+    if (!raw) return {};
+    const parsed: unknown = JSON.parse(raw);
+    if (typeof parsed !== "object" || parsed === null) return {};
+    return Object.fromEntries(
+      Object.entries(parsed).filter(
+        ([generationId, lastSavedAt]) =>
+          RecordIdSchema.safeParse(generationId).success &&
+          TimestampSchema.safeParse(lastSavedAt).success,
+      ),
+    );
+  } catch {
+    return {};
+  }
+}
+
+function setRichDraftLastSavedTimes(times: Record<string, string>): boolean {
+  const storage = browserPersistentStorage();
+  if (!storage) return false;
+  try {
+    if (Object.keys(times).length === 0) {
+      storage.removeItem(RICH_DRAFT_LAST_SAVED_STORAGE_KEY);
+    } else {
+      storage.setItem(
+        RICH_DRAFT_LAST_SAVED_STORAGE_KEY,
+        JSON.stringify(times),
+      );
+    }
+    return true;
+  } catch {
+    // A blocked metadata write must not replace the actual save error.
+    return false;
+  }
+}
+
+export function getRichDraftLastSavedAt(
+  generationId: string,
+): string | undefined {
+  return getRichDraftLastSavedTimes()[generationId];
+}
+
+export function setRichDraftLastSavedAt(
+  generationId: string,
+  lastSavedAt: string,
+): boolean {
+  const times = getRichDraftLastSavedTimes();
+  times[generationId] = lastSavedAt;
+  return setRichDraftLastSavedTimes(times);
+}
+
+export function clearRichDraftLastSavedAt(generationId: string): void {
+  const times = getRichDraftLastSavedTimes();
+  delete times[generationId];
+  setRichDraftLastSavedTimes(times);
+}
+
+function getRichDraftSaveFailures(): Set<string> {
+  const storage = browserRecoveryStorage();
+  if (!storage) return new Set();
+  try {
+    const raw = storage.getItem(RICH_DRAFT_SAVE_FAILURE_STORAGE_KEY);
+    if (!raw) return new Set();
+    const parsed: unknown = JSON.parse(raw);
+    if (!Array.isArray(parsed)) return new Set();
+    return new Set(parsed.filter((id): id is string => typeof id === "string"));
+  } catch {
+    return new Set();
+  }
+}
+
+function setRichDraftSaveFailures(failures: Set<string>): void {
+  const storage = browserRecoveryStorage();
+  if (!storage) return;
+  try {
+    if (failures.size === 0) {
+      storage.removeItem(RICH_DRAFT_SAVE_FAILURE_STORAGE_KEY);
+    } else {
+      storage.setItem(
+        RICH_DRAFT_SAVE_FAILURE_STORAGE_KEY,
+        JSON.stringify([...failures]),
+      );
+    }
+  } catch {
+    // A blocked recovery write must not replace the actual save error.
+  }
+}
+
+export function hasRichDraftSaveFailure(generationId: string): boolean {
+  return getRichDraftSaveFailures().has(generationId);
+}
+
+export function markRichDraftSaveFailure(generationId: string): void {
+  const failures = getRichDraftSaveFailures();
+  failures.add(generationId);
+  setRichDraftSaveFailures(failures);
+}
+
+export function clearRichDraftSaveFailure(generationId: string): void {
+  const failures = getRichDraftSaveFailures();
+  failures.delete(generationId);
+  setRichDraftSaveFailures(failures);
 }
 
 export interface LocalStoreOptions {

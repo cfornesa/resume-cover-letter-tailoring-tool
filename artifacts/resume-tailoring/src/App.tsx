@@ -49,9 +49,13 @@ import {
   createJobDescription,
   createGeneration,
   clearPendingAtsRecovery,
+  clearRichDraftLastSavedAt,
+  clearRichDraftSaveFailure,
   deleteJobDescription,
   deleteResume,
   getGeneration,
+  getRichDraftLastSavedAt,
+  hasRichDraftSaveFailure,
   getJobDescription,
   getPendingAtsRecovery,
   getResume,
@@ -63,7 +67,9 @@ import {
   listGenerations,
   listProfiles,
   listResumes,
+  markRichDraftSaveFailure,
   saveWorkspaceDraft,
+  setRichDraftLastSavedAt,
   subscribeToLibrary,
   subscribeToWorkspaceDraft,
   updateJobDescription as updateStoredJobDescription,
@@ -668,6 +674,25 @@ function Home() {
           delete generationEditedRef.current[type];
         }
       }
+      const restoredGenerationIds = new Set(
+        snapshot.generations.map((generation) => generation.id),
+      );
+      setGenerationLastSavedAt(
+        Object.fromEntries(
+          snapshot.generations
+            .filter(
+              (generation) =>
+                restoredGenerationIds.has(generation.id) &&
+                !hasRichDraftSaveFailure(generation.id),
+            )
+            .flatMap((generation) => {
+              const lastSavedAt = getRichDraftLastSavedAt(generation.id);
+              return lastSavedAt
+                ? [[generation.id, lastSavedAt] as const]
+                : [];
+            }),
+        ),
+      );
       setGeneratedDrafts({
         ...(restoredResume ? { resume: restoredResume.content } : {}),
         ...(restoredCoverLetter
@@ -1996,18 +2021,29 @@ function Home() {
       generationBaselineRef.current[type] ?? generationRecord(type);
     const content = (contentOverride ?? generatedDrafts[type])?.trim();
     if (!record || !content) return false;
+    let savedGeneration: Generation | undefined;
     const retry: StorageRecoveryAction = {
       category: 'generation',
       label: `Retry save ${type === 'resume' ? 'resume' : 'cover letter'} edits`,
       retry: async () => {
-        const saved = await updateGeneration(
-          record.id,
-          {
-            content,
-            atsReport: record.content === content ? record.atsReport : undefined,
-          },
-          { expectedRecord: record },
-        );
+        if (!savedGeneration) clearRichDraftLastSavedAt(record.id);
+        const saved =
+          savedGeneration ??
+          (await updateGeneration(
+            record.id,
+            {
+              content,
+              atsReport:
+                record.content === content ? record.atsReport : undefined,
+            },
+            { expectedRecord: record },
+          ));
+        savedGeneration = saved;
+        const lastSavedAt = new Date().toISOString();
+        if (!setRichDraftLastSavedAt(saved.id, lastSavedAt)) {
+          throw new LocalStorageError('temporary');
+        }
+        clearRichDraftSaveFailure(saved.id);
         generationBaselineRef.current[type] = saved;
         generationEditedRef.current[type] = false;
         setGenerations((current) =>
@@ -2015,7 +2051,7 @@ function Home() {
         );
         setGenerationLastSavedAt((current) => ({
           ...current,
-          [saved.id]: new Date().toISOString(),
+          [saved.id]: lastSavedAt,
         }));
         setGeneratedDrafts((current) => ({
           ...current,
@@ -2032,6 +2068,7 @@ function Home() {
       await retry.retry();
       return true;
     } catch (caught) {
+      markRichDraftSaveFailure(record.id);
       setGenerationLastSavedAt((current) => {
         if (!(record.id in current)) return current;
         const next = { ...current };
@@ -3409,6 +3446,8 @@ function Home() {
                   onUseNewer={() => {
                     const record = generationRecord(richEditorType);
                     if (record) {
+                      clearRichDraftLastSavedAt(record.id);
+                      clearRichDraftSaveFailure(record.id);
                       setGenerationLastSavedAt((current) => {
                         if (!(record.id in current)) return current;
                         const next = { ...current };
