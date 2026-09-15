@@ -72,6 +72,16 @@ describe('rich document conversion', () => {
     );
   });
 
+  test('keeps rich formatting readable through three levels of mixed Markdown lists', () => {
+    const stored = serializeRichDocument(
+      '<ul><li>Level one <strong>bullet</strong><ol start="3"><li>Level two <a href="https://example.com/two">link</a> with <em>emphasis</em><br>Level two continuation<ul><li>Level three <strong>marker</strong> with <a href="https://example.com/three">link</a><br><em>Level three continuation</em></li><li>Another level three</li></ul></li><li>Another level two</li></ol></li></ul>',
+    );
+    assert.equal(
+      richDocumentToMarkdown(stored),
+      '- Level one **bullet**\n  3. Level two [link](https://example.com/two) with *emphasis*\n     Level two continuation\n    - Level three **marker** with [link](https://example.com/three)\n      *Level three continuation*\n    - Another level three\n  4. Another level two',
+    );
+  });
+
   test('preserves custom ordered-list numbering in Markdown exports', () => {
     const stored = serializeRichDocument(
       '<ol start="4"><li>Fourth step</li><li>Fifth step</li></ol>',
