@@ -33,6 +33,16 @@ describe('rich document conversion', () => {
     );
   });
 
+  test('hydrates hard-broken saved lines as separate paragraphs for list input', () => {
+    const stored = serializeRichDocument(
+      '<p>First resume line<br>Second resume line<br>Third resume line</p>',
+    );
+    assert.equal(
+      richDocumentToEditorHtml(stored, { splitParagraphBreaks: true }),
+      '<p>First resume line</p><p>Second resume line</p><p>Third resume line</p>',
+    );
+  });
+
   test('converts formatted content to ATS-safe visible text', () => {
     const stored = serializeRichDocument(
       '<h2>Experience</h2><p><strong>Built</strong> products<br>with <a href="https://example.com">measurable results</a>.</p><ul><li>Improved reliability</li></ul>',

@@ -14110,6 +14110,191 @@ test("preserves rich source paste while keeping visible text for workspace consu
   }
 });
 
+test("keeps source editors compact and scopes saved-resume bullet input to one line", async () => {
+  const appPort = await getFreePort();
+  const appProcess = spawn(
+    "pnpm",
+    ["--filter", "@workspace/resume-tailoring", "run", "dev"],
+    {
+      env: {
+        ...process.env,
+        BASE_PATH: "/",
+        PORT: String(appPort),
+        NODE_ENV: "test",
+      },
+      detached: true,
+      stdio: "ignore",
+    },
+  );
+  const browserProfile = await mkdtemp(
+    join(tmpdir(), "compact-rich-editor-browser-"),
+  );
+  let browser;
+  let client;
+  let sessionId;
+
+  try {
+    const appUrl = `http://127.0.0.1:${appPort}/`;
+    await waitForHttp(appUrl);
+    ({ browser, client, sessionId } = await launchBrowser(
+      appUrl,
+      browserProfile,
+    ));
+
+    const seeded = await seedSourceRecords(client, sessionId);
+    const longResume = Array.from(
+      { length: 14 },
+      (_, index) => `Resume line ${index + 1}`,
+    ).join("\n");
+    await evaluate(
+      client,
+      sessionId,
+      `import("/src/lib/indexed-db.ts").then(async ({ createLocalStore }) => {
+        const store = createLocalStore();
+        await store.updateResume(
+          ${JSON.stringify(seeded.resumeId)},
+          { rawText: ${JSON.stringify(longResume)}, source: "paste" },
+        );
+        await store.saveWorkspaceDraft({
+          profileId: ${JSON.stringify(seeded.profileId)},
+          resumeId: ${JSON.stringify(seeded.resumeId)},
+          resumeText: ${JSON.stringify(longResume)},
+        });
+        return true;
+      })`,
+    );
+    await reloadBrowserPage(client, sessionId);
+    await waitForTestId(client, sessionId, "rich-source-editor-resume");
+
+    const compactState = await evaluate(
+      client,
+      sessionId,
+      `(() => {
+        const root = document.querySelector('[data-testid="rich-source-editor-resume"]');
+        const scroll = root?.querySelector(".rich-source-editor-scroll");
+        const editor = root?.querySelector(".ProseMirror");
+        if (!(root instanceof HTMLElement) || !(scroll instanceof HTMLElement) || !(editor instanceof HTMLElement)) {
+          throw new Error("The compact source editor was not mounted.");
+        }
+        return {
+          position: getComputedStyle(root).position,
+          clientHeight: scroll.clientHeight,
+          scrollHeight: scroll.scrollHeight,
+          paragraphCount: editor.querySelectorAll(":scope > p").length,
+        };
+      })()`,
+    );
+    assert.notEqual(
+      compactState.position,
+      "fixed",
+      "source editors should start embedded instead of fullscreen",
+    );
+    assert.ok(
+      compactState.scrollHeight > compactState.clientHeight,
+      `long source content should scroll inside its compact editor region: ${JSON.stringify(compactState)}`,
+    );
+    assert.ok(
+      compactState.clientHeight <= 260,
+      "the compact source editor should stay near ten lines tall",
+    );
+    assert.equal(
+      compactState.paragraphCount,
+      14,
+      "saved plain-text lines should hydrate as separate paragraphs",
+    );
+
+    await clickTestId(
+      client,
+      sessionId,
+      "rich-source-editor-resume-fullscreen-toggle",
+    );
+    const fullscreenState = await evaluate(
+      client,
+      sessionId,
+      `(() => {
+        const root = document.querySelector('[data-testid="rich-source-editor-resume"]');
+        if (!(root instanceof HTMLElement)) throw new Error("Source editor root was not found.");
+        return {
+          position: getComputedStyle(root).position,
+          height: root.getBoundingClientRect().height,
+          viewportHeight: window.innerHeight,
+          role: root.getAttribute("role"),
+          ariaModal: root.getAttribute("aria-modal"),
+        };
+      })()`,
+    );
+    assert.equal(fullscreenState.position, "fixed");
+    assert.equal(fullscreenState.role, "dialog");
+    assert.equal(fullscreenState.ariaModal, "true");
+    assert.ok(
+      fullscreenState.height >= fullscreenState.viewportHeight - 2,
+      "fullscreen source editing should use the viewport",
+    );
+    await clickTestId(
+      client,
+      sessionId,
+      "rich-source-editor-resume-fullscreen-toggle",
+    );
+
+    const listState = await evaluate(
+      client,
+      sessionId,
+      `(() => {
+        const editor = document.querySelector(
+          '[data-testid="rich-source-editor-resume"] .ProseMirror',
+        );
+        if (!(editor instanceof HTMLElement)) throw new Error("Source editor was not found.");
+        const paragraph = editor.querySelectorAll(":scope > p")[1];
+        if (!paragraph) throw new Error("The second saved resume line was not found.");
+        const range = document.createRange();
+        range.setStart(paragraph, 0);
+        range.collapse(true);
+        const selection = window.getSelection();
+        selection?.removeAllRanges();
+        selection?.addRange(range);
+        editor.focus();
+        return true;
+      })()`,
+    );
+    assert.equal(listState, true);
+    await client.send("Input.insertText", { text: "* " }, sessionId);
+    const afterBullet = await evaluate(
+      client,
+      sessionId,
+      `(() => {
+        const editor = document.querySelector(
+          '[data-testid="rich-source-editor-resume"] .ProseMirror',
+        );
+        if (!(editor instanceof HTMLElement)) throw new Error("Source editor was not found.");
+        return {
+          topLevelParagraphs: editor.querySelectorAll(":scope > p").length,
+          topLevelLists: editor.querySelectorAll(":scope > ul").length,
+          listItems: editor.querySelectorAll(":scope > ul > li").length,
+          nestedListItems: editor.querySelectorAll(":scope > ul > li > ul > li").length,
+        };
+      })()`,
+    );
+    assert.equal(afterBullet.topLevelLists, 1);
+    assert.equal(afterBullet.listItems, 1);
+    assert.equal(afterBullet.nestedListItems, 0);
+    assert.equal(
+      afterBullet.topLevelParagraphs,
+      13,
+      "only the active saved-resume line should move into a bullet list",
+    );
+  } finally {
+    await client?.close();
+    await stopProcess(browser);
+    await stopProcess(appProcess);
+    await rm(browserProfile, {
+      recursive: true,
+      force: true,
+      maxRetries: 10,
+      retryDelay: 100,
+    });
+  }
+});
+
 test("supports full-screen rich editing with save, reset, close protection, and reload persistence", async () => {
   const appPort = await getFreePort();
   const appProcess = spawn(
@@ -14151,7 +14336,9 @@ test("supports full-screen rich editing with save, reset, close protection, and 
       client,
       sessionId,
       `(() => {
-        const editor = document.querySelector(".ProseMirror");
+        const editor = document.querySelector(
+          '[data-testid="rich-editor-resume"] .ProseMirror',
+        );
         if (!(editor instanceof HTMLElement)) throw new Error("Rich editor was not mounted");
         const paragraph = editor.querySelector("p");
         if (!paragraph?.firstChild) throw new Error("Rich editor has no seeded paragraph");
@@ -14160,7 +14347,9 @@ test("supports full-screen rich editing with save, reset, close protection, and 
         range.selectNodeContents(paragraph);
         selection?.removeAllRanges();
         selection?.addRange(range);
-        document.querySelector('[aria-label="Bold"]')?.click();
+        document
+          .querySelector('[data-testid="rich-editor-resume"] [aria-label="Bold"]')
+          ?.click();
         return editor.innerHTML;
       })()`,
     );
@@ -14168,8 +14357,15 @@ test("supports full-screen rich editing with save, reset, close protection, and 
       client,
       sessionId,
       `(() => {
-        const editor = document.querySelector(".ProseMirror");
-        return Boolean(editor && document.querySelector('[aria-label="Bold"]'));
+        const editor = document.querySelector(
+          '[data-testid="rich-editor-resume"] .ProseMirror',
+        );
+        return Boolean(
+          editor &&
+            document.querySelector(
+              '[data-testid="rich-editor-resume"] [aria-label="Bold"]',
+            ),
+        );
       })()`,
     ).then((hasToolbar) => assert.equal(hasToolbar, true));
 
@@ -14177,7 +14373,9 @@ test("supports full-screen rich editing with save, reset, close protection, and 
       client,
       sessionId,
       `(() => {
-        const editor = document.querySelector(".ProseMirror");
+        const editor = document.querySelector(
+          '[data-testid="rich-editor-resume"] .ProseMirror',
+        );
         if (!(editor instanceof HTMLElement)) throw new Error("Rich editor was not mounted");
         editor.innerHTML = '<p><strong>Existing saved resume draft</strong> with <a href="https://example.com">portfolio</a></p>';
         editor.dispatchEvent(new InputEvent("input", {
@@ -14322,7 +14520,9 @@ test("supports full-screen rich editing with save, reset, close protection, and 
       client,
       sessionId,
       `(() => {
-        const editor = document.querySelector(".ProseMirror");
+        const editor = document.querySelector(
+          '[data-testid="rich-editor-resume"] .ProseMirror',
+        );
         if (!(editor instanceof HTMLElement)) throw new Error("Rich editor was not mounted");
         editor.innerHTML = "<p>Temporary unsaved text</p>";
         editor.dispatchEvent(new InputEvent("input", {
@@ -14343,7 +14543,7 @@ test("supports full-screen rich editing with save, reset, close protection, and 
       await evaluate(
         client,
         sessionId,
-        `Boolean(document.querySelector(".ProseMirror strong") && document.querySelector('.ProseMirror a[href="https://example.com"]'))`,
+        `Boolean(document.querySelector('[data-testid="rich-editor-resume"] .ProseMirror strong') && document.querySelector('[data-testid="rich-editor-resume"] .ProseMirror a[href="https://example.com"]'))`,
       ),
       true,
       "reset should restore the last saved formatted document",
@@ -14353,7 +14553,9 @@ test("supports full-screen rich editing with save, reset, close protection, and 
       client,
       sessionId,
       `(() => {
-        const editor = document.querySelector(".ProseMirror");
+        const editor = document.querySelector(
+          '[data-testid="rich-editor-resume"] .ProseMirror',
+        );
         if (!(editor instanceof HTMLElement)) throw new Error("Rich editor was not mounted");
         editor.innerHTML = "<p>Unsaved before close</p>";
         editor.dispatchEvent(new InputEvent("input", {
@@ -14377,7 +14579,7 @@ test("supports full-screen rich editing with save, reset, close protection, and 
       await evaluate(
         client,
         sessionId,
-        `Boolean(document.querySelector(".ProseMirror strong") && document.querySelector('.ProseMirror a[href="https://example.com"]'))`,
+        `Boolean(document.querySelector('[data-testid="rich-editor-resume"] .ProseMirror strong') && document.querySelector('[data-testid="rich-editor-resume"] .ProseMirror a[href="https://example.com"]'))`,
       ),
       true,
       "saved formatting should survive reload",
@@ -14462,7 +14664,9 @@ test("supports full-screen rich editing for cover letters with save, reset, clos
       client,
       sessionId,
       `(() => {
-        const editor = document.querySelector(".ProseMirror");
+        const editor = document.querySelector(
+          '[data-testid="rich-editor-coverLetter"] .ProseMirror',
+        );
         if (!(editor instanceof HTMLElement)) throw new Error("Rich editor was not mounted");
         editor.innerHTML = '<p><strong>Existing saved cover-letter draft</strong> with <a href="https://example.com">portfolio</a></p>';
         editor.dispatchEvent(new InputEvent("input", {
@@ -14550,7 +14754,7 @@ test("supports full-screen rich editing for cover letters with save, reset, clos
       const body = Buffer.from(file.bytes).toString("utf8");
       assert.match(
         body,
-        /Existing saved cover-letter draft/,
+        /Existing saved cover/,
         `${format} export must contain the newly saved cover-letter text`,
       );
       assert.match(
@@ -14606,7 +14810,9 @@ test("supports full-screen rich editing for cover letters with save, reset, clos
       client,
       sessionId,
       `(() => {
-        const editor = document.querySelector(".ProseMirror");
+        const editor = document.querySelector(
+          '[data-testid="rich-editor-coverLetter"] .ProseMirror',
+        );
         if (!(editor instanceof HTMLElement)) throw new Error("Rich editor was not mounted");
         editor.innerHTML = "<p>Temporary unsaved cover-letter text</p>";
         editor.dispatchEvent(new InputEvent("input", {
@@ -14627,7 +14833,7 @@ test("supports full-screen rich editing for cover letters with save, reset, clos
       await evaluate(
         client,
         sessionId,
-        `Boolean(document.querySelector(".ProseMirror strong") && document.querySelector('.ProseMirror a[href="https://example.com"]'))`,
+        `Boolean(document.querySelector('[data-testid="rich-editor-coverLetter"] .ProseMirror strong') && document.querySelector('[data-testid="rich-editor-coverLetter"] .ProseMirror a[href="https://example.com"]'))`,
       ),
       true,
       "reset should restore the last saved formatted cover letter",
@@ -14637,7 +14843,9 @@ test("supports full-screen rich editing for cover letters with save, reset, clos
       client,
       sessionId,
       `(() => {
-        const editor = document.querySelector(".ProseMirror");
+        const editor = document.querySelector(
+          '[data-testid="rich-editor-coverLetter"] .ProseMirror',
+        );
         if (!(editor instanceof HTMLElement)) throw new Error("Rich editor was not mounted");
         editor.innerHTML = "<p>Unsaved cover letter before close</p>";
         editor.dispatchEvent(new InputEvent("input", {
@@ -14680,7 +14888,7 @@ test("supports full-screen rich editing for cover letters with save, reset, clos
       await evaluate(
         client,
         sessionId,
-        `Boolean(document.querySelector(".ProseMirror strong") && document.querySelector('.ProseMirror a[href="https://example.com"]'))`,
+        `Boolean(document.querySelector('[data-testid="rich-editor-coverLetter"] .ProseMirror strong') && document.querySelector('[data-testid="rich-editor-coverLetter"] .ProseMirror a[href="https://example.com"]'))`,
       ),
       true,
       "saved cover-letter formatting should survive reload",

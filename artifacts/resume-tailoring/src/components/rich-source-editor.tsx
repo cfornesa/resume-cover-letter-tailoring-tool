@@ -4,10 +4,12 @@ import StarterKit from '@tiptap/starter-kit';
 import Link from '@tiptap/extension-link';
 import {
   Bold,
+  Maximize2,
   Italic,
   Link2,
   List,
   ListOrdered,
+  Minimize2,
   Quote,
   Strikethrough,
 } from 'lucide-react';
@@ -181,7 +183,14 @@ export function RichSourceEditor({
   testId,
   onChange,
 }: RichSourceEditorProps) {
-  const initialHtml = useMemo(() => richDocumentToEditorHtml(content), [content]);
+  const [isFullscreen, setIsFullscreen] = useState(false);
+  const initialHtml = useMemo(
+    () =>
+      richDocumentToEditorHtml(content, {
+        splitParagraphBreaks: true,
+      }),
+    [content],
+  );
   const lastAppliedContentRef = useRef(content);
   const editor = useEditor({
     extensions: [
@@ -209,7 +218,7 @@ export function RichSourceEditor({
     },
     editorProps: {
       attributes: {
-        class: 'tiptap rich-editor-content min-h-36',
+        class: 'tiptap rich-editor-content rich-source-editor-content',
         'aria-label': label,
       },
     },
@@ -217,22 +226,72 @@ export function RichSourceEditor({
 
   useEffect(() => {
     if (!editor || content === lastAppliedContentRef.current) return;
-    const nextHtml = richDocumentToEditorHtml(content);
+    const nextHtml = richDocumentToEditorHtml(content, {
+      splitParagraphBreaks: true,
+    });
     editor.commands.setContent(nextHtml, { emitUpdate: false });
     lastAppliedContentRef.current = content;
   }, [content, editor]);
+
+  useEffect(() => {
+    if (!isFullscreen) return;
+    const previousOverflow = document.body.style.overflow;
+    document.body.style.overflow = 'hidden';
+    return () => {
+      document.body.style.overflow = previousOverflow;
+    };
+  }, [isFullscreen]);
 
   if (!editor) return null;
   return (
     <div
       data-testid={testId}
-      className="overflow-hidden rounded-xl border border-dashed border-primary/25 bg-background/65"
+      role={isFullscreen ? 'dialog' : undefined}
+      aria-modal={isFullscreen ? true : undefined}
+      aria-label={isFullscreen ? `${label} rich editor` : undefined}
+      className={
+        isFullscreen
+          ? 'fixed inset-0 z-[70] flex h-[100dvh] w-screen flex-col bg-background text-foreground'
+          : 'overflow-hidden rounded-xl border border-dashed border-primary/25 bg-background/65'
+      }
     >
-      <div className="border-b border-border/70 px-3 py-2">
+      <div className="flex shrink-0 flex-wrap items-center justify-between gap-2 border-b border-border/70 px-3 py-2">
         <SourceToolbar editor={editor} />
+        <button
+          type="button"
+          onClick={() => setIsFullscreen((current) => !current)}
+          aria-expanded={isFullscreen}
+          aria-label={isFullscreen ? 'Exit fullscreen editor' : 'Expand editor to fullscreen'}
+          data-testid={`${testId}-fullscreen-toggle`}
+          className="inline-flex h-8 items-center gap-1.5 rounded-md border border-border bg-background px-2.5 text-xs font-bold text-foreground transition hover:bg-secondary"
+        >
+          {isFullscreen ? (
+            <Minimize2 className="h-3.5 w-3.5" />
+          ) : (
+            <Maximize2 className="h-3.5 w-3.5" />
+          )}
+          <span className="hidden sm:inline">
+            {isFullscreen ? 'Exit fullscreen' : 'Fullscreen'}
+          </span>
+        </button>
       </div>
-      <EditorContent editor={editor} className="min-h-36 p-4 text-sm leading-6" />
-      <p className="border-t border-border/60 px-4 py-2 text-[11px] leading-5 text-muted-foreground">
+      <div
+        className={
+          isFullscreen
+            ? 'min-h-0 flex-1 overflow-y-auto bg-muted/30 px-4 py-5 sm:px-10 sm:py-8'
+            : 'rich-source-editor-scroll'
+        }
+      >
+        <EditorContent
+          editor={editor}
+          className={
+            isFullscreen
+              ? 'mx-auto min-h-full max-w-4xl rounded-xl border border-border bg-card p-5 text-sm leading-6 shadow-sm sm:p-10'
+              : 'p-4 text-sm leading-6'
+          }
+        />
+      </div>
+      <p className="shrink-0 border-t border-border/60 px-4 py-2 text-[11px] leading-5 text-muted-foreground">
         Paste rich text from a document, or type plain text. Links are limited to HTTP(S) and email addresses.
       </p>
     </div>

@@ -9,6 +9,8 @@ import {
   Link2,
   List,
   ListOrdered,
+  Maximize2,
+  Minimize2,
   Quote,
   Redo2,
   RotateCcw,
@@ -205,10 +207,17 @@ export function RichDraftEditor({
   onUseNewer,
   onClose,
 }: RichDraftEditorProps) {
-  const initialHtml = useMemo(() => richDocumentToEditorHtml(content), [content]);
+  const initialHtml = useMemo(
+    () =>
+      richDocumentToEditorHtml(content, {
+        splitParagraphBreaks: true,
+      }),
+    [content],
+  );
   const [savedHtml, setSavedHtml] = useState(initialHtml);
   const [currentHtml, setCurrentHtml] = useState(initialHtml);
   const [closePromptOpen, setClosePromptOpen] = useState(false);
+  const [isFullscreen, setIsFullscreen] = useState(false);
   const [saveStatus, setSaveStatus] = useState<SaveStatus>('saved');
   const [lastSavedAt, setLastSavedAt] = useState(initialLastSavedAt);
   const currentHtmlRef = useRef(initialHtml);
@@ -426,7 +435,9 @@ export function RichDraftEditor({
 
   const useNewerVersion = () => {
     if (!conflict) return;
-    const newerHtml = richDocumentToEditorHtml(conflict.content);
+    const newerHtml = richDocumentToEditorHtml(conflict.content, {
+      splitParagraphBreaks: true,
+    });
     if (saveTimerRef.current !== null) {
       window.clearTimeout(saveTimerRef.current);
       saveTimerRef.current = null;
@@ -474,9 +485,23 @@ export function RichDraftEditor({
 
   return (
     <div
-      className="fixed inset-0 z-[70] flex h-[100dvh] w-screen flex-col bg-background text-foreground"
+      className={
+        isFullscreen
+          ? 'fixed inset-0 z-[70] flex h-[100dvh] w-screen flex-col bg-background text-foreground'
+          : 'fixed inset-0 z-[70] flex h-[100dvh] w-screen items-center justify-center bg-foreground/35 p-4 text-foreground backdrop-blur-sm sm:p-8'
+      }
       data-testid={`rich-editor-${type}`}
     >
+      <section
+        role="dialog"
+        aria-modal="true"
+        aria-label={`${title} rich editor`}
+        className={
+          isFullscreen
+            ? 'relative flex h-full w-full flex-col bg-background'
+            : 'relative flex max-h-[calc(100dvh-2rem)] w-full max-w-6xl flex-col overflow-hidden rounded-2xl border border-border bg-background shadow-2xl'
+        }
+      >
       <header className="flex shrink-0 flex-wrap items-center justify-between gap-x-4 gap-y-2 border-b border-border bg-card px-4 py-3 sm:px-7">
         <div className="min-w-0 flex-1">
           <p className="label-caps">Rich editor</p>
@@ -503,6 +528,24 @@ export function RichDraftEditor({
           >
             {formattedLastSavedAt}
           </span>
+          <button
+            type="button"
+            onClick={() => setIsFullscreen((current) => !current)}
+            aria-expanded={isFullscreen}
+            aria-label={isFullscreen ? 'Exit fullscreen editor' : 'Expand editor to fullscreen'}
+            title={isFullscreen ? 'Exit fullscreen editor' : 'Expand editor to fullscreen'}
+            data-testid={`button-toggle-fullscreen-rich-editor-${type}`}
+            className="inline-flex h-10 items-center gap-1.5 rounded-lg border border-border px-2.5 text-xs font-bold text-foreground transition hover:bg-secondary"
+          >
+            {isFullscreen ? (
+              <Minimize2 className="h-4 w-4" />
+            ) : (
+              <Maximize2 className="h-4 w-4" />
+            )}
+            <span className="hidden sm:inline">
+              {isFullscreen ? 'Exit fullscreen' : 'Fullscreen'}
+            </span>
+          </button>
           <button type="button" onClick={requestClose} aria-label="Close editor" title="Close editor" data-testid={`button-close-rich-editor-${type}`} className="inline-flex h-10 w-10 items-center justify-center rounded-lg border border-border text-muted-foreground transition hover:bg-secondary hover:text-foreground">
             <X className="h-5 w-5" />
           </button>
@@ -549,9 +592,22 @@ export function RichDraftEditor({
           </div>
         </div>
       )}
-      <main className="min-h-0 flex-1 overflow-y-auto bg-muted/30 px-4 py-5 sm:px-10 sm:py-8">
+      <main
+        className={
+          isFullscreen
+            ? 'min-h-0 flex-1 overflow-y-auto bg-muted/30 px-4 py-5 sm:px-10 sm:py-8'
+            : 'rich-draft-editor-scroll min-h-0 flex-1 bg-muted/30 px-4 py-3 sm:px-8'
+        }
+      >
         <div className="mx-auto min-h-full max-w-4xl rounded-xl border border-border bg-card shadow-sm">
-          <EditorContent editor={editor} className="min-h-full p-5 sm:p-10" />
+          <EditorContent
+            editor={editor}
+            className={
+              isFullscreen
+                ? 'p-5 sm:p-10'
+                : 'p-5 sm:p-7'
+            }
+          />
         </div>
       </main>
       <footer className="flex shrink-0 flex-wrap items-center justify-between gap-3 border-t border-border bg-card px-4 py-3 sm:px-7">
@@ -583,6 +639,7 @@ export function RichDraftEditor({
           </button>
         </div>
       </footer>
+      </section>
       {closePromptOpen && (
         <div className="absolute inset-0 z-20 flex items-center justify-center bg-foreground/35 p-4 backdrop-blur-sm" role="dialog" aria-modal="true" aria-labelledby="rich-editor-close-title" data-testid={`rich-editor-close-dialog-${type}`}>
           <div className="w-full max-w-md rounded-xl border border-border bg-card p-5 shadow-2xl">

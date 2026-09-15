@@ -142,20 +142,56 @@ const droppedContentTags = new Set([
   'math',
 ]);
 
-function renderSafeHtmlNode(node: HtmlNode): string {
+type RichHtmlOptions = {
+  splitParagraphBreaks?: boolean;
+};
+
+function renderSafeHtmlNode(
+  node: HtmlNode,
+  options: RichHtmlOptions = {},
+): string {
   if (droppedContentTags.has(node.tag)) return '';
   if (node.tag === 'root') {
     return node.children
       .map((child) =>
-        typeof child === 'string' ? escapeHtml(child) : renderSafeHtmlNode(child),
+        typeof child === 'string'
+          ? escapeHtml(child)
+          : renderSafeHtmlNode(child, options),
       )
       .join('');
   }
   if (node.tag === 'br') return '<br>';
 
+  if (node.tag === 'p' && options.splitParagraphBreaks) {
+    const paragraphs: Array<Array<HtmlNode | string>> = [[]];
+    for (const child of node.children) {
+      if (typeof child !== 'string' && child.tag === 'br') {
+        paragraphs.push([]);
+      } else {
+        paragraphs[paragraphs.length - 1].push(child);
+      }
+    }
+    if (paragraphs.length > 1) {
+      return paragraphs
+        .map(
+          (paragraph) =>
+            `<p>${paragraph
+              .map((child) =>
+                typeof child === 'string'
+                  ? escapeHtml(child)
+                  : renderSafeHtmlNode(child, options),
+              )
+              .join('')}</p>`,
+        )
+        .join('');
+    }
+  }
+
   const children = node.children
     .map((child) =>
-      typeof child === 'string' ? escapeHtml(child) : renderSafeHtmlNode(child),
+      typeof child === 'string'
+        ? escapeHtml(child)
+        : renderSafeHtmlNode(child, options),
     )
     .join('');
   if (!allowedBlockTags.has(node.tag) && !allowedInlineTags.has(node.tag)) {
@@ -178,9 +214,12 @@ function renderSafeHtmlNode(node: HtmlNode): string {
  * Keep source HTML limited to the tags and link schemes supported by the
  * editor. Unsupported markup loses formatting but retains readable text.
  */
-export function sanitizeRichHtml(value: string): string {
+export function sanitizeRichHtml(
+  value: string,
+  options: RichHtmlOptions = {},
+): string {
   if (!value.trim()) return '<p></p>';
-  return renderSafeHtmlNode(parseHtml(value)).trim() || '<p></p>';
+  return renderSafeHtmlNode(parseHtml(value), options).trim() || '<p></p>';
 }
 
 export function sanitizeRichDocument(value: string): string | undefined {
@@ -327,21 +366,34 @@ export function richDocumentToBlocks(
   return blocks;
 }
 
-export function plainTextToEditorHtml(value: string): string {
+export function plainTextToEditorHtml(
+  value: string,
+  options: { splitParagraphBreaks?: boolean } = {},
+): string {
   const normalized = value.replace(/\r\n?/g, '\n').trim();
   if (!normalized) return '<p></p>';
   return normalized
     .split(/\n{2,}/)
-    .map((paragraph) => {
-      const lines = paragraph.split('\n').map(escapeHtml).join('<br>');
-      return `<p>${lines}</p>`;
-    })
+    .flatMap((paragraph) =>
+      options.splitParagraphBreaks
+        ? paragraph.split('\n').map((line) => `<p>${escapeHtml(line)}</p>`)
+        : [
+            `<p>${paragraph
+              .split('\n')
+              .map(escapeHtml)
+              .join('<br>')}</p>`,
+          ],
+    )
     .join('');
 }
 
-export function richDocumentToEditorHtml(value: string): string {
+export function richDocumentToEditorHtml(
+  value: string,
+  options: { splitParagraphBreaks?: boolean } = {},
+): string {
   const html = storedHtml(value);
-  return html ? sanitizeRichHtml(html) : plainTextToEditorHtml(value);
+  if (!html) return plainTextToEditorHtml(value, options);
+  return sanitizeRichHtml(html, options);
 }
 
 export function richDocumentToPlainText(value: string): string {

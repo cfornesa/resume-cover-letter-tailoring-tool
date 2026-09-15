@@ -217,7 +217,10 @@ button[data-testid="button-open-mobile-nav-library"] {
 .library-button-small { min-height: 2rem; padding: 0.35rem 0.6rem; font-size: 0.68rem; }
 .library-icon-button { display: inline-flex; height: 2rem; width: 2rem; align-items: center; justify-content: center; border: 1px solid hsl(var(--border)); border-radius: 0.5rem; color: hsl(var(--muted-foreground)); transition: background 160ms ease, color 160ms ease; }
 .library-icon-button:hover { background: hsl(var(--secondary)); color: hsl(var(--foreground)); }
-.rich-editor-content { min-height: 60vh; outline: none; color: hsl(var(--foreground)); font-size: 1rem; line-height: 1.75; }
+.rich-editor-content { min-height: 0; outline: none; color: hsl(var(--foreground)); font-size: 1rem; line-height: 1.75; }
+.rich-source-editor-scroll,
+.rich-draft-editor-scroll { height: 15rem; max-height: 15rem; overflow-y: auto; }
+.rich-source-editor-content { min-height: 0; }
 .rich-editor-content p { margin: 0.75rem 0; }
 .rich-editor-content p:first-child { margin-top: 0; }
 .rich-editor-content p:last-child { margin-bottom: 0; }
@@ -236,4 +239,9 @@ button[data-testid="button-open-mobile-nav-library"] {
 
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { animation-duration: 0.01ms !important; animation-iteration-count: 1 !important; transition-duration: 0.01ms !important; }
+}
+
+@media (max-width: 640px) {
+  .rich-source-editor-scroll,
+  .rich-draft-editor-scroll { height: 13rem; max-height: 13rem; }
 }
