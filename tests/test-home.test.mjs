@@ -2498,6 +2498,19 @@ async function openBrowserTab(client, url, documentScript) {
   return { sessionId, targetId };
 }
 
+async function setViewport(client, sessionId, { width, height }) {
+  await client.send(
+    "Emulation.setDeviceMetricsOverride",
+    {
+      width,
+      height,
+      deviceScaleFactor: 1,
+      mobile: true,
+    },
+    sessionId,
+  );
+}
+
 // Keep the helper local to this file so the project-level browser suite has no
 // browser automation dependency to install or maintain.
 function waitForEvent(client, method, sessionId, timeout = 10_000) {
@@ -14281,6 +14294,227 @@ test("keeps source editors compact and scopes saved-resume bullet input to one l
       afterBullet.topLevelParagraphs,
       13,
       "only the active saved-resume line should move into a bullet list",
+    );
+  } finally {
+    await client?.close();
+    await stopProcess(browser);
+    await stopProcess(appProcess);
+    await rm(browserProfile, {
+      recursive: true,
+      force: true,
+      maxRetries: 10,
+      retryDelay: 100,
+    });
+  }
+});
+
+test("keeps compact editors usable on narrow mobile screens", async () => {
+  const appPort = await getFreePort();
+  const appProcess = spawn(
+    "pnpm",
+    ["--filter", "@workspace/resume-tailoring", "run", "dev"],
+    {
+      env: {
+        ...process.env,
+        BASE_PATH: "/",
+        PORT: String(appPort),
+        NODE_ENV: "test",
+      },
+      detached: true,
+      stdio: "ignore",
+    },
+  );
+  const browserProfile = await mkdtemp(
+    join(tmpdir(), "mobile-compact-rich-editor-browser-"),
+  );
+  let browser;
+  let client;
+  let sessionId;
+
+  try {
+    const appUrl = `http://127.0.0.1:${appPort}/`;
+    await waitForHttp(appUrl);
+    ({ browser, client, sessionId } = await launchBrowser(
+      appUrl,
+      browserProfile,
+    ));
+    await setViewport(client, sessionId, { width: 375, height: 667 });
+
+    const seeded = await seedMalformedGenerationWorkspace(client, sessionId);
+    const longResume = Array.from(
+      { length: 22 },
+      (_, index) => `Mobile resume line ${index + 1} with readable content`,
+    ).join("\n");
+    const longGeneratedResume = Array.from(
+      { length: 24 },
+      (_, index) => `Mobile generated line ${index + 1} with readable content`,
+    ).join("\n");
+    await evaluate(
+      client,
+      sessionId,
+      `import("/src/lib/indexed-db.ts").then(async ({ createLocalStore }) => {
+        const store = createLocalStore();
+        await store.updateResume(
+          ${JSON.stringify(seeded.resumeId)},
+          { rawText: ${JSON.stringify(longResume)}, source: "paste" },
+        );
+        await store.updateGeneration(
+          ${JSON.stringify(seeded.generationIds.resume)},
+          { content: ${JSON.stringify(longGeneratedResume)} },
+        );
+        await store.saveWorkspaceDraft({
+          profileId: ${JSON.stringify(seeded.profileId)},
+          resumeId: ${JSON.stringify(seeded.resumeId)},
+          jdId: ${JSON.stringify(seeded.jobId)},
+          resumeText: ${JSON.stringify(longResume)},
+          jobDescriptionText: "Senior frontend engineer for a reliable web platform",
+        });
+        return true;
+      })`,
+    );
+    await reloadBrowserPage(client, sessionId);
+    await waitForTestId(client, sessionId, "rich-source-editor-resume");
+    await waitForGeneratedValue(
+      client,
+      sessionId,
+      "resume",
+      longGeneratedResume,
+    );
+
+    const compactSourceState = await evaluate(
+      client,
+      sessionId,
+      `(() => {
+        const root = document.querySelector('[data-testid="rich-source-editor-resume"]');
+        const scroll = root?.querySelector(".rich-source-editor-scroll");
+        if (!(root instanceof HTMLElement) || !(scroll instanceof HTMLElement)) {
+          throw new Error("The mobile compact source editor was not mounted.");
+        }
+        return {
+          viewportWidth: window.innerWidth,
+          rootWidth: root.getBoundingClientRect().width,
+          clientHeight: scroll.clientHeight,
+          scrollHeight: scroll.scrollHeight,
+          rootScrollWidth: root.scrollWidth,
+          rootClientWidth: root.clientWidth,
+          documentScrollWidth: document.documentElement.scrollWidth,
+        };
+      })()`,
+    );
+    assert.equal(compactSourceState.viewportWidth, 375);
+    assert.ok(
+      compactSourceState.scrollHeight > compactSourceState.clientHeight,
+      `long source content should scroll inside the mobile compact editor: ${JSON.stringify(compactSourceState)}`,
+    );
+    assert.ok(
+      compactSourceState.rootWidth <= compactSourceState.viewportWidth,
+      "the mobile compact source editor should stay within the viewport",
+    );
+    assert.ok(
+      compactSourceState.rootScrollWidth <= compactSourceState.rootClientWidth,
+      "the mobile compact source editor should not overflow horizontally",
+    );
+    assert.ok(
+      compactSourceState.documentScrollWidth <= compactSourceState.viewportWidth,
+      "the mobile source editor should not widen the document",
+    );
+
+    await clickTestId(
+      client,
+      sessionId,
+      "rich-source-editor-resume-fullscreen-toggle",
+    );
+    const fullscreenSourceState = await evaluate(
+      client,
+      sessionId,
+      `(() => {
+        const root = document.querySelector('[data-testid="rich-source-editor-resume"]');
+        const toggle = root?.querySelector('[data-testid="rich-source-editor-resume-fullscreen-toggle"]');
+        if (!(root instanceof HTMLElement) || !(toggle instanceof HTMLButtonElement)) {
+          throw new Error("The mobile fullscreen source editor was not mounted.");
+        }
+        return {
+          position: getComputedStyle(root).position,
+          exitLabel: toggle.getAttribute("aria-label"),
+          documentScrollWidth: document.documentElement.scrollWidth,
+          viewportWidth: window.innerWidth,
+        };
+      })()`,
+    );
+    assert.equal(fullscreenSourceState.position, "fixed");
+    assert.equal(fullscreenSourceState.exitLabel, "Exit fullscreen editor");
+    assert.ok(
+      fullscreenSourceState.documentScrollWidth <= fullscreenSourceState.viewportWidth,
+      "mobile source fullscreen should not overflow horizontally",
+    );
+    await clickTestId(
+      client,
+      sessionId,
+      "rich-source-editor-resume-fullscreen-toggle",
+    );
+
+    await clickTestId(client, sessionId, "button-open-editor-resume");
+    await waitForTestId(client, sessionId, "rich-editor-resume");
+    const compactGeneratedState = await evaluate(
+      client,
+      sessionId,
+      `(() => {
+        const root = document.querySelector('[data-testid="rich-editor-resume"]');
+        const scroll = root?.querySelector(".rich-draft-editor-scroll");
+        if (!(root instanceof HTMLElement) || !(scroll instanceof HTMLElement)) {
+          throw new Error("The mobile compact generated editor was not mounted.");
+        }
+        return {
+          clientHeight: scroll.clientHeight,
+          scrollHeight: scroll.scrollHeight,
+          rootScrollWidth: root.scrollWidth,
+          rootClientWidth: root.clientWidth,
+          documentScrollWidth: document.documentElement.scrollWidth,
+          viewportWidth: window.innerWidth,
+        };
+      })()`,
+    );
+    assert.ok(
+      compactGeneratedState.scrollHeight > compactGeneratedState.clientHeight,
+      `long generated content should scroll inside the mobile compact editor: ${JSON.stringify(compactGeneratedState)}`,
+    );
+    assert.ok(
+      compactGeneratedState.rootScrollWidth <= compactGeneratedState.rootClientWidth,
+      "the mobile compact generated editor should not overflow horizontally",
+    );
+    assert.ok(
+      compactGeneratedState.documentScrollWidth <= compactGeneratedState.viewportWidth,
+      "the mobile generated editor should not widen the document",
+    );
+
+    await clickTestId(
+      client,
+      sessionId,
+      "button-toggle-fullscreen-rich-editor-resume",
+    );
+    const fullscreenGeneratedState = await evaluate(
+      client,
+      sessionId,
+      `(() => {
+        const root = document.querySelector('[data-testid="rich-editor-resume"]');
+        const toggle = root?.querySelector('[data-testid="button-toggle-fullscreen-rich-editor-resume"]');
+        if (!(root instanceof HTMLElement) || !(toggle instanceof HTMLButtonElement)) {
+          throw new Error("The mobile fullscreen generated editor was not mounted.");
+        }
+        return {
+          position: getComputedStyle(root).position,
+          exitLabel: toggle.getAttribute("aria-label"),
+          documentScrollWidth: document.documentElement.scrollWidth,
+          viewportWidth: window.innerWidth,
+        };
+      })()`,
+    );
+    assert.equal(fullscreenGeneratedState.position, "fixed");
+    assert.equal(fullscreenGeneratedState.exitLabel, "Exit fullscreen editor");
+    assert.ok(
+      fullscreenGeneratedState.documentScrollWidth <=
+        fullscreenGeneratedState.viewportWidth,
+      "mobile generated fullscreen should not overflow horizontally",
     );
   } finally {
     await client?.close();
