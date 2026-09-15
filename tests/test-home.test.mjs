@@ -5081,6 +5081,109 @@ test("warns that PDF imports do not retain formatted links", async () => {
   }
 });
 
+test("keeps formatted import confirmation messages in the browser", async () => {
+  const appPort = await getFreePort();
+  const appProcess = spawn(
+    "pnpm",
+    ["--filter", "@workspace/resume-tailoring", "run", "dev"],
+    {
+      env: {
+        ...process.env,
+        BASE_PATH: "/",
+        PORT: String(appPort),
+        NODE_ENV: "test",
+      },
+      detached: true,
+      stdio: "ignore",
+    },
+  );
+  const browserProfile = await mkdtemp(
+    join(tmpdir(), "formatted-import-confirmation-browser-"),
+  );
+  let browser;
+  let client;
+  let sessionId;
+
+  try {
+    const appUrl = `http://127.0.0.1:${appPort}/`;
+    await waitForHttp(appUrl);
+    ({ browser, client, sessionId } = await launchBrowser(
+      appUrl,
+      browserProfile,
+    ));
+
+    await waitForTestId(client, sessionId, "textarea-resume");
+    await waitForTextareas(client, sessionId, {
+      resume: "",
+      jobDescription: "",
+    });
+    await evaluate(
+      client,
+      sessionId,
+      `import("/src/lib/resume-import.fixtures.ts").then(({ docxFixture, inheritedHeadingStyles, styledHeadingParagraphs }) => {
+        const input = document.querySelector('[data-testid="input-resume-file"]');
+        if (!(input instanceof HTMLInputElement)) {
+          throw new Error("The resume file input was not mounted.");
+        }
+        const selectFile = (file) => {
+          const transfer = new DataTransfer();
+          transfer.items.add(file);
+          input.files = transfer.files;
+          input.dispatchEvent(new Event("change", { bubbles: true }));
+        };
+        selectFile(new File(
+          [docxFixture(styledHeadingParagraphs, inheritedHeadingStyles)],
+          "formatted-resume.docx",
+          { type: "application/vnd.openxmlformats-officedocument.wordprocessingml.document" },
+        ));
+        return true;
+      })`,
+    );
+    await waitForTestIdText(
+      client,
+      sessionId,
+      "resume-feedback",
+      "Formatted DOCX imported and saved locally.",
+    );
+
+    await evaluate(
+      client,
+      sessionId,
+      `(() => {
+        const input = document.querySelector('[data-testid="input-resume-file"]');
+        if (!(input instanceof HTMLInputElement)) {
+          throw new Error("The resume file input was not mounted.");
+        }
+        const transfer = new DataTransfer();
+        transfer.items.add(new File(
+          ["<h1>Formatted resume</h1><p>Frontend engineer</p>"],
+          "formatted-resume.html",
+          { type: "text/html" },
+        ));
+        input.files = transfer.files;
+        input.dispatchEvent(new Event("change", { bubbles: true }));
+        return true;
+      })()`,
+    );
+    await waitForTestIdText(
+      client,
+      sessionId,
+      "resume-feedback",
+      "Formatted HTML imported and saved locally.",
+    );
+  } finally {
+    await client?.close();
+    await stopProcess(browser);
+    await stopProcess(appProcess);
+    await rm(browserProfile, {
+      recursive: true,
+      force: true,
+      maxRetries: 10,
+      retryDelay: 100,
+    });
+  }
+});
+
 test("restores parsed job insights and generated results after storage retry", async () => {
   const appPort = await getFreePort();
   const appProcess = spawn(
