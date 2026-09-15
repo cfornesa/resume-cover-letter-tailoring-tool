@@ -768,7 +768,7 @@ function docxParagraphHtml(
     if (typeof child !== "string") collect(child, undefined);
   }
   const html = chunks.join("");
-  if (!html) return undefined;
+  if (!html) return { html: "" };
   if (headingLevel !== undefined) {
     return {
       html: `<h${headingLevel}>${html}</h${headingLevel}>`,
@@ -846,6 +846,11 @@ function docxBlocksToHtml(blocks: DocxParagraphBlock[]): string {
   }
   closeLists();
   return result.join("");
+}
+
+function skippedPdfLines(previousY: number | undefined, nextY: number | undefined): number {
+  if (typeof previousY !== "number" || typeof nextY !== "number") return 0;
+  return Math.max(0, Math.round(Math.abs(previousY - nextY) / 14) - 1);
 }
 
 async function readDocxFile(file: ResumeImportFile): Promise<string> {
@@ -971,7 +976,17 @@ function pageText(items: unknown[]): string {
         item.hasEOL === true);
 
     if (startsNewLine) {
+      const hasEarlierLines = lines.length > 0;
       lines.push(currentLine);
+      if (hasEarlierLines) {
+        for (
+          let blankLine = skippedPdfLines(currentY, y);
+          blankLine > 0;
+          blankLine -= 1
+        ) {
+          lines.push("");
+        }
+      }
       currentLine = "";
     }
     if (currentLine && !currentLine.endsWith(" ")) currentLine += " ";
@@ -1203,7 +1218,18 @@ function pageRichText(
       ((typeof currentY === "number" &&
         Math.abs(placement.y - currentY) > 2) ||
         placement.hasEOL);
-    if (startsNewLine) flushLine();
+    if (startsNewLine) {
+      flushLine();
+      if (lines.length > 1) {
+        for (
+          let blankLine = skippedPdfLines(currentY, placement.y);
+          blankLine > 0;
+          blankLine -= 1
+        ) {
+          lines.push("<p></p>");
+        }
+      }
+    }
     if (
       currentLine.length &&
       !currentLine[currentLine.length - 1].text.endsWith(" ")

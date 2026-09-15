@@ -38,6 +38,7 @@
 - [Credential rotation schema](provider-credential-rotation.md) — apply additive credential encryption columns before restarting code that selects them.
 - [TipTap package targeting](tiptap-package-targeting.md) — add editor dependencies to the frontend workspace package, not the monorepo root.
 - [Rich source persistence validation](rich-source-persistence.md) — parsed job saves must preserve optional rich source data while validating normalized visible text.
+- [Rich export/import line fidelity](rich-roundtrip-breaks.md) — PDF geometry and DOCX empty paragraphs both matter when round-tripping authored or legacy line breaks.
 - [Export link boundaries](export-link-boundaries.md) — keep adjacent same-target links distinct while allowing wrapped chunks from one link to merge.
 - [Safe PDF link import](pdf-import-links.md) — retain only validated, unambiguous web/email annotations; otherwise preserve visible text with the text-only fallback.
 - [PDF annotation quad points](pdf-annotation-quads.md) — prefer validated per-line quad areas over broad link rectangles when importing wrapped PDF labels.

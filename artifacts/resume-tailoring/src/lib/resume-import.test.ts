@@ -9,6 +9,7 @@ import {
 import { createExportFile } from "./export";
 import {
   isImportedRichDocument,
+  richDocumentToPlainText,
   serializeRichDocument,
 } from "./rich-document";
 import {
@@ -132,6 +133,12 @@ const unusualRichLinkSource = serializeRichDocument(
   '<p><a href="https://example.com/path&lt;angle&gt;">Angle target</a> <a href="https://example.com/path\\segment">Backslash target</a> <a href="https://example.com/path with spaces">Whitespace target</a></p>',
 );
 
+const authoredHardBreakSource = serializeRichDocument(
+  '<p><strong>First line</strong><br><em>Second line</em><br><br><a href="https://example.com/third">Third line</a></p><p>Next paragraph</p>',
+);
+
+const legacyLineOrientedSource = "First line\nSecond line\n\nNext paragraph";
+
 const unusualRichLinks = [
   {
     label: "Angle target",
@@ -156,8 +163,9 @@ function escapeRegExp(value: string): string {
 
 async function importExportedResume(
   format: "pdf" | "docx",
+  source = unusualRichLinkSource,
 ): Promise<Awaited<ReturnType<typeof importResumeFile>>> {
-  const exported = createExportFile("resume", format, unusualRichLinkSource);
+  const exported = createExportFile("resume", format, source);
   return importResumeFile({
     name: exported.filename,
     type: exported.mimeType,
@@ -434,6 +442,52 @@ test("preserves unusual approved link destinations through a PDF round trip", as
     assert.match(
       imported.rawText,
       new RegExp(`${link.label} \\(${escapeRegExp(link.href)}\\)`),
+    );
+  }
+});
+
+test("preserves authored rich hard breaks through PDF and DOCX round trips", async () => {
+  const expected = [
+    "Tailored Resume",
+    "First line",
+    "Second line",
+    "",
+    "Third line (https://example.com/third)",
+    "Next paragraph",
+  ].join("\n");
+
+  for (const format of ["pdf", "docx"] as const) {
+    const imported = await importExportedResume(format, authoredHardBreakSource);
+
+    assert.equal(imported.rawText, expected);
+    assert.equal(
+      richDocumentToPlainText(imported.richText ?? imported.rawText),
+      expected,
+    );
+    if (format === "docx") {
+      assert.match(
+        imported.richText ?? "",
+        /<p><strong>First line<\/strong><br><em>Second line<\/em><br><br><a href="https:\/\/example\.com\/third">Third line<\/a><\/p>/,
+      );
+    } else {
+      assert.match(
+        imported.richText ?? "",
+        /<p>Second line<\/p><p><\/p><p><a href="https:\/\/example\.com\/third">Third line<\/a><\/p>/,
+      );
+    }
+  }
+});
+
+test("keeps legacy line-oriented content unchanged through PDF and DOCX round trips", async () => {
+  const expected = ["Tailored Resume", legacyLineOrientedSource].join("\n");
+
+  for (const format of ["pdf", "docx"] as const) {
+    const imported = await importExportedResume(format, legacyLineOrientedSource);
+
+    assert.equal(imported.rawText, expected);
+    assert.equal(
+      richDocumentToPlainText(imported.richText ?? imported.rawText),
+      expected,
     );
   }
 });
