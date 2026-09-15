@@ -1,0 +1,109 @@
+type FixtureFile = {
+  name: string;
+  data: string;
+};
+
+const documentNamespace =
+  'xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"';
+
+function crc32(bytes: Uint8Array): number {
+  let crc = 0xffffffff;
+  for (const byte of bytes) {
+    crc ^= byte;
+    for (let bit = 0; bit < 8; bit += 1) {
+      crc = (crc >>> 1) ^ (crc & 1 ? 0xedb88320 : 0);
+    }
+  }
+  return (crc ^ 0xffffffff) >>> 0;
+}
+
+function writeUint16(view: DataView, offset: number, value: number): void {
+  view.setUint16(offset, value, true);
+}
+
+function writeUint32(view: DataView, offset: number, value: number): void {
+  view.setUint32(offset, value >>> 0, true);
+}
+
+function createStoredZip(files: FixtureFile[]): Uint8Array {
+  const encoder = new TextEncoder();
+  const localParts: Uint8Array[] = [];
+  const centralParts: Uint8Array[] = [];
+  let localOffset = 0;
+
+  for (const file of files) {
+    const name = encoder.encode(file.name);
+    const data = encoder.encode(file.data);
+    const checksum = crc32(data);
+
+    const localHeader = new Uint8Array(30);
+    const localView = new DataView(localHeader.buffer);
+    writeUint32(localView, 0, 0x04034b50);
+    writeUint16(localView, 4, 20);
+    writeUint16(localView, 6, 0x800);
+    writeUint32(localView, 14, checksum);
+    writeUint32(localView, 18, data.length);
+    writeUint32(localView, 22, data.length);
+    writeUint16(localView, 26, name.length);
+    localParts.push(localHeader, name, data);
+
+    const centralHeader = new Uint8Array(46);
+    const centralView = new DataView(centralHeader.buffer);
+    writeUint32(centralView, 0, 0x02014b50);
+    writeUint16(centralView, 4, 20);
+    writeUint16(centralView, 6, 20);
+    writeUint16(centralView, 8, 0x800);
+    writeUint32(centralView, 16, checksum);
+    writeUint32(centralView, 20, data.length);
+    writeUint32(centralView, 24, data.length);
+    writeUint16(centralView, 28, name.length);
+    writeUint32(centralView, 42, localOffset);
+    centralParts.push(centralHeader, name);
+    localOffset += localHeader.length + name.length + data.length;
+  }
+
+  const localLength = localParts.reduce((sum, part) => sum + part.length, 0);
+  const centralLength = centralParts.reduce((sum, part) => sum + part.length, 0);
+  const end = new Uint8Array(22);
+  const endView = new DataView(end.buffer);
+  writeUint32(endView, 0, 0x06054b50);
+  writeUint16(endView, 8, files.length);
+  writeUint16(endView, 10, files.length);
+  writeUint32(endView, 12, centralLength);
+  writeUint32(endView, 16, localLength);
+
+  return new Uint8Array([
+    ...localParts.flatMap((part) => [...part]),
+    ...centralParts.flatMap((part) => [...part]),
+    ...end,
+  ]);
+}
+
+export function docxFixture(
+  paragraphs: string,
+  styles?: string,
+): Uint8Array {
+  const files: FixtureFile[] = [
+    {
+      name: "word/document.xml",
+      data: `<?xml version="1.0"?><w:document ${documentNamespace}><w:body>${paragraphs}<w:sectPr/></w:body></w:document>`,
+    },
+  ];
+  if (styles !== undefined) {
+    files.push({
+      name: "word/styles.xml",
+      data: `<?xml version="1.0"?><w:styles ${documentNamespace}>${styles}</w:styles>`,
+    });
+  }
+  return createStoredZip(files);
+}
+
+export const styledHeadingParagraphs = [
+  '<w:p><w:pPr><w:pStyle w:val="ResumeSection"/></w:pPr><w:r><w:t>Experience</w:t></w:r></w:p>',
+  '<w:p><w:pPr><w:pStyle w:val="ResumeSubsection"/></w:pPr><w:r><w:t>Selected work</w:t></w:r></w:p>',
+].join("");
+
+export const inheritedHeadingStyles = [
+  '<w:style w:type="paragraph" w:styleId="ResumeSection"><w:basedOn w:val="Heading2"/></w:style>',
+  '<w:style w:type="paragraph" w:styleId="ResumeSubsection"><w:basedOn w:val="ResumeSection"/></w:style>',
+].join("");

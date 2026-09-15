@@ -373,6 +373,75 @@ function parseDocxNumbering(value: string): DocxNumbering {
   return definitions;
 }
 
+type DocxStyleDefinition = {
+  type: string;
+  basedOn?: string;
+};
+
+type DocxStyles = Map<string, DocxStyleDefinition>;
+
+function parseDocxStyles(value: string): DocxStyles {
+  const root = parseXml(value, "DOCX styles");
+  const styles = firstChild(root, "styles");
+  if (!styles) throw new Error("DOCX is missing its styles root");
+
+  const definitions: DocxStyles = new Map();
+  for (const style of childNodes(styles, "style")) {
+    const styleId = xmlAttribute(style, "styleId")?.trim();
+    const type = xmlAttribute(style, "type")?.trim().toLowerCase();
+    if (!styleId || !type) {
+      throw new Error("DOCX contains an invalid paragraph style");
+    }
+    if (definitions.has(styleId)) {
+      throw new Error("DOCX contains ambiguous paragraph styles");
+    }
+
+    const basedOnNode = firstChild(style, "basedOn");
+    const basedOn = basedOnNode
+      ? xmlAttribute(basedOnNode, "val")?.trim()
+      : undefined;
+    if (basedOnNode && !basedOn) {
+      throw new Error("DOCX contains an invalid paragraph style inheritance");
+    }
+
+    definitions.set(styleId, { type, basedOn });
+  }
+  return definitions;
+}
+
+function builtInHeadingLevel(styleId: string | undefined): number | undefined {
+  const match = styleId?.trim().match(/^heading ?([1-6])$/i);
+  return match ? Number(match[1]) : undefined;
+}
+
+function docxHeadingLevel(
+  styleId: string | undefined,
+  styles: DocxStyles | undefined,
+): number | undefined {
+  if (!styleId) return undefined;
+
+  let current = styleId.trim();
+  if (!current) return undefined;
+  const visited = new Set<string>();
+
+  while (true) {
+    if (visited.has(current)) {
+      throw new Error("DOCX contains ambiguous paragraph style inheritance");
+    }
+    visited.add(current);
+
+    const definition = styles?.get(current);
+    if (definition && definition.type !== "paragraph") {
+      throw new Error("DOCX uses a non-paragraph style for a paragraph");
+    }
+
+    const headingLevel = builtInHeadingLevel(current);
+    if (headingLevel !== undefined) return headingLevel;
+    if (!definition?.basedOn) return undefined;
+    current = definition.basedOn;
+  }
+}
+
 type DocxZipEntry = {
   name: string;
   method: number;
@@ -616,13 +685,14 @@ function docxParagraphHtml(
   paragraph: XmlNode,
   relationships: Map<string, string>,
   numbering: DocxNumbering,
+  styles: DocxStyles | undefined,
 ): DocxParagraphBlock | undefined {
   const properties = firstChild(paragraph, "pPr");
   const style = xmlAttribute(
     firstChild(properties ?? paragraph, "pStyle") ?? paragraph,
     "val",
   );
-  const headingMatch = style?.match(/^heading ?([1-6])$/i);
+  const headingLevel = docxHeadingLevel(style, styles);
   const numProperties = firstChild(properties ?? paragraph, "numPr");
   const numId = Number(
     xmlAttribute(
@@ -681,9 +751,9 @@ function docxParagraphHtml(
   }
   const html = chunks.join("");
   if (!html) return undefined;
-  if (headingMatch) {
+  if (headingLevel !== undefined) {
     return {
-      html: `<h${headingMatch[1]}>${html}</h${headingMatch[1]}>`,
+      html: `<h${headingLevel}>${html}</h${headingLevel}>`,
     };
   }
   return { html, list };
@@ -812,9 +882,18 @@ async function readDocxFile(file: ResumeImportFile): Promise<string> {
       }
     }
 
+    let styles: DocxStyles | undefined;
+    const stylesEntry = byName.get("word/styles.xml");
+    if (stylesEntry) {
+      const stylesXml = new TextDecoder("utf-8", { fatal: true }).decode(
+        await inflateDocxEntry(bytes, stylesEntry),
+      );
+      styles = parseDocxStyles(stylesXml);
+    }
+
     const blocks = docxParagraphs(body)
       .map((paragraph) =>
-        docxParagraphHtml(paragraph, relationships, numbering),
+        docxParagraphHtml(paragraph, relationships, numbering, styles),
       )
       .filter((block): block is DocxParagraphBlock => Boolean(block));
     if (!blocks.length) {

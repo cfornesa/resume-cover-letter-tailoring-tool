@@ -7,6 +7,11 @@ import {
 } from "./resume-import";
 import { createExportFile } from "./export";
 import { serializeRichDocument } from "./rich-document";
+import {
+  docxFixture,
+  inheritedHeadingStyles,
+  styledHeadingParagraphs,
+} from "./resume-import.fixtures";
 
 function file(name: string, contents: Uint8Array, type = "") {
   return {
@@ -199,6 +204,60 @@ test("imports editable DOCX with supported formatting, lists, and safe links", a
   assert.match(imported.richText ?? "", /<a href="https:\/\/example.com">/);
   assert.match(imported.richText ?? "", /<ul><li>Improved delivery<\/li><\/ul>/);
   assert.match(imported.richText ?? "", /<ol><li>Reduced incidents<\/li><\/ol>/);
+});
+
+test("preserves custom paragraph styles that inherit from Word headings", async () => {
+  const imported = await importResumeFile(
+    file(
+      "custom-headings.docx",
+      docxFixture(styledHeadingParagraphs, inheritedHeadingStyles),
+      "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+    ),
+  );
+
+  assert.equal(imported.rawText, "Experience\nSelected work");
+  assert.match(
+    imported.richText ?? "",
+    /<h2>Experience<\/h2><h2>Selected work<\/h2>/,
+  );
+});
+
+test("rejects malformed or cyclic paragraph style inheritance", async () => {
+  const malformedStyles =
+    '<w:style w:type="paragraph" w:styleId="ResumeSection"><w:basedOn/></w:style>';
+  await assert.rejects(
+    () =>
+      importResumeFile(
+        file(
+          "malformed-styles.docx",
+          docxFixture(styledHeadingParagraphs, malformedStyles),
+          "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+        ),
+      ),
+    (error: unknown) =>
+      error instanceof ResumeImportError &&
+      error.code === "unreadable" &&
+      /DOCX could not be read reliably/.test(error.message),
+  );
+
+  const cyclicStyles = [
+    '<w:style w:type="paragraph" w:styleId="ResumeSection"><w:basedOn w:val="ResumeSubsection"/></w:style>',
+    '<w:style w:type="paragraph" w:styleId="ResumeSubsection"><w:basedOn w:val="ResumeSection"/></w:style>',
+  ].join("");
+  await assert.rejects(
+    () =>
+      importResumeFile(
+        file(
+          "cyclic-styles.docx",
+          docxFixture(styledHeadingParagraphs, cyclicStyles),
+          "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+        ),
+      ),
+    (error: unknown) =>
+      error instanceof ResumeImportError &&
+      error.code === "unreadable" &&
+      /DOCX could not be read reliably/.test(error.message),
+  );
 });
 
 test("rejects malformed and empty DOCX files with a clear limitation", async () => {
