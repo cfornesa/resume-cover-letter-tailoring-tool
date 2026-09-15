@@ -14783,13 +14783,34 @@ test("keeps compact editors usable on narrow mobile screens", async () => {
       sessionId,
       `(() => {
         const root = document.querySelector('[data-testid="rich-editor-resume"]');
+        const editor = root?.querySelector('.ProseMirror');
         const linkButton = root?.querySelector('[aria-label="Add or edit link"]');
-        if (!(linkButton instanceof HTMLButtonElement)) {
+        const paragraph = editor?.querySelector('p');
+        if (
+          !(editor instanceof HTMLElement) ||
+          !(paragraph instanceof HTMLElement) ||
+          !(linkButton instanceof HTMLButtonElement)
+        ) {
           throw new Error("The mobile generated link control was not mounted.");
         }
-        linkButton.click();
-        return true;
+        const selection = window.getSelection();
+        const range = document.createRange();
+        range.selectNodeContents(paragraph);
+        selection?.removeAllRanges();
+        selection?.addRange(range);
+        document.dispatchEvent(new Event("selectionchange"));
+        return selection?.toString();
       })()`,
+    );
+    await evaluate(
+      client,
+      sessionId,
+      `new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)))`,
+    );
+    await evaluate(
+      client,
+      sessionId,
+      `document.querySelector('[data-testid="rich-editor-resume"] [aria-label="Add or edit link"]')?.click()`,
     );
     const generatedLinkState = await evaluate(
       client,
@@ -14844,6 +14865,141 @@ test("keeps compact editors usable on narrow mobile screens", async () => {
     assert.ok(
       generatedLinkState.documentScrollWidth <= generatedLinkState.viewportWidth,
       "the mobile generated link popover should not widen the document",
+    );
+    const mobileGeneratedUrl = "https://example.com/mobile-generated-resume";
+    await setControlValue(
+      client,
+      sessionId,
+      "input-rich-editor-link-resume",
+      mobileGeneratedUrl,
+    );
+    await clickTestId(
+      client,
+      sessionId,
+      "button-apply-rich-editor-link-resume",
+    );
+    const generatedLinkAfterApply = await evaluate(
+      client,
+      sessionId,
+      `(() => {
+        const root = document.querySelector('[data-testid="rich-editor-resume"]');
+        const link = root?.querySelector('a[href="${mobileGeneratedUrl}"]');
+        return {
+          href: link?.getAttribute("href"),
+          text: link?.textContent,
+          documentScrollWidth: document.documentElement.scrollWidth,
+          viewportWidth: window.innerWidth,
+        };
+      })()`,
+    );
+    assert.equal(generatedLinkAfterApply.href, mobileGeneratedUrl);
+    assert.equal(
+      generatedLinkAfterApply.text,
+      "Mobile generated line 1 with readable content",
+      "applying a mobile link should preserve the selected generated content",
+    );
+    assert.ok(
+      generatedLinkAfterApply.documentScrollWidth <=
+        generatedLinkAfterApply.viewportWidth,
+      "applying a mobile link should not widen the document",
+    );
+    await clickTestId(
+      client,
+      sessionId,
+      "button-close-rich-editor-resume",
+    );
+    const closeState = await evaluate(
+      client,
+      sessionId,
+      `new Promise((resolve, reject) => {
+        const deadline = Date.now() + 5_000;
+        const check = () => {
+          if (!document.querySelector('[data-testid="rich-editor-resume"]')) {
+            resolve("closed");
+            return;
+          }
+          if (
+            document.querySelector(
+              '[data-testid="rich-editor-close-dialog-resume"]',
+            )
+          ) {
+            resolve("prompt");
+            return;
+          }
+          if (Date.now() >= deadline) {
+            reject(new Error("Timed out waiting for the generated editor to close."));
+            return;
+          }
+          setTimeout(check, 20);
+        };
+        check();
+      })`,
+    );
+    if (closeState === "prompt") {
+      await waitForEnabledTestId(
+        client,
+        sessionId,
+        "button-save-and-close-resume",
+      );
+      await clickTestId(
+        client,
+        sessionId,
+        "button-save-and-close-resume",
+      );
+    }
+    await waitForMissingTestId(client, sessionId, "rich-editor-resume");
+    await clickTestId(client, sessionId, "button-open-editor-resume");
+    await waitForTestId(client, sessionId, "rich-editor-resume");
+    const reopenedGeneratedLink = await evaluate(
+      client,
+      sessionId,
+      `(() => {
+        const root = document.querySelector('[data-testid="rich-editor-resume"]');
+        const link = root?.querySelector('a[href="${mobileGeneratedUrl}"]');
+        const editor = root?.querySelector('.ProseMirror');
+        if (
+          !(editor instanceof HTMLElement) ||
+          !(link instanceof HTMLElement)
+        ) {
+          throw new Error("The saved mobile generated link was not restored.");
+        }
+        const selection = window.getSelection();
+        const range = document.createRange();
+        range.selectNodeContents(link);
+        selection?.removeAllRanges();
+        selection?.addRange(range);
+        document.dispatchEvent(new Event("selectionchange"));
+        return {
+          href: link.getAttribute("href"),
+          text: link.textContent,
+        };
+      })()`,
+    );
+    assert.equal(reopenedGeneratedLink.href, mobileGeneratedUrl);
+    assert.equal(
+      reopenedGeneratedLink.text,
+      "Mobile generated line 1 with readable content",
+      "reopening the editor should restore the linked generated content",
+    );
+    await evaluate(
+      client,
+      sessionId,
+      `new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)))`,
+    );
+    await evaluate(
+      client,
+      sessionId,
+      `document.querySelector('[data-testid="rich-editor-resume"] [aria-label="Add or edit link"]')?.click()`,
+    );
+    const reopenedLinkUrl = await evaluate(
+      client,
+      sessionId,
+      `document.querySelector('[data-testid="rich-editor-resume"] input[aria-label="Link URL"]')?.value`,
+    );
+    assert.equal(
+      reopenedLinkUrl,
+      mobileGeneratedUrl,
+      "reopening the editor should restore the saved link URL in the link control",
     );
     await clickTestId(
       client,
