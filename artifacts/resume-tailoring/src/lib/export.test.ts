@@ -206,6 +206,52 @@ test('keeps nested list levels and indentation in DOCX downloads', async () => {
   }
 });
 
+test('keeps rich nested list formatting and line breaks in PDF downloads', async () => {
+  for (const type of ['resume', 'coverLetter'] as const) {
+    const file = createExportFile(type, 'pdf', formattedNestedListContent);
+    const text = new TextDecoder().decode(await file.blob.arrayBuffer());
+
+    assert.match(text, /1 0 0 1 84\.0 [\d.]+ Tm \(\\225 /);
+    assert.match(text, /1 0 0 1 94\.0 [\d.]+ Tm \(Nested link\) Tj/);
+    assert.match(text, /F3 10 Tf 1 0 0 1 179\.0 [\d.]+ Tm \(emphasis\) Tj/);
+    assert.match(text, /F2 10 Tf 1 0 0 1 84\.0 [\d.]+ Tm \(continued\) Tj/);
+    assert.match(text, /\/URI \(https:\/\/example\.com\/nested\)/);
+    assert.match(text, /F2 10 Tf 1 0 0 1 84\.0 [\d.]+ Tm \(1\. Nested number\) Tj/);
+    assert.match(text, /\/URI \(https:\/\/example\.com\/step\)/);
+    assert.ok(!text.includes('<strong>'));
+    assert.ok(!text.includes('<em>'));
+    assert.ok(!text.includes('<a '));
+    assert.ok(!text.includes('<br>'));
+  }
+});
+
+test('keeps rich nested list formatting and line breaks in DOCX downloads', async () => {
+  for (const type of ['resume', 'coverLetter'] as const) {
+    const file = createExportFile(type, 'docx', formattedNestedListContent);
+    const text = new TextDecoder().decode(await file.blob.arrayBuffer());
+    const documentXmlStart = text.indexOf('<w:document ');
+    const documentXmlEnd = text.indexOf('</w:document>', documentXmlStart);
+    const documentXml = text.slice(documentXmlStart, documentXmlEnd);
+
+    assert.match(
+      documentXml,
+      /<w:p><w:pPr><w:numPr><w:ilvl w:val="1"\/><w:numId w:val="\d+"\/><\/w:numPr><\/w:pPr>[\s\S]*?Nested link[\s\S]*?<w:br\/>[\s\S]*?<w:b\/>[\s\S]*?continued[\s\S]*?<\/w:p>/,
+    );
+    assert.match(documentXml, /<w:ilvl w:val="0"\/>/);
+    assert.match(documentXml, /<w:ilvl w:val="1"\/>/);
+    assert.match(documentXml, /<w:hyperlink r:id="rId2">[\s\S]*?Nested link/);
+    assert.match(documentXml, /<w:color w:val="0563C1"\/><w:u w:val="single"\/>/);
+    assert.match(documentXml, /<w:i\/>[\s\S]*?emphasis/);
+    assert.match(documentXml, /<w:b\/>[\s\S]*?Nested number/);
+    assert.match(text, /Target="https:\/\/example\.com\/nested"/);
+    assert.match(text, /Target="https:\/\/example\.com\/step"/);
+    assert.ok(!text.includes('<strong>'));
+    assert.ok(!text.includes('<em>'));
+    assert.ok(!text.includes('<a '));
+    assert.ok(!text.includes('<br>'));
+  }
+});
+
 test('keeps mixed nested list types and indentation in PDF downloads', async () => {
   for (const type of ['resume', 'coverLetter'] as const) {
     const file = createExportFile(type, 'pdf', mixedNestedListContent);
