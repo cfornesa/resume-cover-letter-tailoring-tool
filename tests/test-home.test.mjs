@@ -2498,14 +2498,18 @@ async function openBrowserTab(client, url, documentScript) {
   return { sessionId, targetId };
 }
 
-async function setViewport(client, sessionId, { width, height }) {
+async function setViewport(
+  client,
+  sessionId,
+  { width, height, mobile = true },
+) {
   await client.send(
     "Emulation.setDeviceMetricsOverride",
     {
       width,
       height,
       deviceScaleFactor: 1,
-      mobile: true,
+      mobile,
     },
     sessionId,
   );
@@ -16308,6 +16312,273 @@ test("supports full-screen rich editing with save, reset, close protection, and 
       ),
       true,
       "saved formatting should survive reload",
+    );
+  } finally {
+    await client?.close();
+    await stopProcess(browser);
+    await stopProcess(appProcess);
+    await rm(browserProfile, {
+      recursive: true,
+      force: true,
+      maxRetries: 10,
+      retryDelay: 100,
+    });
+  }
+});
+
+test("keeps cover-letter fullscreen editing stable on desktop", async () => {
+  const appPort = await getFreePort();
+  const appProcess = spawn(
+    "pnpm",
+    ["--filter", "@workspace/resume-tailoring", "run", "dev"],
+    {
+      env: {
+        ...process.env,
+        BASE_PATH: "/",
+        PORT: String(appPort),
+        NODE_ENV: "test",
+      },
+      detached: true,
+      stdio: "ignore",
+    },
+  );
+  const browserProfile = await mkdtemp(
+    join(tmpdir(), "desktop-cover-letter-fullscreen-browser-"),
+  );
+  let browser;
+  let client;
+  let sessionId;
+
+  try {
+    const appUrl = `http://127.0.0.1:${appPort}/`;
+    await waitForHttp(appUrl);
+    ({ browser, client, sessionId } = await launchBrowser(
+      appUrl,
+      browserProfile,
+    ));
+    await setViewport(client, sessionId, {
+      width: 1440,
+      height: 900,
+      mobile: false,
+    });
+
+    const seeded = await seedMalformedGenerationWorkspace(client, sessionId);
+    const formattedCoverLetterHtml = [
+      "<h2>Application introduction</h2>",
+      '<p>I am excited to bring <a href="https://cover-letter.example/portfolio">portfolio experience</a> to this role.</p>',
+      "<ul><li>Built reliable product experiences</li><li>Improved delivery quality</li></ul>",
+      ...Array.from(
+        { length: 14 },
+        (_, index) =>
+          [
+            `<h2>Why this role ${index + 1}</h2>`,
+            `<p>I have led cross-functional work with measurable outcomes in section ${index + 1}.</p>`,
+            `<ol><li>Led platform delivery</li><li>Measured the outcome</li></ol>`,
+          ].join(""),
+      ),
+    ].join("");
+    await evaluate(
+      client,
+      sessionId,
+      `Promise.all([
+        import("/src/lib/indexed-db.ts"),
+        import("/src/lib/rich-document.ts"),
+      ]).then(async ([{ createLocalStore }, { serializeRichDocument }]) => {
+        await createLocalStore().updateGeneration(
+          ${JSON.stringify(seeded.generationIds.coverLetter)},
+          { content: serializeRichDocument(${JSON.stringify(formattedCoverLetterHtml)}) },
+        );
+        return true;
+      })`,
+    );
+    await reloadBrowserPage(client, sessionId);
+    await waitForTestId(client, sessionId, "textarea-generated-coverLetter");
+    await clickTestId(client, sessionId, "button-open-editor-coverLetter");
+    await waitForTestId(client, sessionId, "rich-editor-coverLetter");
+
+    const compactState = await evaluate(
+      client,
+      sessionId,
+      `(() => {
+        const root = document.querySelector('[data-testid="rich-editor-coverLetter"]');
+        const scroll = root?.querySelector('[data-testid="rich-editor-coverLetter-scroll"]');
+        const editor = root?.querySelector('.ProseMirror');
+        if (
+          !(root instanceof HTMLElement) ||
+          !(scroll instanceof HTMLElement) ||
+          !(editor instanceof HTMLElement)
+        ) {
+          throw new Error("The desktop compact cover-letter editor was not mounted.");
+        }
+        return {
+          viewportWidth: window.innerWidth,
+          viewportHeight: window.innerHeight,
+          clientHeight: scroll.clientHeight,
+          scrollHeight: scroll.scrollHeight,
+          headingCount: editor.querySelectorAll(":scope > h2").length,
+          listCount: editor.querySelectorAll(":scope > ul, :scope > ol").length,
+          linkCount: editor.querySelectorAll("a").length,
+        };
+      })()`,
+    );
+    assert.ok(
+      compactState.viewportWidth >= 1024,
+      `the continuity fixture must use a desktop viewport: ${JSON.stringify(compactState)}`,
+    );
+    assert.ok(
+      compactState.scrollHeight > compactState.clientHeight,
+      `the desktop compact cover-letter editor should scroll: ${JSON.stringify(compactState)}`,
+    );
+    assert.ok(
+      compactState.headingCount > 0 &&
+        compactState.listCount > 0 &&
+        compactState.linkCount > 0,
+      `the desktop fixture should retain headings, lists, and links before fullscreen changes: ${JSON.stringify(compactState)}`,
+    );
+
+    const compactBeforeFullscreen = await evaluate(
+      client,
+      sessionId,
+      `(() => {
+        const root = document.querySelector('[data-testid="rich-editor-coverLetter"]');
+        const scroll = root?.querySelector('[data-testid="rich-editor-coverLetter-scroll"]');
+        const editor = root?.querySelector('.ProseMirror');
+        if (!(scroll instanceof HTMLElement) || !(editor instanceof HTMLElement)) {
+          throw new Error("The desktop cover-letter continuity controls were not mounted.");
+        }
+        const maxScrollTop = Math.max(0, scroll.scrollHeight - scroll.clientHeight);
+        scroll.scrollTop = Math.min(240, maxScrollTop);
+        editor.focus();
+        return {
+          scrollTop: scroll.scrollTop,
+          maxScrollTop,
+          focused: document.activeElement === editor,
+        };
+      })()`,
+    );
+    assert.ok(
+      compactBeforeFullscreen.scrollTop > 0 &&
+        compactBeforeFullscreen.scrollTop <= compactBeforeFullscreen.maxScrollTop,
+      `the desktop cover-letter editor should record a bounded scroll position: ${JSON.stringify(compactBeforeFullscreen)}`,
+    );
+    assert.equal(
+      compactBeforeFullscreen.focused,
+      true,
+      "the desktop cover-letter editor should accept focus before fullscreen changes",
+    );
+
+    await clickTestId(
+      client,
+      sessionId,
+      "button-toggle-fullscreen-rich-editor-coverLetter",
+    );
+    await evaluate(
+      client,
+      sessionId,
+      `new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)))`,
+    );
+    const fullscreenState = await evaluate(
+      client,
+      sessionId,
+      `(() => {
+        const root = document.querySelector('[data-testid="rich-editor-coverLetter"]');
+        const toggle = root?.querySelector('[data-testid="button-toggle-fullscreen-rich-editor-coverLetter"]');
+        const scroll = root?.querySelector('[data-testid="rich-editor-coverLetter-scroll"]');
+        const editor = root?.querySelector('.ProseMirror');
+        if (
+          !(root instanceof HTMLElement) ||
+          !(toggle instanceof HTMLButtonElement) ||
+          !(scroll instanceof HTMLElement) ||
+          !(editor instanceof HTMLElement)
+        ) {
+          throw new Error("The desktop fullscreen cover-letter editor was not mounted.");
+        }
+        return {
+          position: getComputedStyle(root).position,
+          exitLabel: toggle.getAttribute("aria-label"),
+          scrollTop: scroll.scrollTop,
+          maxScrollTop: Math.max(0, scroll.scrollHeight - scroll.clientHeight),
+          focused: document.activeElement === editor,
+          headingCount: editor.querySelectorAll(":scope > h2").length,
+          listCount: editor.querySelectorAll(":scope > ul, :scope > ol").length,
+          linkCount: editor.querySelectorAll("a").length,
+          viewportWidth: window.innerWidth,
+          viewportHeight: window.innerHeight,
+        };
+      })()`,
+    );
+    assert.equal(fullscreenState.position, "fixed");
+    assert.equal(fullscreenState.exitLabel, "Exit fullscreen editor");
+    assert.equal(
+      fullscreenState.scrollTop,
+      Math.min(
+        compactBeforeFullscreen.scrollTop,
+        fullscreenState.maxScrollTop,
+      ),
+      "desktop fullscreen cover-letter editing should restore the saved scroll position within the new bounds",
+    );
+    assert.equal(
+      fullscreenState.focused,
+      true,
+      "desktop fullscreen cover-letter editing should restore focus to the editing surface",
+    );
+    assert.ok(
+      fullscreenState.headingCount > 0 &&
+        fullscreenState.listCount > 0 &&
+        fullscreenState.linkCount > 0,
+      `desktop fullscreen cover-letter editing should retain headings, lists, and links: ${JSON.stringify(fullscreenState)}`,
+    );
+    assert.equal(fullscreenState.viewportWidth, 1440);
+    assert.equal(fullscreenState.viewportHeight, 900);
+
+    await clickTestId(
+      client,
+      sessionId,
+      "button-toggle-fullscreen-rich-editor-coverLetter",
+    );
+    await evaluate(
+      client,
+      sessionId,
+      `new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)))`,
+    );
+    const compactAfterFullscreen = await evaluate(
+      client,
+      sessionId,
+      `(() => {
+        const root = document.querySelector('[data-testid="rich-editor-coverLetter"]');
+        const scroll = root?.querySelector('[data-testid="rich-editor-coverLetter-scroll"]');
+        const editor = root?.querySelector('.ProseMirror');
+        if (!(scroll instanceof HTMLElement) || !(editor instanceof HTMLElement)) {
+          throw new Error("The desktop compact cover-letter editor was not restored.");
+        }
+        return {
+          scrollTop: scroll.scrollTop,
+          maxScrollTop: Math.max(0, scroll.scrollHeight - scroll.clientHeight),
+          focused: document.activeElement === editor,
+          headingCount: editor.querySelectorAll(":scope > h2").length,
+          listCount: editor.querySelectorAll(":scope > ul, :scope > ol").length,
+          linkCount: editor.querySelectorAll("a").length,
+        };
+      })()`,
+    );
+    assert.equal(
+      compactAfterFullscreen.scrollTop,
+      Math.min(
+        fullscreenState.scrollTop,
+        compactAfterFullscreen.maxScrollTop,
+      ),
+      "desktop compact cover-letter editing should restore the fullscreen scroll position within the compact bounds",
+    );
+    assert.equal(
+      compactAfterFullscreen.focused,
+      true,
+      "leaving fullscreen should restore focus to the desktop cover-letter editing surface",
+    );
+    assert.ok(
+      compactAfterFullscreen.headingCount > 0 &&
+        compactAfterFullscreen.listCount > 0 &&
+        compactAfterFullscreen.linkCount > 0,
+      `leaving fullscreen should retain desktop cover-letter headings, lists, and links: ${JSON.stringify(compactAfterFullscreen)}`,
     );
   } finally {
     await client?.close();
