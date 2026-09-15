@@ -14898,13 +14898,20 @@ test("keeps compact editors usable on narrow mobile screens", async () => {
         ) {
           throw new Error("The mobile source editor continuity controls were not mounted.");
         }
-        scroll.scrollTop = Math.min(160, scroll.scrollHeight - scroll.clientHeight);
+        const maxScrollTop = Math.max(0, scroll.scrollHeight - scroll.clientHeight);
         editor.focus();
+        scroll.scrollTop = Math.min(160, maxScrollTop);
         return {
           scrollTop: scroll.scrollTop,
+          maxScrollTop,
           focused: document.activeElement === editor,
         };
       })()`,
+    );
+    assert.ok(
+      sourceScrollBeforeFullscreen.maxScrollTop > 0 &&
+        sourceScrollBeforeFullscreen.scrollTop > 0,
+      `the mobile source editor should record a nonzero compact scroll position: ${JSON.stringify(sourceScrollBeforeFullscreen)}`,
     );
     assert.equal(
       sourceScrollBeforeFullscreen.focused,
