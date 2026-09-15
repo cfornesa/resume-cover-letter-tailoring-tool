@@ -43,6 +43,7 @@ import {
 import {
   importResumeFile,
   ResumeImportError,
+  resumeImportSuccessMessage,
 } from '@/lib/resume-import';
 import {
   createResume,
@@ -2682,15 +2683,7 @@ function Home() {
           }
           setResumeFeedback({
             kind: 'success',
-            message: `${
-               imported.format === 'pdf'
-                 ? 'PDF text'
-                 : imported.format === 'html'
-                   ? 'Formatted HTML'
-                   : imported.format === 'docx'
-                     ? 'Formatted DOCX'
-                   : 'Text file'
-            } imported and saved locally.`,
+            message: resumeImportSuccessMessage(imported.format),
           });
           clearStorageRecovery('resume');
         },

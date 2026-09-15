@@ -46,6 +46,19 @@ export interface ImportedResume {
   format: ResumeImportFormat;
 }
 
+export function resumeImportSuccessMessage(format: ResumeImportFormat): string {
+  switch (format) {
+    case "pdf":
+      return "PDF text imported and saved locally. Formatting and clickable links are not retained; choose DOCX to keep editable links.";
+    case "html":
+      return "Formatted HTML imported and saved locally.";
+    case "docx":
+      return "Formatted DOCX imported and saved locally.";
+    case "text":
+      return "Text file imported and saved locally.";
+  }
+}
+
 function extensionOf(fileName: string): string {
   const lastDot = fileName.lastIndexOf(".");
   return lastDot === -1 ? "" : fileName.slice(lastDot).toLowerCase();

@@ -4,6 +4,7 @@ import {
   importResumeFile,
   MAX_RESUME_FILE_BYTES,
   ResumeImportError,
+  resumeImportSuccessMessage,
 } from "./resume-import";
 import { createExportFile } from "./export";
 import { serializeRichDocument } from "./rich-document";
@@ -147,6 +148,21 @@ test("imports and normalizes UTF-8 plain text without sending file bytes elsewhe
     source: "upload",
     format: "text",
   });
+});
+
+test("describes which imported formats retain editable content", () => {
+  assert.equal(
+    resumeImportSuccessMessage("pdf"),
+    "PDF text imported and saved locally. Formatting and clickable links are not retained; choose DOCX to keep editable links.",
+  );
+  assert.equal(
+    resumeImportSuccessMessage("docx"),
+    "Formatted DOCX imported and saved locally.",
+  );
+  assert.equal(
+    resumeImportSuccessMessage("html"),
+    "Formatted HTML imported and saved locally.",
+  );
 });
 
 test("rejects cancellation, unsupported files, invalid UTF-8, empty files, and oversized files", async () => {

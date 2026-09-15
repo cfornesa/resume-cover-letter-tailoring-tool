@@ -4997,6 +4997,90 @@ test("keeps undefined Word styles as plain paragraphs in the browser import flow
   }
 });
 
+test("warns that PDF imports do not retain formatted links", async () => {
+  const appPort = await getFreePort();
+  const appProcess = spawn(
+    "pnpm",
+    ["--filter", "@workspace/resume-tailoring", "run", "dev"],
+    {
+      env: {
+        ...process.env,
+        BASE_PATH: "/",
+        PORT: String(appPort),
+        NODE_ENV: "test",
+      },
+      detached: true,
+      stdio: "ignore",
+    },
+  );
+  const browserProfile = await mkdtemp(
+    join(tmpdir(), "pdf-import-warning-browser-"),
+  );
+  let browser;
+  let client;
+  let sessionId;
+
+  try {
+    const appUrl = `http://127.0.0.1:${appPort}/`;
+    await waitForHttp(appUrl);
+    ({ browser, client, sessionId } = await launchBrowser(
+      appUrl,
+      browserProfile,
+    ));
+
+    await waitForTestId(client, sessionId, "textarea-resume");
+    await waitForTextareas(client, sessionId, {
+      resume: "",
+      jobDescription: "",
+    });
+    await evaluate(
+      client,
+      sessionId,
+      `import("/src/lib/resume-import.fixtures.ts").then(({ textPdfFixture }) => {
+        const input = document.querySelector('[data-testid="input-resume-file"]');
+        if (!(input instanceof HTMLInputElement)) {
+          throw new Error("The resume file input was not mounted.");
+        }
+        const transfer = new DataTransfer();
+        transfer.items.add(
+          new File(
+            [textPdfFixture("PDF import fixture")],
+            "resume.pdf",
+            { type: "application/pdf" },
+          ),
+        );
+        input.files = transfer.files;
+        input.dispatchEvent(new Event("change", { bubbles: true }));
+        return true;
+      })`,
+    );
+
+    await waitForTestIdText(
+      client,
+      sessionId,
+      "resume-feedback",
+      "PDF text imported and saved locally. Formatting and clickable links are not retained; choose DOCX to keep editable links.",
+    );
+    const feedback = await evaluate(
+      client,
+      sessionId,
+      `document.querySelector('[data-testid="resume-feedback"]')?.textContent ?? ""`,
+    );
+    assert.match(feedback, /Formatting and clickable links are not retained/);
+    assert.doesNotMatch(feedback, /PDF import fixture/);
+  } finally {
+    await client?.close();
+    await stopProcess(browser);
+    await stopProcess(appProcess);
+    await rm(browserProfile, {
+      recursive: true,
+      force: true,
+      maxRetries: 10,
+      retryDelay: 100,
+    });
+  }
+});
+
 test("restores parsed job insights and generated results after storage retry", async () => {
   const appPort = await getFreePort();
   const appProcess = spawn(
