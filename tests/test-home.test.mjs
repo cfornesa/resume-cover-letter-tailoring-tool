@@ -14049,7 +14049,7 @@ test("preserves rich source paste while keeping visible text for workspace consu
         const editors = [...document.querySelectorAll(".ProseMirror")];
         if (editors.length < 2) throw new Error("Source editors were not mounted.");
         const values = [
-          "<h2>Candidate</h2><p><strong>Engineer</strong> <a href=\\"https://example.com\\">portfolio</a><script>alert(1)</script></p><ul><li>Built products</li></ul>",
+          "<h2>Candidate</h2><p><strong>Engineer</strong> <a href=\\"https://example.com\\">portfolio</a><br>with measurable results<script>alert(1)</script></p><ul><li>Built products</li></ul>",
           "<h2>Role</h2><p>Build <em>reliable</em> systems</p><ol><li>Lead delivery</li></ol>",
         ];
         editors.slice(0, 2).forEach((editor, index) => {
@@ -14084,7 +14084,7 @@ test("preserves rich source paste while keeping visible text for workspace consu
     );
     assert.equal(
       stored.resumeText,
-      "Candidate\nEngineer portfolio (https://example.com)\n- Built products",
+      "Candidate\nEngineer portfolio (https://example.com)\nwith measurable results\n- Built products",
     );
     assert.equal(
       stored.jobDescriptionText,
@@ -14107,6 +14107,11 @@ test("preserves rich source paste while keeping visible text for workspace consu
     assert.match(
       restored[0],
       /<a [^>]*href="https:\/\/example.com"[^>]*>portfolio<\/a>/,
+    );
+    assert.match(
+      restored[0],
+      /portfolio<\/a><br>with measurable results/,
+      "authored rich hard breaks should remain inline after reload",
     );
     assert.doesNotMatch(restored[0], /script|alert/);
     assert.match(restored[1], /<em>reliable<\/em>/);

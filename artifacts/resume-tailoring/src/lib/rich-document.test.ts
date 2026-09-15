@@ -33,13 +33,20 @@ describe('rich document conversion', () => {
     );
   });
 
-  test('hydrates hard-broken saved lines as separate paragraphs for list input', () => {
+  test('splits legacy line-oriented text without splitting intentional rich hard breaks', () => {
+    assert.equal(
+      richDocumentToEditorHtml(
+        'First resume line\nSecond resume line\nThird resume line',
+        { splitParagraphBreaks: true },
+      ),
+      '<p>First resume line</p><p>Second resume line</p><p>Third resume line</p>',
+    );
     const stored = serializeRichDocument(
-      '<p>First resume line<br>Second resume line<br>Third resume line</p>',
+      '<p>First rich line<br>Second rich line<br>Third rich line</p>',
     );
     assert.equal(
       richDocumentToEditorHtml(stored, { splitParagraphBreaks: true }),
-      '<p>First resume line</p><p>Second resume line</p><p>Third resume line</p>',
+      '<p>First rich line<br>Second rich line<br>Third rich line</p>',
     );
   });
 

@@ -393,7 +393,10 @@ export function richDocumentToEditorHtml(
 ): string {
   const html = storedHtml(value);
   if (!html) return plainTextToEditorHtml(value, options);
-  return sanitizeRichHtml(html, options);
+  // A marked document already carries the author's block structure. In
+  // particular, a <br> may be intentional inline formatting, so only legacy
+  // unmarked text should use splitParagraphBreaks to scope list input.
+  return sanitizeRichHtml(html);
 }
 
 export function richDocumentToPlainText(value: string): string {
