@@ -10,6 +10,7 @@ import { createExportFile } from "./export";
 import { serializeRichDocument } from "./rich-document";
 import {
   docxFixture,
+  fragmentedTextPdfFixture,
   inheritedHeadingStyles,
   nonParagraphStyleParagraphs,
   nonParagraphStyles,
@@ -260,6 +261,89 @@ test("preserves safe PDF link annotations in the editable rich document", async 
     imported.richText ?? "",
     /<a href="https:\/\/example\.com\/portfolio">Portfolio<\/a>/,
   );
+});
+
+test("preserves one PDF link across wrapped text placements without linking nearby text", async () => {
+  const href = "https://example.com/portfolio";
+  const imported = await importResumeFile(
+    file(
+      "wrapped-link.pdf",
+      fragmentedTextPdfFixture(
+        [
+          { text: "See", x: 72, y: 720 },
+          { text: "our", x: 100, y: 720 },
+          { text: "portfolio", x: 72, y: 700 },
+          { text: "page", x: 125, y: 700 },
+          { text: "nearby", x: 180, y: 700 },
+        ],
+        [
+          {
+            href,
+            rect: [70, 697, 190, 735],
+            quadPoints: [
+              70, 735, 130, 735, 70, 717, 130, 717,
+              70, 715, 145, 715, 70, 697, 145, 697,
+            ],
+          },
+        ],
+      ),
+      "application/pdf",
+    ),
+  );
+
+  assert.match(
+    imported.richText ?? "",
+    new RegExp(`<a href="${escapeRegExp(href)}">See our</a>`),
+  );
+  assert.match(
+    imported.richText ?? "",
+    new RegExp(
+      `<a href="${escapeRegExp(href)}">portfolio</a> <a href="${escapeRegExp(
+        href,
+      )}">page</a>`,
+    ),
+  );
+  assert.doesNotMatch(
+    imported.richText ?? "",
+    new RegExp(`<a href="${escapeRegExp(href)}">nearby</a>`),
+  );
+});
+
+test("leaves text under overlapping PDF link annotations unlinked", async () => {
+  const imported = await importResumeFile(
+    file(
+      "overlapping-links.pdf",
+      fragmentedTextPdfFixture(
+        [
+          { text: "Safe", x: 72, y: 720 },
+          { text: "Ambiguous", x: 110, y: 720 },
+          { text: "nearby", x: 190, y: 720 },
+        ],
+        [
+          {
+            href: "https://example.com/safe",
+            rect: [70, 717, 100, 735],
+          },
+          {
+            href: "https://example.com/one",
+            rect: [108, 717, 180, 735],
+          },
+          {
+            href: "https://example.com/two",
+            rect: [108, 717, 180, 735],
+          },
+        ],
+      ),
+      "application/pdf",
+    ),
+  );
+
+  assert.match(
+    imported.richText ?? "",
+    /<a href="https:\/\/example\.com\/safe">Safe<\/a>/,
+  );
+  assert.doesNotMatch(imported.richText ?? "", /<a [^>]*>Ambiguous<\/a>/);
+  assert.doesNotMatch(imported.richText ?? "", /<a [^>]*>nearby<\/a>/);
 });
 
 test("imports supported HTML with safe rich content and visible text", async () => {

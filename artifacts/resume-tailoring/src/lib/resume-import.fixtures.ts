@@ -129,6 +129,72 @@ export function textPdfFixture(text: string, linkHref?: string): Uint8Array {
   return new TextEncoder().encode(pdf);
 }
 
+export type TextPdfFragment = {
+  text: string;
+  x: number;
+  y: number;
+};
+
+export type TextPdfLink = {
+  href: string;
+  rect: [number, number, number, number];
+  quadPoints?: number[];
+};
+
+function escapePdfString(value: string): string {
+  return value.replace(/([\\()])/g, "\\$1");
+}
+
+export function fragmentedTextPdfFixture(
+  fragments: TextPdfFragment[],
+  links: TextPdfLink[],
+): Uint8Array {
+  const stream = [
+    "BT",
+    "/F1 12 Tf",
+    ...fragments.map(
+      ({ text, x, y }) =>
+        `1 0 0 1 ${x} ${y} Tm (${escapePdfString(text)}) Tj`,
+    ),
+    "ET",
+  ].join("\n");
+  const annotationStart = 6;
+  const annotationRefs = links.map(
+    (_, index) => `${annotationStart + index} 0 R`,
+  );
+  const pageAnnotations = annotationRefs.length
+    ? ` /Annots [${annotationRefs.join(" ")}]`
+    : "";
+  const objects = [
+    "<< /Type /Catalog /Pages 2 0 R >>",
+    "<< /Type /Pages /Kids [3 0 R] /Count 1 >>",
+    `<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Resources << /Font << /F1 4 0 R >> >> /Contents 5 0 R${pageAnnotations} >>`,
+    "<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>",
+    `<< /Length ${new TextEncoder().encode(stream).length} >>\nstream\n${stream}\nendstream`,
+    ...links.map(
+      ({ href, rect, quadPoints }) =>
+        `<< /Type /Annot /Subtype /Link /Rect [${rect.join(" ")}]${
+          quadPoints ? ` /QuadPoints [${quadPoints.join(" ")}]` : ""
+        } /A << /S /URI /URI (${escapePdfString(href)}) >> >>`,
+    ),
+  ];
+  let pdf = "%PDF-1.4\n";
+  const offsets = [0];
+  for (let index = 0; index < objects.length; index += 1) {
+    offsets.push(pdf.length);
+    pdf += `${index + 1} 0 obj\n${objects[index]}\nendobj\n`;
+  }
+  const xrefOffset = pdf.length;
+  pdf += `xref\n0 ${objects.length + 1}\n0000000000 65535 f \n`;
+  for (const offset of offsets.slice(1)) {
+    pdf += `${String(offset).padStart(10, "0")} 00000 n \n`;
+  }
+  pdf += `trailer\n<< /Size ${
+    objects.length + 1
+  } /Root 1 0 R >>\nstartxref\n${xrefOffset}\n%%EOF`;
+  return new TextEncoder().encode(pdf);
+}
+
 export const styledHeadingParagraphs = [
   '<w:p><w:pPr><w:pStyle w:val="ResumeSection"/></w:pPr><w:r><w:t>Experience</w:t></w:r></w:p>',
   '<w:p><w:pPr><w:pStyle w:val="ResumeSubsection"/></w:pPr><w:r><w:t>Selected work</w:t></w:r></w:p>',

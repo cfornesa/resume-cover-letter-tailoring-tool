@@ -40,3 +40,4 @@
 - [Rich source persistence validation](rich-source-persistence.md) — parsed job saves must preserve optional rich source data while validating normalized visible text.
 - [Export link boundaries](export-link-boundaries.md) — keep adjacent same-target links distinct while allowing wrapped chunks from one link to merge.
 - [Safe PDF link import](pdf-import-links.md) — retain only validated, unambiguous web/email annotations; otherwise preserve visible text with the text-only fallback.
+- [PDF annotation quad points](pdf-annotation-quads.md) — prefer validated per-line quad areas over broad link rectangles when importing wrapped PDF labels.

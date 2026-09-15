@@ -1048,6 +1048,58 @@ function rectanglesOverlap(
   );
 }
 
+function pdfNumberArray(value: unknown): number[] | undefined {
+  if (Array.isArray(value)) {
+    return value.every(
+      (entry) => typeof entry === "number" && Number.isFinite(entry),
+    )
+      ? value
+      : undefined;
+  }
+  if (!ArrayBuffer.isView(value)) return undefined;
+  const values = Array.from(value as unknown as ArrayLike<unknown>);
+  return values.every(
+    (entry) => typeof entry === "number" && Number.isFinite(entry),
+  )
+    ? (values as number[])
+    : undefined;
+}
+
+function pdfLinkAreas(annotation: {
+  rect?: unknown;
+  quadPoints?: unknown;
+}): number[][] {
+  if (annotation.quadPoints !== undefined && annotation.quadPoints !== null) {
+    const points = pdfNumberArray(annotation.quadPoints);
+    if (!points || points.length < 8 || points.length % 8 !== 0) return [];
+
+    const areas: number[][] = [];
+    for (let index = 0; index < points.length; index += 8) {
+      const xValues = [
+        points[index],
+        points[index + 2],
+        points[index + 4],
+        points[index + 6],
+      ];
+      const yValues = [
+        points[index + 1],
+        points[index + 3],
+        points[index + 5],
+        points[index + 7],
+      ];
+      const x1 = Math.min(...xValues);
+      const y1 = Math.min(...yValues);
+      const x2 = Math.max(...xValues);
+      const y2 = Math.max(...yValues);
+      if (x2 <= x1 || y2 <= y1) return [];
+      areas.push([x1, y1, x2, y2]);
+    }
+    return areas;
+  }
+
+  return Array.isArray(annotation.rect) ? [annotation.rect as number[]] : [];
+}
+
 function pdfLinkHref(annotation: {
   url?: unknown;
   unsafeUrl?: unknown;
@@ -1096,17 +1148,19 @@ function pageRichText(
     const annotation = value as {
       subtype?: unknown;
       rect?: unknown;
+      quadPoints?: unknown;
       url?: unknown;
       unsafeUrl?: unknown;
     };
     if (annotation.subtype !== "Link") continue;
-    if (!Array.isArray(annotation.rect)) continue;
     const href = pdfLinkHref(annotation);
     if (!href) continue;
+    const areas = pdfLinkAreas(annotation);
+    if (!areas.length) continue;
     const matches = placements.filter(
       (placement) =>
         placement.text.trim() &&
-        rectanglesOverlap(placement, annotation.rect as number[]),
+        areas.some((area) => rectanglesOverlap(placement, area)),
     );
     if (!matches.length) continue;
     for (const match of matches) {
