@@ -49,7 +49,7 @@ export interface ImportedResume {
 export function resumeImportSuccessMessage(format: ResumeImportFormat): string {
   switch (format) {
     case "pdf":
-      return "PDF text imported and saved locally. Formatting and clickable links are not retained; choose DOCX to keep editable links.";
+      return "PDF text imported and saved locally. Formatting is not retained; approved clickable links are retained when their visible labels can be mapped safely.";
     case "html":
       return "Formatted HTML imported and saved locally.";
     case "docx":
@@ -925,6 +925,22 @@ async function readDocxFile(file: ResumeImportFile): Promise<string> {
   }
 }
 
+type PdfTextPlacement = {
+  index: number;
+  text: string;
+  x1: number;
+  y1: number;
+  x2: number;
+  y2: number;
+  y: number;
+  hasEOL: boolean;
+};
+
+type PdfPageImport = {
+  text: string;
+  richText?: string;
+};
+
 function pageText(items: unknown[]): string {
   const lines: string[] = [];
   let currentLine = "";
@@ -959,7 +975,204 @@ function pageText(items: unknown[]): string {
   return lines.join("\n");
 }
 
-async function readPdfFile(file: ResumeImportFile): Promise<string> {
+function escapePdfHtml(value: string): string {
+  return value
+    .replace(/&/g, "&amp;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;")
+    .replace(/"/g, "&quot;")
+    .replace(/'/g, "&#39;");
+}
+
+function pdfTextPlacements(items: unknown[]): PdfTextPlacement[] {
+  const placements: PdfTextPlacement[] = [];
+  for (const [index, value] of items.entries()) {
+    if (!value || typeof value !== "object" || !("str" in value)) continue;
+    const item = value as {
+      str?: unknown;
+      transform?: unknown;
+      width?: unknown;
+      height?: unknown;
+      hasEOL?: unknown;
+    };
+    if (
+      typeof item.str !== "string" ||
+      !item.str ||
+      !Array.isArray(item.transform) ||
+      typeof item.transform[4] !== "number" ||
+      typeof item.transform[5] !== "number" ||
+      typeof item.width !== "number" ||
+      typeof item.height !== "number" ||
+      !Number.isFinite(item.transform[4]) ||
+      !Number.isFinite(item.transform[5]) ||
+      !Number.isFinite(item.width) ||
+      !Number.isFinite(item.height)
+    ) {
+      continue;
+    }
+    const x = item.transform[4];
+    const y = item.transform[5];
+    const width = Math.abs(item.width);
+    const height = Math.abs(item.height);
+    if (!width || !height) continue;
+    placements.push({
+      index,
+      text: item.str,
+      x1: x,
+      y1: y,
+      x2: x + width,
+      y2: y + height,
+      y,
+      hasEOL: item.hasEOL === true,
+    });
+  }
+  return placements;
+}
+
+function rectanglesOverlap(
+  left: Pick<PdfTextPlacement, "x1" | "y1" | "x2" | "y2">,
+  right: number[],
+): boolean {
+  if (right.length !== 4 || !right.every(Number.isFinite)) return false;
+  const [x1, y1, x2, y2] = right;
+  return (
+    Math.min(left.x2, Math.max(x1, x2)) >
+      Math.max(left.x1, Math.min(x1, x2)) &&
+    Math.min(left.y2, Math.max(y1, y2)) >
+      Math.max(left.y1, Math.min(y1, y2))
+  );
+}
+
+function pdfLinkHref(annotation: {
+  url?: unknown;
+  unsafeUrl?: unknown;
+}): string {
+  const candidate =
+    typeof annotation.unsafeUrl === "string"
+      ? annotation.unsafeUrl
+      : typeof annotation.url === "string"
+        ? annotation.url
+        : undefined;
+  const normalized = candidate?.trim();
+  if (
+    !normalized ||
+    /[\u0000-\u001f\u007f]/.test(normalized) ||
+    !/^(?:https?:\/\/|mailto:)/i.test(normalized)
+  ) {
+    throw new ResumeImportError(
+      "unreadable",
+      "This PDF contains an unsupported link destination. Only approved web and email links can be re-imported safely.",
+    );
+  }
+  try {
+    const url = new URL(normalized);
+    if (
+      url.protocol !== "http:" &&
+      url.protocol !== "https:" &&
+      url.protocol !== "mailto:"
+    ) {
+      throw new Error("unsupported protocol");
+    }
+  } catch {
+    throw new ResumeImportError(
+      "unreadable",
+      "This PDF contains an unsupported link destination. Only approved web and email links can be re-imported safely.",
+    );
+  }
+  return normalized;
+}
+
+function pageRichText(
+  items: unknown[],
+  annotations: unknown[],
+): string | undefined {
+  const placements = pdfTextPlacements(items);
+  const hrefByItem = new Map<number, string>();
+  let linkCount = 0;
+
+  for (const value of annotations) {
+    if (!value || typeof value !== "object") continue;
+    const annotation = value as {
+      subtype?: unknown;
+      rect?: unknown;
+      url?: unknown;
+      unsafeUrl?: unknown;
+    };
+    if (annotation.subtype !== "Link") continue;
+    linkCount += 1;
+    if (!Array.isArray(annotation.rect)) {
+      throw new ResumeImportError(
+        "unreadable",
+        "This PDF contains a link annotation without a readable destination area.",
+      );
+    }
+    const href = pdfLinkHref(annotation);
+    const matches = placements.filter(
+      (placement) =>
+        placement.text.trim() &&
+        rectanglesOverlap(placement, annotation.rect as number[]),
+    );
+    if (!matches.length) {
+      throw new ResumeImportError(
+        "unreadable",
+        "This PDF contains a link annotation that could not be mapped safely to a visible text label.",
+      );
+    }
+    for (const match of matches) {
+      const previous = hrefByItem.get(match.index);
+      if (previous !== undefined && previous !== href) {
+        throw new ResumeImportError(
+          "unreadable",
+          "This PDF contains an ambiguous link annotation mapping. The link was not imported.",
+        );
+      }
+      hrefByItem.set(match.index, href);
+    }
+  }
+
+  if (!linkCount) return undefined;
+
+  const lines: string[] = [];
+  let currentLine: Array<{ text: string; href?: string }> = [];
+  let currentY: number | undefined;
+  const flushLine = () => {
+    if (!currentLine.length) return;
+    lines.push(
+      `<p>${currentLine
+        .map(({ text, href }) =>
+          href
+            ? `<a href="${escapePdfHtml(href)}">${escapePdfHtml(text)}</a>`
+            : escapePdfHtml(text),
+        )
+        .join("")}</p>`,
+    );
+    currentLine = [];
+  };
+
+  for (const placement of placements) {
+    const startsNewLine =
+      currentLine.length > 0 &&
+      ((typeof currentY === "number" &&
+        Math.abs(placement.y - currentY) > 2) ||
+        placement.hasEOL);
+    if (startsNewLine) flushLine();
+    if (
+      currentLine.length &&
+      !currentLine[currentLine.length - 1].text.endsWith(" ")
+    ) {
+      currentLine.push({ text: " " });
+    }
+    currentLine.push({
+      text: placement.text,
+      href: hrefByItem.get(placement.index),
+    });
+    currentY = placement.y;
+  }
+  flushLine();
+  return serializeRichDocument(lines.join(""));
+}
+
+async function readPdfFile(file: ResumeImportFile): Promise<PdfPageImport> {
   const bytes = new Uint8Array(await file.arrayBuffer());
   const header = new TextDecoder("latin1").decode(bytes.slice(0, 5));
   if (header !== "%PDF-") {
@@ -989,13 +1202,38 @@ async function readPdfFile(file: ResumeImportFile): Promise<string> {
       }
 
       const pages: string[] = [];
+      const richPages: string[] = [];
+      let hasRichPages = false;
       for (let pageNumber = 1; pageNumber <= pdf.numPages; pageNumber += 1) {
         const page = await pdf.getPage(pageNumber);
         const content = await page.getTextContent();
+        const annotations = await page.getAnnotations({ intent: "display" });
         const text = pageText(content.items);
         if (text) pages.push(text);
+        const richText = pageRichText(content.items, annotations);
+        if (richText) {
+          hasRichPages = true;
+          richPages.push(richText);
+        } else if (text) {
+          richPages.push(
+            serializeRichDocument(`<p>${escapePdfHtml(text)}</p>`),
+          );
+        }
       }
-      return pages.join("\n\n");
+      return {
+        text: pages.join("\n\n"),
+        richText: hasRichPages
+          ? serializeRichDocument(
+              richPages
+                .map((page) =>
+                  page
+                    .replace(/^<!-- draftline-rich-document:v1 -->\s*/, "")
+                    .trim(),
+                )
+                .join("<p></p>"),
+            )
+          : undefined,
+      };
     } finally {
       await pdf.destroy().catch(() => undefined);
     }
@@ -1037,10 +1275,23 @@ export async function importResumeFile(
       format,
     };
   }
-  const text =
+  const imported =
     format === "text" ? await readTextFile(file) : await readPdfFile(file);
+  if (format === "pdf") {
+    const pdf = imported as PdfPageImport;
+    const richText = pdf.richText;
+    return {
+      rawText: validateResumeText(
+        richText ? richDocumentToPlainText(richText) : pdf.text,
+        format,
+      ),
+      ...(richText ? { richText } : {}),
+      source: "upload",
+      format,
+    };
+  }
   return {
-    rawText: validateResumeText(text, format),
+    rawText: validateResumeText(imported as string, format),
     source: "upload",
     format,
   };

@@ -26,13 +26,33 @@ function file(name: string, contents: Uint8Array, type = "") {
   };
 }
 
-function textPdf(text: string): Uint8Array {
+function textPdf(
+  text: string,
+  annotationMode?: "unsupported" | "ambiguous",
+): Uint8Array {
+  const annotationObjects =
+    annotationMode === "unsupported"
+      ? [
+          "<< /Type /Annot /Subtype /Link /Rect [72 717 220 735] /A << /S /GoTo /D [1 0 R /Fit] >> >>",
+        ]
+      : annotationMode === "ambiguous"
+        ? [
+            "<< /Type /Annot /Subtype /Link /Rect [72 717 220 735] /A << /S /URI /URI (https://example.com/one) >> >>",
+            "<< /Type /Annot /Subtype /Link /Rect [72 717 220 735] /A << /S /URI /URI (https://example.com/two) >> >>",
+          ]
+        : [];
+  const annotationRefs = annotationObjects.map(
+    (_, index) => `${6 + index} 0 R`,
+  );
   const objects = [
     "<< /Type /Catalog /Pages 2 0 R >>",
     "<< /Type /Pages /Kids [3 0 R] /Count 1 >>",
-    "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Resources << /Font << /F1 4 0 R >> >> /Contents 5 0 R >>",
+    `<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Resources << /Font << /F1 4 0 R >> >> /Contents 5 0 R${
+      annotationRefs.length ? ` /Annots [${annotationRefs.join(" ")}]` : ""
+    } >>`,
     "<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>",
     `<< /Length ${text.length + 31} >>\nstream\nBT /F1 12 Tf 72 720 Td (${text}) Tj ET\nendstream`,
+    ...annotationObjects,
   ];
   let pdf = "%PDF-1.4\n";
   const offsets = [0];
@@ -153,7 +173,7 @@ test("imports and normalizes UTF-8 plain text without sending file bytes elsewhe
 test("describes which imported formats retain editable content", () => {
   assert.equal(
     resumeImportSuccessMessage("pdf"),
-    "PDF text imported and saved locally. Formatting and clickable links are not retained; choose DOCX to keep editable links.",
+    "PDF text imported and saved locally. Formatting is not retained; approved clickable links are retained when their visible labels can be mapped safely.",
   );
   assert.equal(
     resumeImportSuccessMessage("docx"),
@@ -282,19 +302,57 @@ test("preserves unusual approved link destinations through a DOCX round trip", a
   }
 });
 
-test("reports the documented PDF text-only limitation without rewriting unusual link destinations", async () => {
+test("preserves unusual approved link destinations through a PDF round trip", async () => {
   const imported = await importExportedResume("pdf");
 
   assert.equal(imported.format, "pdf");
-  assert.equal(imported.richText, undefined);
   assert.equal(
     imported.rawText,
-    "Tailored Resume\nAngle target Backslash target Whitespace target",
+    "Tailored Resume\nAngle target (https://example.com/path<angle>) Backslash target (https://example.com/path\\segment) Whitespace target (https://example.com/path with spaces)",
   );
   for (const link of unusualRichLinks) {
-    assert.match(imported.rawText, new RegExp(link.label));
-    assert.doesNotMatch(imported.rawText, new RegExp(escapeRegExp(link.href)));
+    assert.match(
+      imported.richText ?? "",
+      new RegExp(
+        `<a href="${escapeRegExp(link.serializedHref)}">${link.label}<\\/a>`,
+      ),
+    );
+    assert.match(
+      imported.rawText,
+      new RegExp(`${link.label} \\(${escapeRegExp(link.href)}\\)`),
+    );
   }
+});
+
+test("rejects PDF links that lack approved destinations or map ambiguously", async () => {
+  await assert.rejects(
+    () =>
+      importResumeFile(
+        file(
+          "unsupported-link.pdf",
+          textPdf("Unsupported destination", "unsupported"),
+          "application/pdf",
+        ),
+      ),
+    (error: unknown) =>
+      error instanceof ResumeImportError &&
+      error.code === "unreadable" &&
+      /unsupported link destination/.test(error.message),
+  );
+  await assert.rejects(
+    () =>
+      importResumeFile(
+        file(
+          "ambiguous-links.pdf",
+          textPdf("Ambiguous destination", "ambiguous"),
+          "application/pdf",
+        ),
+      ),
+    (error: unknown) =>
+      error instanceof ResumeImportError &&
+      error.code === "unreadable" &&
+      /ambiguous link annotation mapping/.test(error.message),
+  );
 });
 
 test("preserves custom paragraph styles that inherit from Word headings", async () => {
