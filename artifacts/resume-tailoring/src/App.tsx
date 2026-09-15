@@ -55,6 +55,7 @@ import {
   deleteResume,
   getGeneration,
   getRichDraftLastSavedAt,
+  getRichDraftSaveFailureAt,
   hasRichDraftSaveFailure,
   getJobDescription,
   getPendingAtsRecovery,
@@ -70,6 +71,7 @@ import {
   markRichDraftSaveFailure,
   saveWorkspaceDraft,
   setRichDraftLastSavedAt,
+  subscribeToRichDraftLastSaved,
   subscribeToLibrary,
   subscribeToWorkspaceDraft,
   updateJobDescription as updateStoredJobDescription,
@@ -1053,6 +1055,43 @@ function Home() {
       });
     });
   }, [applyDraftSnapshot, draftHydrated]);
+
+  useEffect(() => {
+    if (!draftHydrated) return;
+
+    return subscribeToRichDraftLastSaved((change) => {
+      setGenerationLastSavedAt((current) => {
+        const currentLastSavedAt = current[change.generationId];
+        const failedAt = change.lastSavedAt
+          ? getRichDraftSaveFailureAt(change.generationId)
+          : undefined;
+        if (
+          change.lastSavedAt &&
+          currentLastSavedAt &&
+          change.lastSavedAt <= currentLastSavedAt
+        ) {
+          return current;
+        }
+        if (
+          change.lastSavedAt &&
+          failedAt &&
+          change.lastSavedAt <= failedAt
+        ) {
+          return current;
+        }
+        if (!change.lastSavedAt) {
+          if (!(change.generationId in current)) return current;
+          const next = { ...current };
+          delete next[change.generationId];
+          return next;
+        }
+        return {
+          ...current,
+          [change.generationId]: change.lastSavedAt,
+        };
+      });
+    });
+  }, [draftHydrated]);
 
   const flushDraft = useCallback((): Promise<void> => {
     if (!draftHydratedRef.current) return Promise.resolve();

@@ -260,6 +260,10 @@ export const RICH_DRAFT_LAST_SAVED_STORAGE_KEY =
   "draftline-rich-draft-last-saved";
 export const RICH_DRAFT_SAVE_FAILURE_STORAGE_KEY =
   "draftline-rich-draft-save-failures";
+const RICH_DRAFT_LAST_SAVED_CHANNEL_NAME =
+  "draftline-rich-draft-last-saved-updates";
+const RICH_DRAFT_LAST_SAVED_SIGNAL_KEY =
+  `${RICH_DRAFT_LAST_SAVED_CHANNEL_NAME}:signal`;
 
 export interface PendingAtsRecovery {
   generationId: string;
@@ -267,6 +271,15 @@ export interface PendingAtsRecovery {
   report: AtsReport;
   storageErrorKind: LocalStorageErrorKind;
 }
+
+export interface RichDraftLastSavedChange {
+  generationId: string;
+  lastSavedAt?: string;
+}
+
+export type RichDraftLastSavedListener = (
+  change: RichDraftLastSavedChange,
+) => void;
 
 const localStorageErrorMessages: Record<LocalStorageErrorKind, string> = {
   quota: "Browser storage is full.",
@@ -477,6 +490,130 @@ function setRichDraftLastSavedTimes(times: Record<string, string>): boolean {
   }
 }
 
+const richDraftLastSavedListeners = new Set<RichDraftLastSavedListener>();
+let richDraftLastSavedChannel: BroadcastChannel | undefined;
+let richDraftLastSavedStorageListenerAttached = false;
+let richDraftLastSavedSignalCounter = 0;
+
+function parseRichDraftLastSavedChange(
+  value: unknown,
+): RichDraftLastSavedChange | undefined {
+  if (typeof value !== "object" || value === null) return undefined;
+  const candidate = value as Record<string, unknown>;
+  if (!RecordIdSchema.safeParse(candidate.generationId).success) {
+    return undefined;
+  }
+  if (
+    candidate.lastSavedAt !== undefined &&
+    !TimestampSchema.safeParse(candidate.lastSavedAt).success
+  ) {
+    return undefined;
+  }
+  return {
+    generationId: candidate.generationId as string,
+    ...(candidate.lastSavedAt !== undefined
+      ? { lastSavedAt: candidate.lastSavedAt as string }
+      : {}),
+  };
+}
+
+function notifyRichDraftLastSavedListeners(
+  change: RichDraftLastSavedChange,
+): void {
+  for (const listener of richDraftLastSavedListeners) listener(change);
+}
+
+function getRichDraftLastSavedChannel(): BroadcastChannel | undefined {
+  if (
+    !richDraftLastSavedChannel &&
+    typeof window !== "undefined" &&
+    typeof BroadcastChannel !== "undefined"
+  ) {
+    richDraftLastSavedChannel = new BroadcastChannel(
+      RICH_DRAFT_LAST_SAVED_CHANNEL_NAME,
+    );
+    richDraftLastSavedChannel.onmessage = (event: MessageEvent<unknown>) => {
+      const change = parseRichDraftLastSavedChange(event.data);
+      if (change) notifyRichDraftLastSavedListeners(change);
+    };
+  }
+  return richDraftLastSavedChannel;
+}
+
+const handleRichDraftLastSavedStorageSignal = (event: StorageEvent): void => {
+  if (
+    event.key !== RICH_DRAFT_LAST_SAVED_SIGNAL_KEY ||
+    !event.newValue
+  ) {
+    return;
+  }
+  try {
+    const change = parseRichDraftLastSavedChange(JSON.parse(event.newValue));
+    if (change) notifyRichDraftLastSavedListeners(change);
+  } catch {
+    // A malformed cross-tab signal must not affect the active editor.
+  }
+};
+
+export function subscribeToRichDraftLastSaved(
+  listener: RichDraftLastSavedListener,
+): () => void {
+  richDraftLastSavedListeners.add(listener);
+  getRichDraftLastSavedChannel();
+  if (
+    !richDraftLastSavedStorageListenerAttached &&
+    typeof window !== "undefined"
+  ) {
+    window.addEventListener(
+      "storage",
+      handleRichDraftLastSavedStorageSignal,
+    );
+    richDraftLastSavedStorageListenerAttached = true;
+  }
+  return () => {
+    richDraftLastSavedListeners.delete(listener);
+    if (
+      richDraftLastSavedListeners.size === 0 &&
+      richDraftLastSavedStorageListenerAttached &&
+      typeof window !== "undefined"
+    ) {
+      window.removeEventListener(
+        "storage",
+        handleRichDraftLastSavedStorageSignal,
+      );
+      richDraftLastSavedStorageListenerAttached = false;
+    }
+    if (richDraftLastSavedListeners.size === 0 && richDraftLastSavedChannel) {
+      richDraftLastSavedChannel.close();
+      richDraftLastSavedChannel = undefined;
+    }
+  };
+}
+
+function publishRichDraftLastSavedChange(
+  change: RichDraftLastSavedChange,
+): void {
+  const channel = getRichDraftLastSavedChannel();
+  if (channel) {
+    channel.postMessage(change);
+    return;
+  }
+  if (typeof window === "undefined") return;
+  try {
+    richDraftLastSavedSignalCounter += 1;
+    window.localStorage.setItem(
+      RICH_DRAFT_LAST_SAVED_SIGNAL_KEY,
+      JSON.stringify({
+        ...change,
+        signal: richDraftLastSavedSignalCounter,
+      }),
+    );
+  } catch {
+    // The metadata write already succeeded; a blocked fallback signal is safe
+    // to ignore because it must not turn a successful save into a failure.
+  }
+}
+
 export function getRichDraftLastSavedAt(
   generationId: string,
 ): string | undefined {
@@ -489,30 +626,52 @@ export function setRichDraftLastSavedAt(
 ): boolean {
   const times = getRichDraftLastSavedTimes();
   times[generationId] = lastSavedAt;
-  return setRichDraftLastSavedTimes(times);
+  const saved = setRichDraftLastSavedTimes(times);
+  if (saved) {
+    publishRichDraftLastSavedChange({ generationId, lastSavedAt });
+  }
+  return saved;
 }
 
 export function clearRichDraftLastSavedAt(generationId: string): void {
   const times = getRichDraftLastSavedTimes();
   delete times[generationId];
-  setRichDraftLastSavedTimes(times);
-}
-
-function getRichDraftSaveFailures(): Set<string> {
-  const storage = browserRecoveryStorage();
-  if (!storage) return new Set();
-  try {
-    const raw = storage.getItem(RICH_DRAFT_SAVE_FAILURE_STORAGE_KEY);
-    if (!raw) return new Set();
-    const parsed: unknown = JSON.parse(raw);
-    if (!Array.isArray(parsed)) return new Set();
-    return new Set(parsed.filter((id): id is string => typeof id === "string"));
-  } catch {
-    return new Set();
+  if (setRichDraftLastSavedTimes(times)) {
+    publishRichDraftLastSavedChange({ generationId });
   }
 }
 
-function setRichDraftSaveFailures(failures: Set<string>): void {
+function getRichDraftSaveFailures(): Map<string, string | undefined> {
+  const storage = browserRecoveryStorage();
+  if (!storage) return new Map();
+  try {
+    const raw = storage.getItem(RICH_DRAFT_SAVE_FAILURE_STORAGE_KEY);
+    if (!raw) return new Map();
+    const parsed: unknown = JSON.parse(raw);
+    if (Array.isArray(parsed)) {
+      return new Map(
+        parsed
+          .filter((id): id is string => typeof id === "string")
+          .map((id) => [id, undefined]),
+      );
+    }
+    if (typeof parsed !== "object" || parsed === null) return new Map();
+    return new Map(
+      Object.entries(parsed).flatMap(([id, failedAt]) =>
+        RecordIdSchema.safeParse(id).success &&
+        TimestampSchema.safeParse(failedAt).success
+          ? [[id, failedAt as string]]
+          : [],
+      ),
+    );
+  } catch {
+    return new Map();
+  }
+}
+
+function setRichDraftSaveFailures(
+  failures: Map<string, string | undefined>,
+): void {
   const storage = browserRecoveryStorage();
   if (!storage) return;
   try {
@@ -521,7 +680,14 @@ function setRichDraftSaveFailures(failures: Set<string>): void {
     } else {
       storage.setItem(
         RICH_DRAFT_SAVE_FAILURE_STORAGE_KEY,
-        JSON.stringify([...failures]),
+        JSON.stringify(
+          Object.fromEntries(
+            [...failures].map(([id, failedAt]) => [
+              id,
+              failedAt ?? new Date().toISOString(),
+            ]),
+          ),
+        ),
       );
     }
   } catch {
@@ -533,9 +699,18 @@ export function hasRichDraftSaveFailure(generationId: string): boolean {
   return getRichDraftSaveFailures().has(generationId);
 }
 
-export function markRichDraftSaveFailure(generationId: string): void {
+export function getRichDraftSaveFailureAt(
+  generationId: string,
+): string | undefined {
+  return getRichDraftSaveFailures().get(generationId);
+}
+
+export function markRichDraftSaveFailure(
+  generationId: string,
+  failedAt = new Date().toISOString(),
+): void {
   const failures = getRichDraftSaveFailures();
-  failures.add(generationId);
+  failures.set(generationId, failedAt);
   setRichDraftSaveFailures(failures);
 }
 

@@ -12794,7 +12794,9 @@ test("autosaves rich edits after a pause and recovers from a failed write", asyn
       client,
       sessionId,
       `(() => {
-        const editor = document.querySelector(".ProseMirror");
+        const editor = document.querySelector(
+          '[data-testid="rich-editor-resume"] .ProseMirror',
+        );
         if (!(editor instanceof HTMLElement)) throw new Error("Rich editor was not mounted");
         editor.innerHTML = ${JSON.stringify(firstAutosavedHtml)};
         editor.dispatchEvent(new InputEvent("input", {
@@ -12840,7 +12842,9 @@ test("autosaves rich edits after a pause and recovers from a failed write", asyn
       client,
       sessionId,
       `(() => {
-        const editor = document.querySelector(".ProseMirror");
+        const editor = document.querySelector(
+          '[data-testid="rich-editor-resume"] .ProseMirror',
+        );
         if (!(editor instanceof HTMLElement)) throw new Error("Rich editor was not mounted");
         editor.innerHTML = ${JSON.stringify(failedAutosaveHtml)};
         editor.dispatchEvent(new InputEvent("input", {
@@ -12870,7 +12874,7 @@ test("autosaves rich edits after a pause and recovers from a failed write", asyn
       await evaluate(
         client,
         sessionId,
-        `document.querySelector(".ProseMirror")?.innerHTML`,
+        `document.querySelector('[data-testid="rich-editor-resume"] .ProseMirror')?.innerHTML`,
       ),
       failedAutosaveHtml,
       "a failed autosave must keep the current rich content in the editor",
@@ -12882,7 +12886,7 @@ test("autosaves rich edits after a pause and recovers from a failed write", asyn
       client,
       sessionId,
       "resume",
-      "Existing saved resume draft",
+      "Autosaved after the typing pause.",
     );
     await clickTestId(client, sessionId, "button-open-editor-resume");
     await waitForTestId(client, sessionId, "rich-editor-resume");
@@ -12902,7 +12906,9 @@ test("autosaves rich edits after a pause and recovers from a failed write", asyn
       client,
       sessionId,
       `(() => {
-        const editor = document.querySelector(".ProseMirror");
+        const editor = document.querySelector(
+          '[data-testid="rich-editor-resume"] .ProseMirror',
+        );
         if (!(editor instanceof HTMLElement)) throw new Error("Rich editor was not mounted");
         editor.innerHTML = ${JSON.stringify(retryHtml)};
         editor.dispatchEvent(new InputEvent("input", {
@@ -12956,7 +12962,7 @@ test("autosaves rich edits after a pause and recovers from a failed write", asyn
       await evaluate(
         client,
         sessionId,
-        `document.querySelector(".ProseMirror")?.innerHTML`,
+        `document.querySelector('[data-testid="rich-editor-resume"] .ProseMirror')?.innerHTML`,
       ),
       retryHtml,
       "autosaved rich content should survive a refresh",
@@ -12969,6 +12975,234 @@ test("autosaves rich edits after a pause and recovers from a failed write", asyn
       ),
       /^Last saved \d{1,2}:\d{2}/,
       "a confirmed rich resume save time should survive a refresh",
+    );
+  } finally {
+    await client?.close();
+    await stopProcess(browser);
+    await stopProcess(appProcess);
+    await rm(browserProfile, {
+      recursive: true,
+      force: true,
+      maxRetries: 10,
+      retryDelay: 100,
+    });
+  }
+});
+
+test("keeps rich autosave times synchronized across open tabs", async () => {
+  const appPort = await getFreePort();
+  const appProcess = spawn(
+    "pnpm",
+    ["--filter", "@workspace/resume-tailoring", "run", "dev"],
+    {
+      env: {
+        ...process.env,
+        BASE_PATH: "/",
+        PORT: String(appPort),
+        NODE_ENV: "test",
+      },
+      detached: true,
+      stdio: "ignore",
+    },
+  );
+  const browserProfile = await mkdtemp(
+    join(tmpdir(), "rich-editor-autosave-cross-tab-browser-"),
+  );
+  let browser;
+  let client;
+  let firstSessionId;
+  let secondSessionId;
+  let thirdSessionId;
+  let fourthSessionId;
+
+  const waitForRichSavedTime = (sessionId, type) =>
+    evaluate(
+      client,
+      sessionId,
+      `new Promise((resolve, reject) => {
+        const deadline = Date.now() + 5_000;
+        const check = () => {
+          const value = document.querySelector(
+            '[data-testid="rich-editor-last-saved-${type}"]',
+          )?.textContent ?? "";
+          if (/^Last saved \\d{1,2}:\\d{2}/.test(value)) {
+            resolve(value);
+            return;
+          }
+          if (Date.now() >= deadline) {
+            reject(new Error("Timed out waiting for ${type} autosave time."));
+            return;
+          }
+          setTimeout(check, 25);
+        };
+        check();
+      })`,
+    );
+
+  const editRichDraft = (sessionId, type, html, text) =>
+    evaluate(
+      client,
+      sessionId,
+      `(() => {
+        const editor = document.querySelector(
+          '[data-testid="rich-editor-${type}"] .ProseMirror',
+        );
+        if (!(editor instanceof HTMLElement)) {
+          throw new Error("Rich editor was not mounted");
+        }
+        editor.innerHTML = ${JSON.stringify(html)};
+        editor.dispatchEvent(new InputEvent("input", {
+          bubbles: true,
+          inputType: "insertText",
+          data: ${JSON.stringify(text)},
+        }));
+        return true;
+      })()`,
+    );
+
+  try {
+    const appUrl = `http://127.0.0.1:${appPort}/`;
+    await waitForHttp(appUrl);
+    ({ browser, client, sessionId: firstSessionId } = await launchBrowser(
+      appUrl,
+      browserProfile,
+      storageRetryControllerDocumentScript,
+    ));
+
+    const seeded = await seedMalformedGenerationWorkspace(client, firstSessionId);
+    await reloadBrowserPage(client, firstSessionId);
+    await waitForTestId(client, firstSessionId, "button-open-editor-resume");
+    await waitForTestId(
+      client,
+      firstSessionId,
+      "button-open-editor-coverLetter",
+    );
+    await clickTestId(client, firstSessionId, "button-open-editor-resume");
+    await waitForTestId(client, firstSessionId, "rich-editor-resume");
+
+    ({ sessionId: secondSessionId } = await openBrowserTab(
+      client,
+      appUrl,
+      storageRetryControllerDocumentScript,
+    ));
+    await waitForTestId(client, secondSessionId, "button-open-editor-resume");
+    await clickTestId(client, secondSessionId, "button-open-editor-resume");
+    await waitForTestId(client, secondSessionId, "rich-editor-resume");
+
+    await editRichDraft(
+      firstSessionId,
+      "resume",
+      "<p>Resume saved from the first tab.</p>",
+      "Resume saved from the first tab.",
+    );
+    await waitForRichSavedTime(firstSessionId, "resume");
+    await waitForRichSavedTime(secondSessionId, "resume");
+
+    await waitForTestId(
+      client,
+      secondSessionId,
+      "button-use-newer-rich-editor-resume",
+    );
+    await clickTestId(
+      client,
+      secondSessionId,
+      "button-use-newer-rich-editor-resume",
+    );
+
+    await setStorageRetryMode(client, firstSessionId, "fail");
+    await editRichDraft(
+      firstSessionId,
+      "resume",
+      "<p>Resume save failed in the first tab.</p>",
+      "Resume save failed in the first tab.",
+    );
+    await waitForTestIdText(
+      client,
+      firstSessionId,
+      "rich-editor-save-status-resume",
+      "Save failed",
+    );
+    assert.equal(
+      await evaluate(
+        client,
+        firstSessionId,
+        `document.querySelector('[data-testid="rich-editor-last-saved-resume"]')?.textContent`,
+      ),
+      "Last saved: unavailable",
+      "a failed save must hide the previous resume autosave time",
+    );
+
+    await editRichDraft(
+      secondSessionId,
+      "resume",
+      "<p>Resume saved newer from the second tab.</p>",
+      "Resume saved newer from the second tab.",
+    );
+    await waitForRichSavedTime(secondSessionId, "resume");
+    await waitForRichSavedTime(firstSessionId, "resume");
+    assert.equal(
+      await evaluate(
+        client,
+        firstSessionId,
+        `document.querySelector('[data-testid="rich-editor-resume"] .ProseMirror')?.textContent`,
+      ),
+      "Resume save failed in the first tab.",
+      "a newer cross-tab save must not replace the failed tab's local edits",
+    );
+
+    ({ sessionId: thirdSessionId } = await openBrowserTab(
+      client,
+      appUrl,
+      storageRetryControllerDocumentScript,
+    ));
+    await waitForTestId(
+      client,
+      thirdSessionId,
+      "button-open-editor-coverLetter",
+    );
+    await clickTestId(
+      client,
+      thirdSessionId,
+      "button-open-editor-coverLetter",
+    );
+    await waitForTestId(client, thirdSessionId, "rich-editor-coverLetter");
+
+    ({ sessionId: fourthSessionId } = await openBrowserTab(
+      client,
+      appUrl,
+      storageRetryControllerDocumentScript,
+    ));
+    await waitForTestId(
+      client,
+      fourthSessionId,
+      "button-open-editor-coverLetter",
+    );
+    await clickTestId(
+      client,
+      fourthSessionId,
+      "button-open-editor-coverLetter",
+    );
+    await waitForTestId(client, fourthSessionId, "rich-editor-coverLetter");
+
+    await editRichDraft(
+      thirdSessionId,
+      "coverLetter",
+      "<p>Cover letter saved from the first tab.</p>",
+      "Cover letter saved from the first tab.",
+    );
+    await waitForRichSavedTime(thirdSessionId, "coverLetter");
+    await waitForRichSavedTime(fourthSessionId, "coverLetter");
+
+    assert.equal(
+      await evaluate(
+        client,
+        fourthSessionId,
+        `import("/src/lib/indexed-db.ts").then(({ getRichDraftLastSavedAt }) =>
+          getRichDraftLastSavedAt(${JSON.stringify(seeded.generationIds.coverLetter)})
+        )`,
+      ).then((value) => Boolean(value)),
+      true,
+      "the cover-letter autosave timestamp must remain available across tabs",
     );
   } finally {
     await client?.close();
