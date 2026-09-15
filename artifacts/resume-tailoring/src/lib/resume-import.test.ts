@@ -242,6 +242,37 @@ test("keeps paragraphs with undefined Word styles as normal paragraphs", async (
   assert.doesNotMatch(imported.richText ?? "", /<h[1-6]>/);
 });
 
+test("keeps undefined Word style fallbacks plain through a DOCX round trip", async () => {
+  const imported = await importResumeFile(
+    file(
+      "unknown-style.docx",
+      docxFixture(
+        unknownStyleParagraphs,
+        '<w:style w:type="paragraph" w:styleId="Normal"/>',
+      ),
+      "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+    ),
+  );
+  const exported = createExportFile(
+    "resume",
+    "docx",
+    imported.richText ?? imported.rawText,
+  );
+  const roundTripped = await importResumeFile({
+    name: exported.filename,
+    type: exported.mimeType,
+    size: exported.blob.size,
+    arrayBuffer: () => exported.blob.arrayBuffer(),
+  });
+
+  assert.equal(roundTripped.rawText, "Tailored Resume\nPlain paragraph");
+  assert.match(
+    roundTripped.richText ?? "",
+    /<p>Tailored Resume<\/p><p>Plain paragraph<\/p>/,
+  );
+  assert.doesNotMatch(roundTripped.richText ?? "", /<h[1-6]>/);
+});
+
 test("rejects paragraphs that reference non-paragraph Word styles", async () => {
   await assert.rejects(
     () =>
