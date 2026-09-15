@@ -71,9 +71,16 @@ export function serializeMarkdown(
 ): string {
   const markdown = richDocumentToMarkdown(content);
   const normalized = richDocumentToBlocks(content)
-    ? markdown.replace(/\r\n?/g, '\n').trim()
+    ? preserveRichMarkdownBreaks(markdown.replace(/\r\n?/g, '\n')).trim()
     : normalizeDocumentText(markdown);
   return `# ${exportLabel(type)}\n\n${normalized}\n`;
+}
+
+function preserveRichMarkdownBreaks(markdown: string): string {
+  return markdown.replace(
+    /([^\n])\n(?!(?:[ \t]*(?:[-+*]|\d+\.)\s))(?=[^\n])/g,
+    '$1  \n',
+  );
 }
 
 export function createExportFile(

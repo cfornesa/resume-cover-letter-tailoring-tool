@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
+import MarkdownIt from 'markdown-it';
 import {
   createExportFile,
   downloadBlob,
@@ -71,14 +72,25 @@ test('keeps mixed nested list types and indentation in downloadable Markdown', (
 test('keeps nested inline formatting and line breaks in downloadable Markdown', () => {
   assert.equal(
     serializeMarkdown('resume', formattedNestedListContent),
-    '# Tailored Resume\n\n- Primary **bullet**\n  - [Nested link](https://example.com/nested) with *emphasis*\n    **continued**\n\n1. Primary *number*\n  1. **Nested number** with [step link](https://example.com/step)\n',
+    '# Tailored Resume\n\n- Primary **bullet**\n  - [Nested link](https://example.com/nested) with *emphasis*  \n    **continued**\n\n1. Primary *number*\n  1. **Nested number** with [step link](https://example.com/step)\n',
   );
 });
 
 test('keeps authored rich hard breaks in downloadable Markdown', () => {
   assert.equal(
     serializeMarkdown('resume', richHardBreakContent),
-    '# Tailored Resume\n\n**First line**\n*Second line*\n\n[Third line](https://example.com/third)\n\nNext paragraph\n',
+    '# Tailored Resume\n\n**First line**  \n*Second line*\n\n[Third line](https://example.com/third)\n\nNext paragraph\n',
+  );
+});
+
+test('renders authored rich hard breaks as separate Markdown lines', () => {
+  const rendered = new MarkdownIt().render(
+    serializeMarkdown('resume', richHardBreakContent),
+  );
+
+  assert.equal(
+    rendered,
+    '<h1>Tailored Resume</h1>\n<p><strong>First line</strong><br>\n<em>Second line</em></p>\n<p><a href="https://example.com/third">Third line</a></p>\n<p>Next paragraph</p>\n',
   );
 });
 
