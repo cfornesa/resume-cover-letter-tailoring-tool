@@ -1086,18 +1086,20 @@ export function parseWorkspaceBackup(input: unknown): WorkspaceBackup {
 
   return {
     ...backup,
-    resumes: backup.resumes.map((resume) => ({
-      ...resume,
-      ...(normalizeRichText(resume.richText)
-        ? { richText: normalizeRichText(resume.richText) }
-        : { richText: undefined }),
-    })),
-    jobDescriptions: backup.jobDescriptions.map((jobDescription) => ({
-      ...jobDescription,
-      ...(normalizeRichText(jobDescription.richText)
-        ? { richText: normalizeRichText(jobDescription.richText) }
-        : { richText: undefined }),
-    })),
+    resumes: backup.resumes.map((resume) => {
+      const richText = normalizeRichText(resume.richText);
+      return {
+        ...resume,
+        ...(richText ? { richText } : { richText: undefined }),
+      };
+    }),
+    jobDescriptions: backup.jobDescriptions.map((jobDescription) => {
+      const richText = normalizeRichText(jobDescription.richText);
+      return {
+        ...jobDescription,
+        ...(richText ? { richText } : { richText: undefined }),
+      };
+    }),
     ...(backup.draft
       ? { draft: normalizeWorkspaceDraft(backup.draft) }
       : {}),

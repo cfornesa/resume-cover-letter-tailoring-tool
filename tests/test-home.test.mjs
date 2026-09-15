@@ -13931,6 +13931,176 @@ test("importing a workspace clears omitted autosave metadata in the same tab", a
   }
 });
 
+test("restores imported resume provenance and authored hard breaks from a workspace backup", async () => {
+  const appPort = await getFreePort();
+  const appProcess = spawn(
+    "pnpm",
+    ["--filter", "@workspace/resume-tailoring", "run", "dev"],
+    {
+      env: {
+        ...process.env,
+        BASE_PATH: "/",
+        PORT: String(appPort),
+        NODE_ENV: "test",
+      },
+      detached: true,
+      stdio: "ignore",
+    },
+  );
+  const browserProfile = await mkdtemp(
+    join(tmpdir(), "workspace-rich-provenance-browser-"),
+  );
+  let browser;
+  let client;
+  let sessionId;
+
+  try {
+    const appUrl = `http://127.0.0.1:${appPort}/`;
+    await waitForHttp(appUrl);
+    ({ browser, client, sessionId } = await launchBrowser(
+      appUrl,
+      browserProfile,
+    ));
+
+    const seeded = await seedSourceRecords(client, sessionId);
+    const restoredValues = await evaluate(
+      client,
+      sessionId,
+      `Promise.all([
+        import("/src/lib/indexed-db.ts"),
+        import("/src/lib/rich-document.ts"),
+      ]).then(async ([{ createLocalStore, exportWorkspaceBackup }, {
+        richDocumentToPlainText,
+        serializeRichDocument,
+      }]) => {
+        const store = createLocalStore();
+        const importedRichText = serializeRichDocument(
+          "<p>First visual line<br>Second visual line<br>Third visual line</p>",
+          { provenance: "imported" },
+        );
+        const authoredRichText = serializeRichDocument(
+          "<p>Authored line one<br>Authored line two</p>",
+          { provenance: "authored" },
+        );
+        const importedResume = await store.updateResume(
+          ${JSON.stringify(seeded.resumeId)},
+          {
+            rawText: richDocumentToPlainText(importedRichText),
+            richText: importedRichText,
+            source: "upload",
+          },
+        );
+        const job = await store.createJobDescription({
+          jdText: richDocumentToPlainText(authoredRichText),
+          richText: authoredRichText,
+          parsedResult: {
+            requiredKeywords: ["TypeScript"],
+            preferredKeywords: [],
+            industry: "Technology",
+            seniorityLevel: "Senior",
+          },
+        });
+        await store.saveWorkspaceDraft({
+          profileId: ${JSON.stringify(seeded.profileId)},
+          resumeId: importedResume.id,
+          jdId: job.id,
+          resumeText: importedResume.rawText,
+          jobDescriptionText: job.jdText,
+          resumeRichText: importedRichText,
+          jobDescriptionRichText: authoredRichText,
+        });
+        const backup = await exportWorkspaceBackup();
+        await store.importWorkspaceBackup(backup);
+        const restoredResume = await store.getResume(importedResume.id);
+        const restoredDraft = await store.getWorkspaceDraft();
+        return {
+          importedRichText,
+          authoredRichText,
+          restoredResumeRichText: restoredResume?.richText,
+          restoredDraftResumeRichText: restoredDraft?.resumeRichText,
+          restoredDraftJobDescriptionRichText:
+            restoredDraft?.jobDescriptionRichText,
+        };
+      })`,
+    );
+
+    assert.equal(
+      restoredValues.restoredResumeRichText,
+      restoredValues.importedRichText,
+      "backup restore must keep the imported resume provenance marker",
+    );
+    assert.equal(
+      restoredValues.restoredDraftResumeRichText,
+      restoredValues.importedRichText,
+      "backup restore must keep imported provenance in the active draft",
+    );
+    assert.equal(
+      restoredValues.restoredDraftJobDescriptionRichText,
+      restoredValues.authoredRichText,
+      "backup restore must keep authored rich content unchanged",
+    );
+
+    await reloadBrowserPage(client, sessionId);
+    await waitForTestId(client, sessionId, "rich-source-editor-resume");
+    const editorState = await evaluate(
+      client,
+      sessionId,
+      `(() => {
+        const resumeEditor = document.querySelector(
+          '[data-testid="rich-source-editor-resume"] .ProseMirror',
+        );
+        const jobEditor = document.querySelector(
+          '[data-testid="rich-source-editor-job-description"] .ProseMirror',
+        );
+        if (
+          !(resumeEditor instanceof HTMLElement) ||
+          !(jobEditor instanceof HTMLElement)
+        ) {
+          throw new Error("Restored source editors were not mounted.");
+        }
+        return {
+          resumeParagraphs: [...resumeEditor.querySelectorAll(":scope > p")].map(
+            (paragraph) => paragraph.textContent,
+          ),
+          resumeBreakCount: resumeEditor.querySelectorAll(":scope > p > br").length,
+          jobParagraphs: [...jobEditor.querySelectorAll(":scope > p")].map(
+            (paragraph) => paragraph.textContent,
+          ),
+          jobBreakCount: jobEditor.querySelectorAll(":scope > p > br").length,
+        };
+      })()`,
+    );
+    assert.deepEqual(editorState.resumeParagraphs, [
+      "First visual line",
+      "Second visual line",
+      "Third visual line",
+    ]);
+    assert.equal(
+      editorState.resumeBreakCount,
+      0,
+      "imported visual lines should remain separate paragraphs after restore",
+    );
+    assert.deepEqual(editorState.jobParagraphs, [
+      "Authored line oneAuthored line two",
+    ]);
+    assert.equal(
+      editorState.jobBreakCount,
+      1,
+      "authored hard breaks should remain inline after restore",
+    );
+  } finally {
+    await client?.close();
+    await stopProcess(browser);
+    await stopProcess(appProcess);
+    await rm(browserProfile, {
+      recursive: true,
+      force: true,
+      maxRetries: 10,
+      retryDelay: 100,
+    });
+  }
+});
+
 test("keeps rich autosave times synchronized across open tabs", async () => {
   const appPort = await getFreePort();
   const appProcess = spawn(
