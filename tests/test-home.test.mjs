@@ -16443,16 +16443,30 @@ test("keeps cover-letter fullscreen editing stable on desktop", async () => {
         const root = document.querySelector('[data-testid="rich-editor-coverLetter"]');
         const scroll = root?.querySelector('[data-testid="rich-editor-coverLetter-scroll"]');
         const editor = root?.querySelector('.ProseMirror');
-        if (!(scroll instanceof HTMLElement) || !(editor instanceof HTMLElement)) {
+        const link = editor?.querySelector('a[href="https://cover-letter.example/portfolio"]');
+        if (
+          !(scroll instanceof HTMLElement) ||
+          !(editor instanceof HTMLElement) ||
+          !(link instanceof HTMLElement)
+        ) {
           throw new Error("The desktop cover-letter continuity controls were not mounted.");
         }
         const maxScrollTop = Math.max(0, scroll.scrollHeight - scroll.clientHeight);
         scroll.scrollTop = Math.min(240, maxScrollTop);
+        const selection = window.getSelection();
+        const range = document.createRange();
+        range.selectNodeContents(link);
+        selection?.removeAllRanges();
+        selection?.addRange(range);
         editor.focus();
+        document.dispatchEvent(new Event("selectionchange"));
         return {
           scrollTop: scroll.scrollTop,
           maxScrollTop,
           focused: document.activeElement === editor,
+          selectedText: selection?.toString(),
+          selectionInsideEditor:
+            Boolean(selection?.anchorNode) && editor.contains(selection.anchorNode),
         };
       })()`,
     );
@@ -16465,6 +16479,16 @@ test("keeps cover-letter fullscreen editing stable on desktop", async () => {
       compactBeforeFullscreen.focused,
       true,
       "the desktop cover-letter editor should accept focus before fullscreen changes",
+    );
+    assert.equal(
+      compactBeforeFullscreen.selectedText,
+      "portfolio experience",
+      "the desktop cover-letter fixture should select the linked content before fullscreen changes",
+    );
+    assert.equal(
+      compactBeforeFullscreen.selectionInsideEditor,
+      true,
+      "the desktop cover-letter selection should start inside the editing surface",
     );
 
     await clickTestId(
@@ -16499,6 +16523,10 @@ test("keeps cover-letter fullscreen editing stable on desktop", async () => {
           scrollTop: scroll.scrollTop,
           maxScrollTop: Math.max(0, scroll.scrollHeight - scroll.clientHeight),
           focused: document.activeElement === editor,
+          selectedText: window.getSelection()?.toString(),
+          selectionInsideEditor:
+            Boolean(window.getSelection()?.anchorNode) &&
+            editor.contains(window.getSelection()?.anchorNode),
           headingCount: editor.querySelectorAll(":scope > h2").length,
           listCount: editor.querySelectorAll(":scope > ul, :scope > ol").length,
           linkCount: editor.querySelectorAll("a").length,
@@ -16521,6 +16549,16 @@ test("keeps cover-letter fullscreen editing stable on desktop", async () => {
       fullscreenState.focused,
       true,
       "desktop fullscreen cover-letter editing should restore focus to the editing surface",
+    );
+    assert.equal(
+      fullscreenState.selectedText,
+      "portfolio experience",
+      "fullscreen cover-letter editing should preserve the selected linked content",
+    );
+    assert.equal(
+      fullscreenState.selectionInsideEditor,
+      true,
+      "fullscreen cover-letter editing should keep the selection inside the editing surface",
     );
     assert.ok(
       fullscreenState.headingCount > 0 &&
@@ -16555,6 +16593,10 @@ test("keeps cover-letter fullscreen editing stable on desktop", async () => {
           scrollTop: scroll.scrollTop,
           maxScrollTop: Math.max(0, scroll.scrollHeight - scroll.clientHeight),
           focused: document.activeElement === editor,
+          selectedText: window.getSelection()?.toString(),
+          selectionInsideEditor:
+            Boolean(window.getSelection()?.anchorNode) &&
+            editor.contains(window.getSelection()?.anchorNode),
           headingCount: editor.querySelectorAll(":scope > h2").length,
           listCount: editor.querySelectorAll(":scope > ul, :scope > ol").length,
           linkCount: editor.querySelectorAll("a").length,
@@ -16574,11 +16616,72 @@ test("keeps cover-letter fullscreen editing stable on desktop", async () => {
       true,
       "leaving fullscreen should restore focus to the desktop cover-letter editing surface",
     );
+    assert.equal(
+      compactAfterFullscreen.selectedText,
+      "portfolio experience",
+      "leaving fullscreen should preserve the selected linked content",
+    );
+    assert.equal(
+      compactAfterFullscreen.selectionInsideEditor,
+      true,
+      "leaving fullscreen should keep the selection inside the editing surface",
+    );
     assert.ok(
       compactAfterFullscreen.headingCount > 0 &&
         compactAfterFullscreen.listCount > 0 &&
         compactAfterFullscreen.linkCount > 0,
       `leaving fullscreen should retain desktop cover-letter headings, lists, and links: ${JSON.stringify(compactAfterFullscreen)}`,
+    );
+
+    const fullscreenSelectionLinkUrl =
+      "https://cover-letter.example/fullscreen-selection";
+    await evaluate(
+      client,
+      sessionId,
+      `document.querySelector('[data-testid="rich-editor-coverLetter"] [aria-label="Add or edit link"]')?.click()`,
+    );
+    assert.equal(
+      await evaluate(
+        client,
+        sessionId,
+        `document.querySelector('[data-testid="rich-editor-coverLetter"] input[aria-label="Link URL"]')?.value`,
+      ),
+      "https://cover-letter.example/portfolio",
+      "the link control should open for the content selected before fullscreen changes",
+    );
+    await setControlValue(
+      client,
+      sessionId,
+      "input-rich-editor-link-coverLetter",
+      fullscreenSelectionLinkUrl,
+    );
+    await clickTestId(
+      client,
+      sessionId,
+      "button-apply-rich-editor-link-coverLetter",
+    );
+    const fullscreenSelectionLink = await evaluate(
+      client,
+      sessionId,
+      `(() => {
+        const link = document.querySelector(
+          '[data-testid="rich-editor-coverLetter"] .ProseMirror a[href="${fullscreenSelectionLinkUrl}"]',
+        );
+        return {
+          href: link?.getAttribute("href"),
+          text: link?.textContent,
+        };
+      })()`,
+    );
+    assert.equal(
+      fullscreenSelectionLink.href,
+      fullscreenSelectionLinkUrl,
+      "the link action after fullscreen changes should update the originally selected content",
+    );
+    assert.equal(
+      fullscreenSelectionLink.text,
+      "portfolio experience",
+      "the link action after fullscreen changes should preserve the originally selected text",
     );
   } finally {
     await client?.close();

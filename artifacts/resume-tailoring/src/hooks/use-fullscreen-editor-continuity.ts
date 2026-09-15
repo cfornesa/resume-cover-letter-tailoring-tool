@@ -12,12 +12,18 @@ type FullscreenEditorContinuityOptions = {
   scrollContainerRef: RefObject<HTMLElement | null>;
 };
 
+type EditorSelection = {
+  from: number;
+  to: number;
+};
+
 export function useFullscreenEditorContinuity({
   editor,
   scrollContainerRef,
 }: FullscreenEditorContinuityOptions) {
   const [isFullscreen, setIsFullscreen] = useState(false);
   const scrollTopRef = useRef(0);
+  const selectionRef = useRef<EditorSelection | null>(null);
   const restoreEditorStateRef = useRef(false);
 
   useLayoutEffect(() => {
@@ -34,6 +40,16 @@ export function useFullscreenEditorContinuity({
         scrollContainer.scrollTop = Math.min(scrollTopRef.current, maxScrollTop);
       }
       editor.commands.focus(undefined, { scrollIntoView: false });
+      const selection = selectionRef.current;
+      if (selection) {
+        const maxPosition = editor.state.doc.content.size;
+        const from = Math.min(Math.max(selection.from, 0), maxPosition);
+        const to = Math.min(Math.max(selection.to, 0), maxPosition);
+        editor.commands.setTextSelection({
+          from: Math.min(from, to),
+          to: Math.max(from, to),
+        });
+      }
       if (scrollContainer) {
         const maxScrollTop = Math.max(
           0,
@@ -50,9 +66,13 @@ export function useFullscreenEditorContinuity({
 
   const toggleFullscreen = useCallback(() => {
     scrollTopRef.current = scrollContainerRef.current?.scrollTop ?? 0;
+    if (editor) {
+      const { from, to } = editor.state.selection;
+      selectionRef.current = { from, to };
+    }
     restoreEditorStateRef.current = true;
     setIsFullscreen((current) => !current);
-  }, [scrollContainerRef]);
+  }, [editor, scrollContainerRef]);
 
   return { isFullscreen, toggleFullscreen };
 }
