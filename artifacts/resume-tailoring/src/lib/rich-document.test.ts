@@ -82,6 +82,16 @@ describe('rich document conversion', () => {
     );
   });
 
+  test('escapes Markdown punctuation in deeply nested items and continuations', () => {
+    const stored = serializeRichDocument(
+      '<ul><li>Root<ul><li>Nested <strong>bold *marker*</strong> and [plain] _plain_ with <s>struck</s> and <a href="https://example.com">linked [label]</a><br>Continuation `code` and #hash<ul><li>Deep (value) !alert! +plus -dash 1. item<br><em>Deep _continuation_</em></li></ul></li></ul></li></ul>',
+    );
+    assert.equal(
+      richDocumentToMarkdown(stored),
+      '- Root\n  - Nested **bold \\*marker\\*** and \\[plain\\] \\_plain\\_ with ~~struck~~ and [linked \\[label\\]](https://example.com)\n    Continuation \\`code\\` and \\#hash\n    - Deep \\(value\\) \\!alert\\! \\+plus \\-dash 1\\. item\n      *Deep \\_continuation\\_*',
+    );
+  });
+
   test('preserves custom ordered-list numbering in Markdown exports', () => {
     const stored = serializeRichDocument(
       '<ol start="4"><li>Fourth step</li><li>Fifth step</li></ol>',

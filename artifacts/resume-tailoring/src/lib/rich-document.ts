@@ -364,7 +364,10 @@ export function richDocumentToPlainText(value: string): string {
 function richRunsToMarkdown(runs: RichTextRun[]): string {
   return runs
     .map((run) => {
-      let text = run.text;
+      let text = run.text.replace(
+        /[!"#$%&'()*+,\-./:;<=>?@[\\\]^_`{|}~]/g,
+        '\\$&',
+      );
       if (run.href) text = `[${text}](${run.href})`;
       if (run.bold) text = `**${text}**`;
       if (run.italic) text = `*${text}*`;
