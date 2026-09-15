@@ -28,6 +28,9 @@ const customOrderedListContent = serializeRichDocument(
 const customNestedAndSeparateOrderedListContent = serializeRichDocument(
   '<ol start="4"><li>Fourth step<ol start="8"><li>Eighth nested step</li><li>Ninth nested step</li></ol></li><li>Fifth step</li></ol><p>Separate section</p><ol start="12"><li>Twelfth step</li><li>Thirteenth step</li></ol>',
 );
+const unusualLinkContent = serializeRichDocument(
+  '<p><a href="https://example.com/path&lt;angle&gt;">Angle target</a> <a href="https://example.com/path\\segment">Backslash target</a> <a href="https://example.com/path with spaces">Whitespace target</a></p>',
+);
 
 test('sanitizes unsafe names deterministically', () => {
   assert.equal(
@@ -168,6 +171,34 @@ test('keeps rich formatting in DOCX downloads for resumes and cover letters', as
     assert.ok(text.includes('<w:numPr>'));
     assert.ok(text.includes('<w:hyperlink r:id="rId2">'));
     assert.ok(text.includes('Target="https://example.com"'));
+  }
+});
+
+test('keeps unusual rich link targets in PDF downloads', async () => {
+  for (const type of ['resume', 'coverLetter'] as const) {
+    const file = createExportFile(type, 'pdf', unusualLinkContent);
+    const text = new TextDecoder().decode(await file.blob.arrayBuffer());
+
+    assert.ok(text.includes('Angle target'));
+    assert.ok(text.includes('Backslash target'));
+    assert.ok(text.includes('Whitespace target'));
+    assert.ok(text.includes('/URI (https://example.com/path<angle>)'));
+    assert.ok(text.includes('/URI (https://example.com/path\\\\segment)'));
+    assert.ok(text.includes('/URI (https://example.com/path with spaces)'));
+  }
+});
+
+test('keeps unusual rich link targets in DOCX downloads', async () => {
+  for (const type of ['resume', 'coverLetter'] as const) {
+    const file = createExportFile(type, 'docx', unusualLinkContent);
+    const text = new TextDecoder().decode(await file.blob.arrayBuffer());
+
+    assert.ok(text.includes('Angle target'));
+    assert.ok(text.includes('Backslash target'));
+    assert.ok(text.includes('Whitespace target'));
+    assert.ok(text.includes('Target="https://example.com/path&lt;angle&gt;"'));
+    assert.ok(text.includes('Target="https://example.com/path\\segment"'));
+    assert.ok(text.includes('Target="https://example.com/path with spaces"'));
   }
 });
 
