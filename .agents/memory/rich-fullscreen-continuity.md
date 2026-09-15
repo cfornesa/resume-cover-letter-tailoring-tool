@@ -8,3 +8,9 @@ Keep formatted source-editor and generated-editor fullscreen continuity checks i
 **Why:** Fullscreen focus and normalization can emit transactions that do not represent user content changes; forwarding them can clear in-memory generated drafts before the generated editor opens.
 
 **How to apply:** Seed serialized headings, lists, and links in both records, persist source changes only for transactions with `docChanged`, and assert the generated editor opens immediately after source expand/collapse without a reload. In browser fixtures, focus TipTap before setting a nonzero scroll position because focusing can scroll the container back to its top.
+
+When a browser fixture must edit formatted source content and also assert generated-draft continuity, defer the source mutation until the generated-editor assertions finish; source edits intentionally invalidate the generated draft.
+
+**Why:** Applying a source link is a real source change, so later generated-editor checks should not assume the pre-edit generated result still exists.
+
+**How to apply:** Perform pre-apply toolbar geometry checks before continuity assertions, then select and apply the source edit at the end of the fixture.

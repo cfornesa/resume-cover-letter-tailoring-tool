@@ -74,7 +74,7 @@ function ToolbarButton({
   );
 }
 
-function SourceToolbar({ editor }: { editor: Editor }) {
+function SourceToolbar({ editor, testId }: { editor: Editor; testId: string }) {
   const [linkOpen, setLinkOpen] = useState(false);
   const [linkUrl, setLinkUrl] = useState('');
 
@@ -168,12 +168,14 @@ function SourceToolbar({ editor }: { editor: Editor }) {
                 if (event.key === 'Escape') setLinkOpen(false);
               }}
               aria-label="Link URL"
+              data-testid={`input-${testId}-link`}
               placeholder="https://example.com"
               className="min-w-0 flex-1 rounded-md border border-input bg-background px-2 py-1.5 text-xs text-foreground"
             />
             <button
               type="button"
               onClick={applyLink}
+              data-testid={`button-apply-${testId}-link`}
               className="rounded-md bg-primary px-2 text-xs font-bold text-primary-foreground"
             >
               Apply
@@ -273,7 +275,7 @@ export function RichSourceEditor({
       }
     >
       <div className="flex shrink-0 flex-wrap items-center justify-between gap-2 border-b border-border/70 px-3 py-2">
-        <SourceToolbar editor={editor} />
+        <SourceToolbar editor={editor} testId={testId} />
         <button
           type="button"
           onClick={toggleFullscreen}

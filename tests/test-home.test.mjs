@@ -14825,6 +14825,15 @@ test("keeps compact editors usable on narrow mobile screens", async () => {
         return true;
       })()`,
     );
+    const mobileSourceUrl =
+      "https://example.com/jobs/senior-frontend-platform-engineer/"
+      + "application-materials/resume-source-review-and-interview-preparation";
+    await setControlValue(
+      client,
+      sessionId,
+      "input-rich-source-editor-resume-link",
+      mobileSourceUrl,
+    );
     const sourceLinkState = await evaluate(
       client,
       sessionId,
@@ -14853,6 +14862,7 @@ test("keeps compact editors usable on narrow mobile screens", async () => {
           panel: rect(panel),
           input: rect(input),
           apply: rect(apply),
+          inputValue: input.value,
           documentScrollWidth: document.documentElement.scrollWidth,
           viewportWidth: window.innerWidth,
         };
@@ -14869,6 +14879,11 @@ test("keeps compact editors usable on narrow mobile screens", async () => {
         sourceLinkState.input.right <= sourceLinkState.panel.right,
       `the mobile source link URL field should remain reachable: ${JSON.stringify(sourceLinkState)}`,
     );
+    assert.equal(
+      sourceLinkState.inputValue,
+      mobileSourceUrl,
+      "the mobile source fixture should enter the long URL",
+    );
     assert.ok(
       sourceLinkState.apply.width > 0 &&
         sourceLinkState.apply.left >= sourceLinkState.panel.left &&
@@ -14877,7 +14892,7 @@ test("keeps compact editors usable on narrow mobile screens", async () => {
     );
     assert.ok(
       sourceLinkState.documentScrollWidth <= sourceLinkState.viewportWidth,
-      "the mobile source link popover should not widen the document",
+      "the mobile source link popover should not widen the document after entering a long URL",
     );
     await evaluate(
       client,
@@ -15841,6 +15856,79 @@ test("keeps compact editors usable on narrow mobile screens", async () => {
       compactGeneratedAfterFullscreen.focused,
       true,
       "leaving fullscreen should restore focus to the generated editing surface",
+    );
+
+    await clickTestId(
+      client,
+      sessionId,
+      "button-close-rich-editor-resume",
+    );
+    await waitForMissingTestId(client, sessionId, "rich-editor-resume");
+    const sourceSelection = await evaluate(
+      client,
+      sessionId,
+      `(() => {
+        const root = document.querySelector('[data-testid="rich-source-editor-resume"]');
+        const editor = root?.querySelector('.ProseMirror');
+        const link = root?.querySelector('.ProseMirror a');
+        const linkButton = root?.querySelector('[aria-label="Add or edit link"]');
+        if (
+          !(editor instanceof HTMLElement) ||
+          !(link instanceof HTMLElement) ||
+          !(linkButton instanceof HTMLButtonElement)
+        ) {
+          throw new Error("The mobile source link control was not mounted.");
+        }
+        editor.focus();
+        const selection = window.getSelection();
+        const range = document.createRange();
+        range.selectNodeContents(link);
+        selection?.removeAllRanges();
+        selection?.addRange(range);
+        document.dispatchEvent(new Event("selectionchange"));
+        linkButton.click();
+        return selection?.toString();
+      })()`,
+    );
+    assert.ok(
+      sourceSelection,
+      "the mobile source fixture should select existing linked content",
+    );
+    await setControlValue(
+      client,
+      sessionId,
+      "input-rich-source-editor-resume-link",
+      mobileSourceUrl,
+    );
+    await clickTestId(
+      client,
+      sessionId,
+      "button-apply-rich-source-editor-resume-link",
+    );
+    const sourceLinkAfterApply = await evaluate(
+      client,
+      sessionId,
+      `(() => {
+        const root = document.querySelector('[data-testid="rich-source-editor-resume"]');
+        const link = root?.querySelector('a[href="${mobileSourceUrl}"]');
+        return {
+          href: link?.getAttribute("href"),
+          text: link?.textContent,
+          documentScrollWidth: document.documentElement.scrollWidth,
+          viewportWidth: window.innerWidth,
+        };
+      })()`,
+    );
+    assert.equal(sourceLinkAfterApply.href, mobileSourceUrl);
+    assert.equal(
+      sourceLinkAfterApply.text,
+      sourceSelection,
+      "applying a mobile source link should preserve the selected content",
+    );
+    assert.ok(
+      sourceLinkAfterApply.documentScrollWidth <=
+        sourceLinkAfterApply.viewportWidth,
+      `applying a long mobile source link should not widen the document: ${JSON.stringify(sourceLinkAfterApply)}`,
     );
   } finally {
     await client?.close();
