@@ -15233,13 +15233,35 @@ test("keeps compact editors usable on narrow mobile screens", async () => {
       sessionId,
       `(() => {
         const root = document.querySelector('[data-testid="rich-editor-coverLetter"]');
+        const editor = root?.querySelector('.ProseMirror');
         const linkButton = root?.querySelector('[aria-label="Add or edit link"]');
-        if (!(linkButton instanceof HTMLButtonElement)) {
+        const paragraph = editor?.querySelector(':scope > p');
+        if (
+          !(editor instanceof HTMLElement) ||
+          !(paragraph instanceof HTMLElement) ||
+          !(linkButton instanceof HTMLButtonElement)
+        ) {
           throw new Error("The mobile cover-letter link control was not mounted.");
         }
-        linkButton.click();
-        return true;
+        const selection = window.getSelection();
+        const range = document.createRange();
+        range.selectNodeContents(paragraph);
+        selection?.removeAllRanges();
+        selection?.addRange(range);
+        editor.focus();
+        document.dispatchEvent(new Event("selectionchange"));
+        return selection?.toString();
       })()`,
+    );
+    await evaluate(
+      client,
+      sessionId,
+      `new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)))`,
+    );
+    await evaluate(
+      client,
+      sessionId,
+      `document.querySelector('[data-testid="rich-editor-coverLetter"] [aria-label="Add or edit link"]')?.click()`,
     );
     const coverLetterLinkState = await evaluate(
       client,
@@ -15295,6 +15317,119 @@ test("keeps compact editors usable on narrow mobile screens", async () => {
       coverLetterLinkState.documentScrollWidth <=
         coverLetterLinkState.viewportWidth,
       "the mobile cover-letter link popover should not widen the document",
+    );
+    const mobileCoverLetterUrl = "https://example.com/mobile-cover-letter";
+    await setControlValue(
+      client,
+      sessionId,
+      "input-rich-editor-link-coverLetter",
+      mobileCoverLetterUrl,
+    );
+    await clickTestId(
+      client,
+      sessionId,
+      "button-apply-rich-editor-link-coverLetter",
+    );
+    const coverLetterLinkAfterApply = await evaluate(
+      client,
+      sessionId,
+      `(() => {
+        const root = document.querySelector('[data-testid="rich-editor-coverLetter"]');
+        const link = root?.querySelector('a[href="${mobileCoverLetterUrl}"]');
+        return {
+          href: link?.getAttribute("href"),
+          text: link?.textContent,
+        };
+      })()`,
+    );
+    assert.equal(coverLetterLinkAfterApply.href, mobileCoverLetterUrl);
+    assert.equal(
+      coverLetterLinkAfterApply.text,
+      "Existing saved cover-letter draft",
+      "applying a mobile cover-letter link should preserve the selected content",
+    );
+    await clickTestId(
+      client,
+      sessionId,
+      "button-close-rich-editor-coverLetter",
+    );
+    const coverLetterCloseState = await evaluate(
+      client,
+      sessionId,
+      `new Promise((resolve, reject) => {
+        const deadline = Date.now() + 5_000;
+        const check = () => {
+          if (!document.querySelector('[data-testid="rich-editor-coverLetter"]')) {
+            resolve("closed");
+            return;
+          }
+          if (
+            document.querySelector(
+              '[data-testid="rich-editor-close-dialog-coverLetter"]',
+            )
+          ) {
+            resolve("prompt");
+            return;
+          }
+          if (Date.now() >= deadline) {
+            reject(new Error("Timed out waiting for the cover-letter editor to close."));
+            return;
+          }
+          setTimeout(check, 20);
+        };
+        check();
+      })`,
+    );
+    if (coverLetterCloseState === "prompt") {
+      await waitForEnabledTestId(
+        client,
+        sessionId,
+        "button-save-and-close-coverLetter",
+      );
+      await clickTestId(
+        client,
+        sessionId,
+        "button-save-and-close-coverLetter",
+      );
+    }
+    await waitForMissingTestId(client, sessionId, "rich-editor-coverLetter");
+    const savedCoverLetterContent = await evaluate(
+      client,
+      sessionId,
+      `import("/src/lib/indexed-db.ts").then(async ({ createLocalStore }) =>
+        (await createLocalStore().getGeneration(${JSON.stringify(
+          seeded.generationIds.coverLetter,
+        )}))?.content
+      )`,
+    );
+    assert.ok(
+      savedCoverLetterContent?.includes(`href="${mobileCoverLetterUrl}"`),
+      "closing the cover-letter editor should persist the applied link",
+    );
+    await reloadBrowserPage(client, sessionId);
+    await waitForTestId(client, sessionId, "button-open-editor-coverLetter");
+    await clickTestId(client, sessionId, "button-open-editor-coverLetter");
+    await waitForTestId(client, sessionId, "rich-editor-coverLetter");
+    const reopenedCoverLetterLink = await evaluate(
+      client,
+      sessionId,
+      `(() => {
+        const root = document.querySelector('[data-testid="rich-editor-coverLetter"]');
+        const link = root?.querySelector('a[href="${mobileCoverLetterUrl}"]');
+        if (!(link instanceof HTMLElement)) {
+          throw new Error("The saved mobile cover-letter link was not restored.");
+        }
+        return {
+          href: link.getAttribute("href"),
+          text: link.textContent,
+        };
+      })()`,
+    );
+    assert.equal(reopenedCoverLetterLink.href, mobileCoverLetterUrl);
+    assert.equal(
+      reopenedCoverLetterLink.text,
+      "Existing saved cover-letter draft",
+      "reloading should restore the linked cover-letter content",
     );
     await clickTestId(
       client,
