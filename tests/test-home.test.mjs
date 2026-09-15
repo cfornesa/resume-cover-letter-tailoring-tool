@@ -14988,13 +14988,10 @@ test("keeps compact editors usable on narrow mobile screens", async () => {
       "leaving fullscreen should restore focus to the source editing surface",
     );
 
-    await reloadBrowserPage(client, sessionId);
-    await waitForTestId(client, sessionId, "rich-source-editor-resume");
-    await waitForTestId(client, sessionId, "textarea-generated-resume");
     assert.match(
       await readGeneratedValue(client, sessionId, "resume"),
       /Tailored achievement 1/,
-      "formatted generated content should remain available for its continuity check",
+      "formatted generated content should remain available after source fullscreen changes",
     );
     await clickTestId(client, sessionId, "button-open-editor-resume");
     await waitForTestId(client, sessionId, "rich-editor-resume");

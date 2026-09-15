@@ -217,8 +217,10 @@ export function RichSourceEditor({
     ],
     content: initialHtml,
     immediatelyRender: false,
-    onUpdate: ({ editor: nextEditor }) => {
+    onUpdate: ({ editor: nextEditor, transaction }) => {
+      if (!transaction.docChanged) return;
       const nextContent = serializeRichDocument(nextEditor.getHTML());
+      if (nextContent === lastAppliedContentRef.current) return;
       lastAppliedContentRef.current = nextContent;
       onChange(nextContent);
       const safeHtml = richDocumentToEditorHtml(nextContent);
