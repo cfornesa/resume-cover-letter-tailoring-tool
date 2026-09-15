@@ -14535,6 +14535,12 @@ test("keeps compact editors usable on narrow mobile screens", async () => {
       "resume",
       longGeneratedResume,
     );
+    await waitForGeneratedValue(
+      client,
+      sessionId,
+      "coverLetter",
+      "Existing saved cover-letter draft",
+    );
 
     const compactSourceState = await evaluate(
       client,
@@ -14839,6 +14845,90 @@ test("keeps compact editors usable on narrow mobile screens", async () => {
       generatedLinkState.documentScrollWidth <= generatedLinkState.viewportWidth,
       "the mobile generated link popover should not widen the document",
     );
+    await clickTestId(
+      client,
+      sessionId,
+      "button-close-rich-editor-resume",
+    );
+    await waitForMissingTestId(client, sessionId, "rich-editor-resume");
+    await clickTestId(client, sessionId, "button-open-editor-coverLetter");
+    await waitForTestId(client, sessionId, "rich-editor-coverLetter");
+    await evaluate(
+      client,
+      sessionId,
+      `(() => {
+        const root = document.querySelector('[data-testid="rich-editor-coverLetter"]');
+        const linkButton = root?.querySelector('[aria-label="Add or edit link"]');
+        if (!(linkButton instanceof HTMLButtonElement)) {
+          throw new Error("The mobile cover-letter link control was not mounted.");
+        }
+        linkButton.click();
+        return true;
+      })()`,
+    );
+    const coverLetterLinkState = await evaluate(
+      client,
+      sessionId,
+      `(() => {
+        const root = document.querySelector('[data-testid="rich-editor-coverLetter"]');
+        const input = root?.querySelector('input[aria-label="Link URL"]');
+        const panel = input?.parentElement;
+        const apply = panel?.querySelector('button');
+        if (
+          !(input instanceof HTMLElement) ||
+          !(panel instanceof HTMLElement) ||
+          !(apply instanceof HTMLElement)
+        ) {
+          throw new Error("The mobile cover-letter link popover did not open.");
+        }
+        const rect = (element) => {
+          const bounds = element.getBoundingClientRect();
+          return {
+            left: bounds.left,
+            right: bounds.right,
+            width: bounds.width,
+            height: bounds.height,
+          };
+        };
+        return {
+          panel: rect(panel),
+          input: rect(input),
+          apply: rect(apply),
+          documentScrollWidth: document.documentElement.scrollWidth,
+          viewportWidth: window.innerWidth,
+        };
+      })()`,
+    );
+    assert.ok(
+      coverLetterLinkState.panel.left >= 0 &&
+        coverLetterLinkState.panel.right <= coverLetterLinkState.viewportWidth,
+      `the mobile cover-letter link popover should stay inside the viewport: ${JSON.stringify(coverLetterLinkState)}`,
+    );
+    assert.ok(
+      coverLetterLinkState.input.width > 0 &&
+        coverLetterLinkState.input.left >= coverLetterLinkState.panel.left &&
+        coverLetterLinkState.input.right <= coverLetterLinkState.panel.right,
+      `the mobile cover-letter link URL field should remain reachable: ${JSON.stringify(coverLetterLinkState)}`,
+    );
+    assert.ok(
+      coverLetterLinkState.apply.width > 0 &&
+        coverLetterLinkState.apply.left >= coverLetterLinkState.panel.left &&
+        coverLetterLinkState.apply.right <= coverLetterLinkState.panel.right,
+      `the mobile cover-letter link Apply action should remain reachable: ${JSON.stringify(coverLetterLinkState)}`,
+    );
+    assert.ok(
+      coverLetterLinkState.documentScrollWidth <=
+        coverLetterLinkState.viewportWidth,
+      "the mobile cover-letter link popover should not widen the document",
+    );
+    await clickTestId(
+      client,
+      sessionId,
+      "button-close-rich-editor-coverLetter",
+    );
+    await waitForMissingTestId(client, sessionId, "rich-editor-coverLetter");
+    await clickTestId(client, sessionId, "button-open-editor-resume");
+    await waitForTestId(client, sessionId, "rich-editor-resume");
     const compactGeneratedState = await evaluate(
       client,
       sessionId,
