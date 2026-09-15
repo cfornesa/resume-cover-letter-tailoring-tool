@@ -1,6 +1,5 @@
 import {
   useEffect,
-  useLayoutEffect,
   useMemo,
   useRef,
   useState,
@@ -24,6 +23,7 @@ import {
   richDocumentToEditorHtml,
   serializeRichDocument,
 } from '@/lib/rich-document';
+import { useFullscreenEditorContinuity } from '@/hooks/use-fullscreen-editor-continuity';
 
 type RichSourceEditorProps = {
   content: string;
@@ -192,10 +192,7 @@ export function RichSourceEditor({
   onChange,
   legacyImported = false,
 }: RichSourceEditorProps) {
-  const [isFullscreen, setIsFullscreen] = useState(false);
   const scrollContainerRef = useRef<HTMLDivElement>(null);
-  const scrollTopRef = useRef(0);
-  const restoreEditorStateRef = useRef(false);
   const initialHtml = useMemo(
     () =>
       richDocumentToEditorHtml(content, {
@@ -236,6 +233,10 @@ export function RichSourceEditor({
       },
     },
   });
+  const { isFullscreen, toggleFullscreen } = useFullscreenEditorContinuity({
+    editor,
+    scrollContainerRef,
+  });
 
   useEffect(() => {
     if (!editor || content === lastAppliedContentRef.current) return;
@@ -255,40 +256,6 @@ export function RichSourceEditor({
       document.body.style.overflow = previousOverflow;
     };
   }, [isFullscreen]);
-
-  useLayoutEffect(() => {
-    if (!editor || !restoreEditorStateRef.current) return;
-    restoreEditorStateRef.current = false;
-
-    const scrollContainer = scrollContainerRef.current;
-    const restoreEditorState = () => {
-      if (scrollContainer) {
-        const maxScrollTop = Math.max(
-          0,
-          scrollContainer.scrollHeight - scrollContainer.clientHeight,
-        );
-        scrollContainer.scrollTop = Math.min(scrollTopRef.current, maxScrollTop);
-      }
-      editor.commands.focus(undefined, { scrollIntoView: false });
-      if (scrollContainer) {
-        const maxScrollTop = Math.max(
-          0,
-          scrollContainer.scrollHeight - scrollContainer.clientHeight,
-        );
-        scrollContainer.scrollTop = Math.min(scrollTopRef.current, maxScrollTop);
-      }
-    };
-
-    restoreEditorState();
-    const frame = window.requestAnimationFrame(restoreEditorState);
-    return () => window.cancelAnimationFrame(frame);
-  }, [editor, isFullscreen]);
-
-  const toggleFullscreen = () => {
-    scrollTopRef.current = scrollContainerRef.current?.scrollTop ?? 0;
-    restoreEditorStateRef.current = true;
-    setIsFullscreen((current) => !current);
-  };
 
   if (!editor) return null;
   return (
