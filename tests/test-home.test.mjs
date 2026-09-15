@@ -14673,12 +14673,13 @@ test("keeps compact editors usable on narrow mobile screens", async () => {
         `<ul><li>Built reliable product ${index + 1}</li><li>Improved delivery quality</li></ul>`,
       ].join(""),
     ).join("");
+    const existingGeneratedUrl = "https://generated.example/work-1";
     const formattedGeneratedResumeHtml = Array.from(
       { length: 8 },
       (_, index) =>
         [
           `<h2>Tailored achievement ${index + 1}</h2>`,
-          `<p>Delivered platform improvements with <a href="https://generated.example/work-${index + 1}">supporting work</a>.</p>`,
+          `<p>Delivered platform improvements with <a href="${index === 0 ? existingGeneratedUrl : `https://generated.example/work-${index + 1}`}">supporting work</a>.</p>`,
           `<ol><li>Led cross-functional delivery</li><li>Measured the outcome</li></ol>`,
         ].join(""),
     ).join("");
@@ -15004,19 +15005,20 @@ test("keeps compact editors usable on narrow mobile screens", async () => {
         const root = document.querySelector('[data-testid="rich-editor-resume"]');
         const editor = root?.querySelector('.ProseMirror');
         const linkButton = root?.querySelector('[aria-label="Add or edit link"]');
-        const paragraph = editor?.querySelector('p');
+        const link = editor?.querySelector('a[href="${existingGeneratedUrl}"]');
         if (
           !(editor instanceof HTMLElement) ||
-          !(paragraph instanceof HTMLElement) ||
+          !(link instanceof HTMLElement) ||
           !(linkButton instanceof HTMLButtonElement)
         ) {
           throw new Error("The mobile generated link control was not mounted.");
         }
         const selection = window.getSelection();
         const range = document.createRange();
-        range.selectNodeContents(paragraph);
+        range.selectNodeContents(link);
         selection?.removeAllRanges();
         selection?.addRange(range);
+        editor.focus();
         document.dispatchEvent(new Event("selectionchange"));
         return selection?.toString();
       })()`,
@@ -15056,6 +15058,7 @@ test("keeps compact editors usable on narrow mobile screens", async () => {
           };
         };
         return {
+          inputValue: input.value,
           panel: rect(panel),
           input: rect(input),
           apply: rect(apply),
@@ -15063,6 +15066,11 @@ test("keeps compact editors usable on narrow mobile screens", async () => {
           viewportWidth: window.innerWidth,
         };
       })()`,
+    );
+    assert.equal(
+      generatedLinkState.inputValue,
+      existingGeneratedUrl,
+      "the mobile generated link control should load the existing URL before replacement",
     );
     assert.ok(
       generatedLinkState.panel.left >= 0 &&
@@ -15102,19 +15110,31 @@ test("keeps compact editors usable on narrow mobile screens", async () => {
       sessionId,
       `(() => {
         const root = document.querySelector('[data-testid="rich-editor-resume"]');
-        const link = root?.querySelector('a[href="${mobileGeneratedUrl}"]');
+        const links = Array.from(root?.querySelectorAll("a") ?? []);
         return {
-          href: link?.getAttribute("href"),
-          text: link?.textContent,
+          links: links.map((link) => ({
+            href: link.getAttribute("href"),
+            text: link.textContent,
+          })),
           documentScrollWidth: document.documentElement.scrollWidth,
           viewportWidth: window.innerWidth,
         };
       })()`,
     );
-    assert.equal(generatedLinkAfterApply.href, mobileGeneratedUrl);
+    const replacementLinks = generatedLinkAfterApply.links.filter(
+      (link) => link.href === mobileGeneratedUrl,
+    );
+    assert.equal(replacementLinks.length, 1);
     assert.equal(
-      generatedLinkAfterApply.text,
-      "Delivered platform improvements with supporting work.",
+      generatedLinkAfterApply.links.some(
+        (link) => link.href === existingGeneratedUrl,
+      ),
+      false,
+      "replacing a mobile generated link should remove its old URL",
+    );
+    assert.equal(
+      replacementLinks[0].text,
+      "supporting work",
       "applying a mobile link should preserve the selected generated content",
     );
     assert.ok(
@@ -15175,6 +15195,7 @@ test("keeps compact editors usable on narrow mobile screens", async () => {
       `(() => {
         const root = document.querySelector('[data-testid="rich-editor-resume"]');
         const link = root?.querySelector('a[href="${mobileGeneratedUrl}"]');
+        const oldLink = root?.querySelector('a[href="${existingGeneratedUrl}"]');
         const editor = root?.querySelector('.ProseMirror');
         if (
           !(editor instanceof HTMLElement) ||
@@ -15191,13 +15212,15 @@ test("keeps compact editors usable on narrow mobile screens", async () => {
         return {
           href: link.getAttribute("href"),
           text: link.textContent,
+          oldLinkPresent: Boolean(oldLink),
         };
       })()`,
     );
     assert.equal(reopenedGeneratedLink.href, mobileGeneratedUrl);
+    assert.equal(reopenedGeneratedLink.oldLinkPresent, false);
     assert.equal(
       reopenedGeneratedLink.text,
-      "Delivered platform improvements with supporting work.",
+      "supporting work",
       "reopening the editor should restore the linked generated content",
     );
     await evaluate(
