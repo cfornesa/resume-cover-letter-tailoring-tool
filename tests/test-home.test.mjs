@@ -14683,10 +14683,12 @@ test("keeps compact editors usable on narrow mobile screens", async () => {
           `<ol><li>Led cross-functional delivery</li><li>Measured the outcome</li></ol>`,
         ].join(""),
     ).join("");
+    const longVisibleCoverLetterLinkLabel =
+      "LongVisibleCoverLetterLinkLabelThatMustWrapOnNarrowScreens";
     const formattedCoverLetterHtml = [
       "<h2>Application introduction</h2>",
       "<p>Existing saved cover-letter draft</p>",
-      '<p>I am excited to bring <a href="https://cover-letter.example/portfolio">relevant experience</a> to this role.</p>',
+      `<p>I am excited to bring <a href="https://cover-letter.example/portfolio">${longVisibleCoverLetterLinkLabel}</a> to this role.</p>`,
       "<ul><li>Built reliable product experiences</li><li>Improved delivery quality</li></ul>",
       ...Array.from(
         { length: 7 },
@@ -15445,6 +15447,11 @@ test("keeps compact editors usable on narrow mobile screens", async () => {
           headingCount: editor.querySelectorAll(":scope > h2").length,
           listCount: editor.querySelectorAll(":scope > ul, :scope > ol").length,
           linkCount: editor.querySelectorAll("a").length,
+          longLinkText: editor.querySelector(
+            'a[href="https://cover-letter.example/portfolio"]',
+          )?.textContent,
+          editorScrollWidth: editor.scrollWidth,
+          editorClientWidth: editor.clientWidth,
           documentScrollWidth: document.documentElement.scrollWidth,
           viewportWidth: window.innerWidth,
         };
@@ -15459,6 +15466,21 @@ test("keeps compact editors usable on narrow mobile screens", async () => {
         compactCoverLetterState.listCount > 0 &&
         compactCoverLetterState.linkCount > 0,
       `formatted cover-letter content should retain its rich structure before fullscreen changes: ${JSON.stringify(compactCoverLetterState)}`,
+    );
+    assert.equal(
+      compactCoverLetterState.longLinkText,
+      longVisibleCoverLetterLinkLabel,
+      "the mobile cover-letter fixture should render the long visible link label",
+    );
+    assert.ok(
+      compactCoverLetterState.editorScrollWidth <=
+        compactCoverLetterState.editorClientWidth,
+      `the mobile cover-letter editor should wrap long visible link text instead of overflowing: ${JSON.stringify(compactCoverLetterState)}`,
+    );
+    assert.ok(
+      compactCoverLetterState.documentScrollWidth <=
+        compactCoverLetterState.viewportWidth,
+      `long visible cover-letter link text should not widen the document: ${JSON.stringify(compactCoverLetterState)}`,
     );
     const coverLetterScrollBeforeFullscreen = await evaluate(
       client,
