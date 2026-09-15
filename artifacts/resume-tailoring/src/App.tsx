@@ -195,6 +195,7 @@ function generationForDraft(
 function Home() {
   const [resume, setResume] = useState('');
   const [resumeRichText, setResumeRichText] = useState('');
+  const [resumeSource, setResumeSource] = useState<'paste' | 'upload'>('paste');
   const [resumeId, setResumeId] = useState<string>();
   const [savedResumeText, setSavedResumeText] = useState('');
   const [savedResumeRichText, setSavedResumeRichText] = useState('');
@@ -991,6 +992,7 @@ function Home() {
     };
     setActiveProfileId(effectiveProfileId);
     setResumeId(savedResume?.id);
+    setResumeSource(savedResume?.source ?? 'paste');
     setSavedResumeText(savedResume?.rawText ?? '');
     setSavedResumeRichText(
       savedResume?.richText ?? savedResume?.rawText ?? '',
@@ -2603,6 +2605,7 @@ function Home() {
         setResume(record.rawText);
         setResumeRichText(record.richText ?? record.rawText);
         setResumeId(record.id);
+        setResumeSource('paste');
         setSavedResumeText(record.rawText);
         setSavedResumeRichText(record.richText ?? record.rawText);
         setResumeLabel(record.label ?? '');
@@ -2674,6 +2677,7 @@ function Home() {
           setResume(record.rawText);
           setResumeRichText(record.richText ?? record.rawText);
           setResumeId(record.id);
+          setResumeSource('upload');
           setSavedResumeText(record.rawText);
           setSavedResumeRichText(record.richText ?? record.rawText);
           setResumeLabel(record.label ?? '');
@@ -2722,6 +2726,7 @@ function Home() {
         setResume('');
         setResumeRichText('');
         setResumeId(undefined);
+        setResumeSource('paste');
         setSavedResumeText('');
         setSavedResumeRichText('');
         setResumeLabel('');
@@ -2763,6 +2768,7 @@ function Home() {
     setResume(saved.rawText);
     setResumeRichText(saved.richText ?? saved.rawText);
     setResumeId(saved.id);
+    setResumeSource(saved.source);
     setSavedResumeText(saved.rawText);
     setSavedResumeRichText(saved.richText ?? saved.rawText);
     setResumeLabel(saved.label ?? '');
@@ -3071,6 +3077,7 @@ function Home() {
                   content={resumeRichText || resume}
                   label="Profile and resume input"
                   testId="rich-source-editor-resume"
+                  legacyImported={resumeSource === 'upload'}
                   onChange={updateResumeSource}
                 />
                 <textarea

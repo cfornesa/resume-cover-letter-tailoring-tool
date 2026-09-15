@@ -2,11 +2,15 @@ import { describe, test } from 'node:test';
 import assert from 'node:assert/strict';
 import MarkdownIt from 'markdown-it';
 import {
+  RICH_DOCUMENT_PREFIX,
   isRichDocument,
+  isImportedRichDocument,
   plainTextToEditorHtml,
   richDocumentToEditorHtml,
+  richDocumentProvenance,
   richDocumentToMarkdown,
   richDocumentToPlainText,
+  sanitizeRichDocument,
   sanitizeRichHtml,
   serializeRichDocument,
 } from './rich-document';
@@ -33,7 +37,7 @@ describe('rich document conversion', () => {
     );
   });
 
-  test('splits legacy line-oriented text without splitting intentional rich hard breaks', () => {
+  test('splits legacy line-oriented text and imported visual lines without splitting authored hard breaks', () => {
     assert.equal(
       richDocumentToEditorHtml(
         'First resume line\nSecond resume line\nThird resume line',
@@ -47,6 +51,48 @@ describe('rich document conversion', () => {
     assert.equal(
       richDocumentToEditorHtml(stored, { splitParagraphBreaks: true }),
       '<p>First rich line<br>Second rich line<br>Third rich line</p>',
+    );
+    const imported = serializeRichDocument(
+      '<p>First imported line<br>Second imported line<br>Third imported line</p>',
+      { provenance: 'imported' },
+    );
+    assert.equal(isImportedRichDocument(imported), true);
+    assert.equal(richDocumentProvenance(imported), 'imported');
+    assert.equal(
+      richDocumentToEditorHtml(imported, { splitParagraphBreaks: true }),
+      '<p>First imported line</p><p>Second imported line</p><p>Third imported line</p>',
+    );
+  });
+
+  test('preserves imported provenance when sanitizing stored rich HTML', () => {
+    const imported = serializeRichDocument('<p>Imported<br>line</p>', {
+      provenance: 'imported',
+    });
+    const sanitized = sanitizeRichDocument(imported);
+    assert.equal(isImportedRichDocument(sanitized ?? ''), true);
+    assert.equal(
+      richDocumentToEditorHtml(sanitized ?? '', {
+        splitParagraphBreaks: true,
+      }),
+      '<p>Imported</p><p>line</p>',
+    );
+  });
+
+  test('migrates legacy marked uploads without splitting authored legacy documents by default', () => {
+    const legacyImported = `${RICH_DOCUMENT_PREFIX}
+<p>Imported line one<br>Imported line two</p>`;
+    assert.equal(
+      richDocumentToEditorHtml(legacyImported, {
+        splitParagraphBreaks: true,
+      }),
+      '<p>Imported line one<br>Imported line two</p>',
+    );
+    assert.equal(
+      richDocumentToEditorHtml(legacyImported, {
+        splitParagraphBreaks: true,
+        legacyImported: true,
+      }),
+      '<p>Imported line one</p><p>Imported line two</p>',
     );
   });
 

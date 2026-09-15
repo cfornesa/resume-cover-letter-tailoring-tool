@@ -7,7 +7,10 @@ import {
   resumeImportSuccessMessage,
 } from "./resume-import";
 import { createExportFile } from "./export";
-import { serializeRichDocument } from "./rich-document";
+import {
+  isImportedRichDocument,
+  serializeRichDocument,
+} from "./rich-document";
 import {
   docxFixture,
   fragmentedTextPdfFixture,
@@ -358,6 +361,7 @@ test("imports supported HTML with safe rich content and visible text", async () 
   );
 
   assert.equal(imported.format, "html");
+  assert.equal(isImportedRichDocument(imported.richText ?? ""), true);
   assert.equal(
     imported.rawText,
     "Alex Candidate\nEngineer · portfolio (https://example.com)",
@@ -379,6 +383,7 @@ test("imports editable DOCX with supported formatting, lists, and safe links", a
   });
 
   assert.equal(imported.format, "docx");
+  assert.equal(isImportedRichDocument(imported.richText ?? ""), true);
   assert.equal(
     imported.rawText,
     "Tailored Resume\nExperience\nBuilt reliable products with measurable results (https://example.com).\n- Improved delivery\n- Reduced incidents",
@@ -414,6 +419,7 @@ test("preserves unusual approved link destinations through a PDF round trip", as
   const imported = await importExportedResume("pdf");
 
   assert.equal(imported.format, "pdf");
+  assert.equal(isImportedRichDocument(imported.richText ?? ""), true);
   assert.equal(
     imported.rawText,
     "Tailored Resume\nAngle target (https://example.com/path<angle>) Backslash target (https://example.com/path\\segment) Whitespace target (https://example.com/path with spaces)",

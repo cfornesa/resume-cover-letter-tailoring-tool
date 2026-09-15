@@ -162,7 +162,7 @@ async function readTextFile(file: ResumeImportFile): Promise<string> {
 
 async function readHtmlFile(file: ResumeImportFile): Promise<string> {
   const html = await readTextFile(file);
-  const richText = serializeRichDocument(html);
+  const richText = serializeRichDocument(html, { provenance: "imported" });
   const visibleText = richDocumentToPlainText(richText);
   if (!visibleText) {
     throw new ResumeImportError(
@@ -920,7 +920,9 @@ async function readDocxFile(file: ResumeImportFile): Promise<string> {
         "This DOCX has no readable editable text. Scanned or image-only DOCX files are not supported; choose an editable DOCX or paste the resume instead.",
       );
     }
-    return serializeRichDocument(docxBlocksToHtml(blocks));
+    return serializeRichDocument(docxBlocksToHtml(blocks), {
+      provenance: "imported",
+    });
   } catch (caught) {
     if (caught instanceof ResumeImportError) throw caught;
     throw new ResumeImportError(
@@ -1215,7 +1217,7 @@ function pageRichText(
     currentY = placement.y;
   }
   flushLine();
-  return serializeRichDocument(lines.join(""));
+  return serializeRichDocument(lines.join(""), { provenance: "imported" });
 }
 
 async function readPdfFile(file: ResumeImportFile): Promise<PdfPageImport> {
@@ -1262,7 +1264,9 @@ async function readPdfFile(file: ResumeImportFile): Promise<PdfPageImport> {
           richPages.push(richText);
         } else if (text) {
           richPages.push(
-            serializeRichDocument(`<p>${escapePdfHtml(text)}</p>`),
+            serializeRichDocument(`<p>${escapePdfHtml(text)}</p>`, {
+              provenance: "imported",
+            }),
           );
         }
       }
@@ -1277,6 +1281,7 @@ async function readPdfFile(file: ResumeImportFile): Promise<PdfPageImport> {
                     .trim(),
                 )
                 .join("<p></p>"),
+              { provenance: "imported" },
             )
           : undefined,
       };

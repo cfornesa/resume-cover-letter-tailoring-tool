@@ -1,4 +1,10 @@
 export const RICH_DOCUMENT_PREFIX = '<!-- draftline-rich-document:v1 -->';
+export const AUTHORED_RICH_DOCUMENT_MARKER =
+  '<!-- draftline-rich-document:provenance=authored -->';
+export const IMPORTED_RICH_DOCUMENT_MARKER =
+  '<!-- draftline-rich-document:provenance=imported -->';
+
+export type RichDocumentProvenance = 'authored' | 'imported';
 
 export type RichTextRun = {
   text: string;
@@ -41,13 +47,46 @@ export function isRichDocument(value: string): boolean {
   return value.trimStart().startsWith(RICH_DOCUMENT_PREFIX);
 }
 
-export function serializeRichDocument(html: string): string {
-  return `${RICH_DOCUMENT_PREFIX}\n${sanitizeRichHtml(html)}`;
+export function richDocumentProvenance(
+  value: string,
+): RichDocumentProvenance | undefined {
+  if (!isRichDocument(value)) return undefined;
+  const body = value
+    .trimStart()
+    .slice(RICH_DOCUMENT_PREFIX.length)
+    .trimStart();
+  if (body.startsWith(IMPORTED_RICH_DOCUMENT_MARKER)) return 'imported';
+  if (body.startsWith(AUTHORED_RICH_DOCUMENT_MARKER)) return 'authored';
+  // Older marked documents did not record provenance. Callers that know the
+  // record came from an upload can migrate those documents during hydration.
+  return undefined;
+}
+
+export function isImportedRichDocument(value: string): boolean {
+  return richDocumentProvenance(value) === 'imported';
+}
+
+export function serializeRichDocument(
+  html: string,
+  options: { provenance?: RichDocumentProvenance } = {},
+): string {
+  const marker =
+    options.provenance === 'imported'
+      ? IMPORTED_RICH_DOCUMENT_MARKER
+      : AUTHORED_RICH_DOCUMENT_MARKER;
+  return `${RICH_DOCUMENT_PREFIX}\n${marker}\n${sanitizeRichHtml(html)}`;
 }
 
 function storedHtml(value: string): string | undefined {
   if (!isRichDocument(value)) return undefined;
-  return value.trimStart().slice(RICH_DOCUMENT_PREFIX.length).trim();
+  const body = value.trimStart().slice(RICH_DOCUMENT_PREFIX.length).trimStart();
+  for (const marker of [
+    AUTHORED_RICH_DOCUMENT_MARKER,
+    IMPORTED_RICH_DOCUMENT_MARKER,
+  ]) {
+    if (body.startsWith(marker)) return body.slice(marker.length).trim();
+  }
+  return body;
 }
 
 type HtmlNode = {
@@ -223,7 +262,12 @@ export function sanitizeRichHtml(
 }
 
 export function sanitizeRichDocument(value: string): string | undefined {
-  return isRichDocument(value) ? serializeRichDocument(value) : undefined;
+  if (!isRichDocument(value)) return undefined;
+  const provenance = richDocumentProvenance(value);
+  if (provenance) return serializeRichDocument(value, { provenance });
+  // Preserve legacy unknown provenance until a record-level source can safely
+  // identify it as an imported line-oriented document.
+  return `${RICH_DOCUMENT_PREFIX}\n${sanitizeRichHtml(value)}`;
 }
 
 function parseOrderedListStart(node: HtmlNode): number | undefined {
@@ -389,14 +433,22 @@ export function plainTextToEditorHtml(
 
 export function richDocumentToEditorHtml(
   value: string,
-  options: { splitParagraphBreaks?: boolean } = {},
+  options: {
+    splitParagraphBreaks?: boolean;
+    legacyImported?: boolean;
+  } = {},
 ): string {
   const html = storedHtml(value);
   if (!html) return plainTextToEditorHtml(value, options);
-  // A marked document already carries the author's block structure. In
-  // particular, a <br> may be intentional inline formatting, so only legacy
-  // unmarked text should use splitParagraphBreaks to scope list input.
-  return sanitizeRichHtml(html);
+  // Imported formatted files use <br> for visual resume lines. Split those
+  // lines into paragraphs so TipTap input rules stay scoped to the active
+  // line. Authored rich documents retain intentional hard breaks.
+  return sanitizeRichHtml(html, {
+    splitParagraphBreaks:
+      options.splitParagraphBreaks === true &&
+      (isImportedRichDocument(value) ||
+        (options.legacyImported && richDocumentProvenance(value) === undefined)),
+  });
 }
 
 export function richDocumentToPlainText(value: string): string {

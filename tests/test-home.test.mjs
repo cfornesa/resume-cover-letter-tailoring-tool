@@ -5010,6 +5010,156 @@ test("keeps undefined Word styles as plain paragraphs in the browser import flow
   }
 });
 
+test("scopes formatted imported resume line input to the active visual line", async () => {
+  const appPort = await getFreePort();
+  const appProcess = spawn(
+    "pnpm",
+    ["--filter", "@workspace/resume-tailoring", "run", "dev"],
+    {
+      env: {
+        ...process.env,
+        BASE_PATH: "/",
+        PORT: String(appPort),
+        NODE_ENV: "test",
+      },
+      detached: true,
+      stdio: "ignore",
+    },
+  );
+  const browserProfile = await mkdtemp(
+    join(tmpdir(), "formatted-import-line-scope-browser-"),
+  );
+  let browser;
+  let client;
+  let sessionId;
+
+  try {
+    const appUrl = `http://127.0.0.1:${appPort}/`;
+    await waitForHttp(appUrl);
+    ({ browser, client, sessionId } = await launchBrowser(
+      appUrl,
+      browserProfile,
+    ));
+
+    await waitForTestId(client, sessionId, "textarea-resume");
+    await waitForTextareas(client, sessionId, {
+      resume: "",
+      jobDescription: "",
+    });
+    await evaluate(
+      client,
+      sessionId,
+      `(() => {
+        const input = document.querySelector('[data-testid="input-resume-file"]');
+        if (!(input instanceof HTMLInputElement)) {
+          throw new Error("The resume file input was not mounted.");
+        }
+        const transfer = new DataTransfer();
+        transfer.items.add(
+          new File(
+            ["<p>First visual line<br>Second visual line<br>Third visual line</p>"],
+            "resume.html",
+            { type: "text/html" },
+          ),
+        );
+        input.files = transfer.files;
+        input.dispatchEvent(new Event("change", { bubbles: true }));
+        return true;
+      })()`,
+    );
+
+    await waitForTextareas(client, sessionId, {
+      resume: "First visual line\nSecond visual line\nThird visual line",
+      jobDescription: "",
+    });
+    const importedState = await evaluate(
+      client,
+      sessionId,
+      `(() => {
+        const editor = document.querySelector(
+          '[data-testid="rich-source-editor-resume"] .ProseMirror',
+        );
+        if (!(editor instanceof HTMLElement)) {
+          throw new Error("The rich source editor was not mounted.");
+        }
+        return {
+          paragraphCount: editor.querySelectorAll(":scope > p").length,
+          paragraphs: [...editor.querySelectorAll(":scope > p")].map(
+            (paragraph) => paragraph.textContent,
+          ),
+        };
+      })()`,
+    );
+    assert.deepEqual(importedState, {
+      paragraphCount: 3,
+      paragraphs: [
+        "First visual line",
+        "Second visual line",
+        "Third visual line",
+      ],
+    });
+
+    await evaluate(
+      client,
+      sessionId,
+      `(() => {
+        const editor = document.querySelector(
+          '[data-testid="rich-source-editor-resume"] .ProseMirror',
+        );
+        if (!(editor instanceof HTMLElement)) {
+          throw new Error("The rich source editor was not mounted.");
+        }
+        const paragraph = editor.querySelectorAll(":scope > p")[1];
+        if (!paragraph) throw new Error("The active imported line was not found.");
+        const range = document.createRange();
+        range.setStart(paragraph, 0);
+        range.collapse(true);
+        const selection = window.getSelection();
+        selection?.removeAllRanges();
+        selection?.addRange(range);
+        editor.focus();
+        return true;
+      })()`,
+    );
+    await client.send("Input.insertText", { text: "* " }, sessionId);
+
+    const afterBullet = await evaluate(
+      client,
+      sessionId,
+      `(() => {
+        const editor = document.querySelector(
+          '[data-testid="rich-source-editor-resume"] .ProseMirror',
+        );
+        if (!(editor instanceof HTMLElement)) {
+          throw new Error("The rich source editor was not mounted.");
+        }
+        return {
+          topLevelParagraphs: editor.querySelectorAll(":scope > p").length,
+          topLevelLists: editor.querySelectorAll(":scope > ul").length,
+          listItems: editor.querySelectorAll(":scope > ul > li").length,
+          listText: editor.querySelector(":scope > ul > li")?.textContent ?? "",
+        };
+      })()`,
+    );
+    assert.deepEqual(afterBullet, {
+      topLevelParagraphs: 2,
+      topLevelLists: 1,
+      listItems: 1,
+      listText: "Second visual line",
+    });
+  } finally {
+    await client?.close();
+    await stopProcess(browser);
+    await stopProcess(appProcess);
+    await rm(browserProfile, {
+      recursive: true,
+      force: true,
+      maxRetries: 10,
+      retryDelay: 100,
+    });
+  }
+});
+
 test("preserves safe PDF links and falls back to text-only PDF imports", async () => {
   const appPort = await getFreePort();
   const appProcess = spawn(

@@ -30,6 +30,7 @@ type RichSourceEditorProps = {
   label: string;
   testId: string;
   onChange: (content: string) => void;
+  legacyImported?: boolean;
 };
 
 function supportedHref(value: string): boolean {
@@ -189,6 +190,7 @@ export function RichSourceEditor({
   label,
   testId,
   onChange,
+  legacyImported = false,
 }: RichSourceEditorProps) {
   const [isFullscreen, setIsFullscreen] = useState(false);
   const scrollContainerRef = useRef<HTMLDivElement>(null);
@@ -198,8 +200,9 @@ export function RichSourceEditor({
     () =>
       richDocumentToEditorHtml(content, {
         splitParagraphBreaks: true,
+        legacyImported,
       }),
-    [content],
+    [content, legacyImported],
   );
   const lastAppliedContentRef = useRef(content);
   const editor = useEditor({
@@ -238,10 +241,11 @@ export function RichSourceEditor({
     if (!editor || content === lastAppliedContentRef.current) return;
     const nextHtml = richDocumentToEditorHtml(content, {
       splitParagraphBreaks: true,
+      legacyImported,
     });
     editor.commands.setContent(nextHtml, { emitUpdate: false });
     lastAppliedContentRef.current = content;
-  }, [content, editor]);
+  }, [content, editor, legacyImported]);
 
   useEffect(() => {
     if (!isFullscreen) return;
