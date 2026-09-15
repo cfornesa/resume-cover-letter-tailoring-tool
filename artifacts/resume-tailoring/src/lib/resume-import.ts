@@ -46,10 +46,15 @@ export interface ImportedResume {
   format: ResumeImportFormat;
 }
 
-export function resumeImportSuccessMessage(format: ResumeImportFormat): string {
+export function resumeImportSuccessMessage(
+  format: ResumeImportFormat,
+  options: { hasEditableLinks?: boolean } = {},
+): string {
   switch (format) {
     case "pdf":
-      return "PDF text imported and saved locally. Formatting is not retained; approved clickable links are retained when their visible labels can be mapped safely.";
+      return options.hasEditableLinks
+        ? "PDF text imported and saved locally. Formatting is not retained; approved clickable links are retained when their visible labels can be mapped safely."
+        : "PDF text imported and saved locally. Formatting and clickable links are not retained; choose DOCX to keep editable links.";
     case "html":
       return "Formatted HTML imported and saved locally.";
     case "docx":
@@ -1046,7 +1051,10 @@ function rectanglesOverlap(
 function pdfLinkHref(annotation: {
   url?: unknown;
   unsafeUrl?: unknown;
-}): string {
+}): string | undefined {
+  // Prefer pdf.js's original destination when available so safe links keep
+  // their editable target. It still must pass strict protocol and character
+  // checks; unsupported destinations simply remain plain text.
   const candidate =
     typeof annotation.unsafeUrl === "string"
       ? annotation.unsafeUrl
@@ -1059,10 +1067,7 @@ function pdfLinkHref(annotation: {
     /[\u0000-\u001f\u007f]/.test(normalized) ||
     !/^(?:https?:\/\/|mailto:)/i.test(normalized)
   ) {
-    throw new ResumeImportError(
-      "unreadable",
-      "This PDF contains an unsupported link destination. Only approved web and email links can be re-imported safely.",
-    );
+    return undefined;
   }
   try {
     const url = new URL(normalized);
@@ -1074,10 +1079,7 @@ function pdfLinkHref(annotation: {
       throw new Error("unsupported protocol");
     }
   } catch {
-    throw new ResumeImportError(
-      "unreadable",
-      "This PDF contains an unsupported link destination. Only approved web and email links can be re-imported safely.",
-    );
+    return undefined;
   }
   return normalized;
 }
@@ -1087,8 +1089,7 @@ function pageRichText(
   annotations: unknown[],
 ): string | undefined {
   const placements = pdfTextPlacements(items);
-  const hrefByItem = new Map<number, string>();
-  let linkCount = 0;
+  const hrefCandidatesByItem = new Map<number, Set<string>>();
 
   for (const value of annotations) {
     if (!value || typeof value !== "object") continue;
@@ -1099,38 +1100,29 @@ function pageRichText(
       unsafeUrl?: unknown;
     };
     if (annotation.subtype !== "Link") continue;
-    linkCount += 1;
-    if (!Array.isArray(annotation.rect)) {
-      throw new ResumeImportError(
-        "unreadable",
-        "This PDF contains a link annotation without a readable destination area.",
-      );
-    }
+    if (!Array.isArray(annotation.rect)) continue;
     const href = pdfLinkHref(annotation);
+    if (!href) continue;
     const matches = placements.filter(
       (placement) =>
         placement.text.trim() &&
         rectanglesOverlap(placement, annotation.rect as number[]),
     );
-    if (!matches.length) {
-      throw new ResumeImportError(
-        "unreadable",
-        "This PDF contains a link annotation that could not be mapped safely to a visible text label.",
-      );
-    }
+    if (!matches.length) continue;
     for (const match of matches) {
-      const previous = hrefByItem.get(match.index);
-      if (previous !== undefined && previous !== href) {
-        throw new ResumeImportError(
-          "unreadable",
-          "This PDF contains an ambiguous link annotation mapping. The link was not imported.",
-        );
-      }
-      hrefByItem.set(match.index, href);
+      const candidates = hrefCandidatesByItem.get(match.index) ?? new Set();
+      candidates.add(href);
+      hrefCandidatesByItem.set(match.index, candidates);
     }
   }
 
-  if (!linkCount) return undefined;
+  const hrefByItem = new Map<number, string>();
+  for (const [index, candidates] of hrefCandidatesByItem) {
+    if (candidates.size === 1) {
+      hrefByItem.set(index, candidates.values().next().value as string);
+    }
+  }
+  if (!hrefByItem.size) return undefined;
 
   const lines: string[] = [];
   let currentLine: Array<{ text: string; href?: string }> = [];

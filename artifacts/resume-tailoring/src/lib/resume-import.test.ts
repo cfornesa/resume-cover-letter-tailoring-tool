@@ -28,19 +28,27 @@ function file(name: string, contents: Uint8Array, type = "") {
 
 function textPdf(
   text: string,
-  annotationMode?: "unsupported" | "ambiguous",
+  annotationMode?: "safe" | "unsafe" | "unsupported" | "ambiguous",
 ): Uint8Array {
   const annotationObjects =
-    annotationMode === "unsupported"
+    annotationMode === "safe"
       ? [
-          "<< /Type /Annot /Subtype /Link /Rect [72 717 220 735] /A << /S /GoTo /D [1 0 R /Fit] >> >>",
+          "<< /Type /Annot /Subtype /Link /Rect [72 717 220 735] /A << /S /URI /URI (https://example.com/portfolio) >> >>",
         ]
-      : annotationMode === "ambiguous"
+      : annotationMode === "unsafe"
         ? [
-            "<< /Type /Annot /Subtype /Link /Rect [72 717 220 735] /A << /S /URI /URI (https://example.com/one) >> >>",
-            "<< /Type /Annot /Subtype /Link /Rect [72 717 220 735] /A << /S /URI /URI (https://example.com/two) >> >>",
+            "<< /Type /Annot /Subtype /Link /Rect [72 717 220 735] /A << /S /URI /URI (javascript:alert(1)) >> >>",
           ]
-        : [];
+        : annotationMode === "unsupported"
+          ? [
+              "<< /Type /Annot /Subtype /Link /Rect [72 717 220 735] /A << /S /GoTo /D [1 0 R /Fit] >> >>",
+            ]
+          : annotationMode === "ambiguous"
+            ? [
+                "<< /Type /Annot /Subtype /Link /Rect [72 717 220 735] /A << /S /URI /URI (https://example.com/one) >> >>",
+                "<< /Type /Annot /Subtype /Link /Rect [72 717 220 735] /A << /S /URI /URI (https://example.com/two) >> >>",
+              ]
+            : [];
   const annotationRefs = annotationObjects.map(
     (_, index) => `${6 + index} 0 R`,
   );
@@ -173,6 +181,10 @@ test("imports and normalizes UTF-8 plain text without sending file bytes elsewhe
 test("describes which imported formats retain editable content", () => {
   assert.equal(
     resumeImportSuccessMessage("pdf"),
+    "PDF text imported and saved locally. Formatting and clickable links are not retained; choose DOCX to keep editable links.",
+  );
+  assert.equal(
+    resumeImportSuccessMessage("pdf", { hasEditableLinks: true }),
     "PDF text imported and saved locally. Formatting is not retained; approved clickable links are retained when their visible labels can be mapped safely.",
   );
   assert.equal(
@@ -236,6 +248,18 @@ test("extracts editable text from a text-based PDF", async () => {
   assert.equal(imported.rawText, "Alex Candidate");
   assert.equal(imported.source, "upload");
   assert.equal(imported.format, "pdf");
+});
+
+test("preserves safe PDF link annotations in the editable rich document", async () => {
+  const imported = await importResumeFile(
+    file("linked-resume.pdf", textPdf("Portfolio", "safe"), "application/pdf"),
+  );
+
+  assert.equal(imported.rawText, "Portfolio (https://example.com/portfolio)");
+  assert.match(
+    imported.richText ?? "",
+    /<a href="https:\/\/example\.com\/portfolio">Portfolio<\/a>/,
+  );
 });
 
 test("imports supported HTML with safe rich content and visible text", async () => {
@@ -324,35 +348,36 @@ test("preserves unusual approved link destinations through a PDF round trip", as
   }
 });
 
-test("rejects PDF links that lack approved destinations or map ambiguously", async () => {
-  await assert.rejects(
-    () =>
-      importResumeFile(
-        file(
-          "unsupported-link.pdf",
-          textPdf("Unsupported destination", "unsupported"),
-          "application/pdf",
-        ),
-      ),
-    (error: unknown) =>
-      error instanceof ResumeImportError &&
-      error.code === "unreadable" &&
-      /unsupported link destination/.test(error.message),
+test("omits unsafe or ambiguous PDF links while retaining visible text", async () => {
+  const unsafe = await importResumeFile(
+    file(
+      "unsafe-link.pdf",
+      textPdf("Unsafe destination", "unsafe"),
+      "application/pdf",
+    ),
   );
-  await assert.rejects(
-    () =>
-      importResumeFile(
-        file(
-          "ambiguous-links.pdf",
-          textPdf("Ambiguous destination", "ambiguous"),
-          "application/pdf",
-        ),
-      ),
-    (error: unknown) =>
-      error instanceof ResumeImportError &&
-      error.code === "unreadable" &&
-      /ambiguous link annotation mapping/.test(error.message),
+  assert.equal(unsafe.rawText, "Unsafe destination");
+  assert.equal(unsafe.richText, undefined);
+
+  const unsupported = await importResumeFile(
+    file(
+      "unsupported-link.pdf",
+      textPdf("Unsupported destination", "unsupported"),
+      "application/pdf",
+    ),
   );
+  assert.equal(unsupported.rawText, "Unsupported destination");
+  assert.equal(unsupported.richText, undefined);
+
+  const ambiguous = await importResumeFile(
+    file(
+      "ambiguous-links.pdf",
+      textPdf("Ambiguous destination", "ambiguous"),
+      "application/pdf",
+    ),
+  );
+  assert.equal(ambiguous.rawText, "Ambiguous destination");
+  assert.equal(ambiguous.richText, undefined);
 });
 
 test("preserves custom paragraph styles that inherit from Word headings", async () => {

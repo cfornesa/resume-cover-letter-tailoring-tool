@@ -2683,7 +2683,9 @@ function Home() {
           }
           setResumeFeedback({
             kind: 'success',
-            message: resumeImportSuccessMessage(imported.format),
+            message: resumeImportSuccessMessage(imported.format, {
+              hasEditableLinks: Boolean(imported.richText),
+            }),
           });
           clearStorageRecovery('resume');
         },

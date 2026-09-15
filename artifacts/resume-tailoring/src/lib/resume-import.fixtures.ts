@@ -98,13 +98,19 @@ export function docxFixture(
   return createStoredZip(files);
 }
 
-export function textPdfFixture(text: string): Uint8Array {
+export function textPdfFixture(text: string, linkHref?: string): Uint8Array {
+  const annotation = linkHref ? " /Annots [6 0 R]" : "";
   const objects = [
     "<< /Type /Catalog /Pages 2 0 R >>",
     "<< /Type /Pages /Kids [3 0 R] /Count 1 >>",
-    "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Resources << /Font << /F1 4 0 R >> >> /Contents 5 0 R >>",
+    `<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Resources << /Font << /F1 4 0 R >> >> /Contents 5 0 R${annotation} >>`,
     "<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>",
     `<< /Length ${text.length + 31} >>\nstream\nBT /F1 12 Tf 72 720 Td (${text}) Tj ET\nendstream`,
+    ...(linkHref
+      ? [
+          `<< /Type /Annot /Subtype /Link /Rect [72 717 220 735] /A << /S /URI /URI (${linkHref}) >> >>`,
+        ]
+      : []),
   ];
   let pdf = "%PDF-1.4\n";
   const offsets = [0];

@@ -4997,7 +4997,7 @@ test("keeps undefined Word styles as plain paragraphs in the browser import flow
   }
 });
 
-test("warns that PDF imports do not retain formatted links", async () => {
+test("preserves safe PDF links and falls back to text-only PDF imports", async () => {
   const appPort = await getFreePort();
   const appProcess = spawn(
     "pnpm",
@@ -5044,7 +5044,7 @@ test("warns that PDF imports do not retain formatted links", async () => {
         const transfer = new DataTransfer();
         transfer.items.add(
           new File(
-            [textPdfFixture("PDF import fixture")],
+            [textPdfFixture("Portfolio", "https://example.com/portfolio")],
             "resume.pdf",
             { type: "application/pdf" },
           ),
@@ -5059,8 +5059,62 @@ test("warns that PDF imports do not retain formatted links", async () => {
       client,
       sessionId,
       "resume-feedback",
+      "PDF text imported and saved locally. Formatting is not retained; approved clickable links are retained when their visible labels can be mapped safely.",
+    );
+    await waitForTextareas(client, sessionId, {
+      resume: "Portfolio (https://example.com/portfolio)",
+      jobDescription: "",
+    });
+    const linkedEditor = await evaluate(
+      client,
+      sessionId,
+      `(() => {
+        const editor = document.querySelector(
+          '[data-testid="rich-source-editor-resume"] .ProseMirror',
+        );
+        const link = editor?.querySelector("a");
+        return {
+          text: editor?.textContent ?? "",
+          href: link?.getAttribute("href") ?? null,
+        };
+      })()`,
+    );
+    assert.deepEqual(linkedEditor, {
+      text: "Portfolio",
+      href: "https://example.com/portfolio",
+    });
+
+    await evaluate(
+      client,
+      sessionId,
+      `import("/src/lib/resume-import.fixtures.ts").then(({ textPdfFixture }) => {
+        const input = document.querySelector('[data-testid="input-resume-file"]');
+        if (!(input instanceof HTMLInputElement)) {
+          throw new Error("The resume file input was not mounted.");
+        }
+        const transfer = new DataTransfer();
+        transfer.items.add(
+          new File(
+            [textPdfFixture("PDF import fixture")],
+            "resume.pdf",
+            { type: "application/pdf" },
+          ),
+        );
+        input.files = transfer.files;
+        input.dispatchEvent(new Event("change", { bubbles: true }));
+        return true;
+      })`,
+    );
+    await waitForTestIdText(
+      client,
+      sessionId,
+      "resume-feedback",
       "PDF text imported and saved locally. Formatting and clickable links are not retained; choose DOCX to keep editable links.",
     );
+    await waitForTextareas(client, sessionId, {
+      resume: "PDF import fixture",
+      jobDescription: "",
+    });
     const feedback = await evaluate(
       client,
       sessionId,
