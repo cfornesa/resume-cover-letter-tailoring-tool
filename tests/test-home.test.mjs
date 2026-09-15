@@ -14496,44 +14496,62 @@ test("keeps compact editors usable on narrow mobile screens", async () => {
     await setViewport(client, sessionId, { width: 375, height: 667 });
 
     const seeded = await seedMalformedGenerationWorkspace(client, sessionId);
-    const longResume = Array.from(
-      { length: 22 },
-      (_, index) => `Mobile resume line ${index + 1} with readable content`,
-    ).join("\n");
-    const longGeneratedResume = Array.from(
-      { length: 24 },
-      (_, index) => `Mobile generated line ${index + 1} with readable content`,
-    ).join("\n");
+    const formattedResumeHtml = Array.from({ length: 8 }, (_, index) =>
+      [
+        `<h2>Experience ${index + 1}</h2>`,
+        `<p>Frontend Engineer <a href="https://resume.example/role-${index + 1}">role details</a> with measurable results.</p>`,
+        `<ul><li>Built reliable product ${index + 1}</li><li>Improved delivery quality</li></ul>`,
+      ].join(""),
+    ).join("");
+    const formattedGeneratedResumeHtml = Array.from(
+      { length: 8 },
+      (_, index) =>
+        [
+          `<h2>Tailored achievement ${index + 1}</h2>`,
+          `<p>Delivered platform improvements with <a href="https://generated.example/work-${index + 1}">supporting work</a>.</p>`,
+          `<ol><li>Led cross-functional delivery</li><li>Measured the outcome</li></ol>`,
+        ].join(""),
+    ).join("");
     await evaluate(
       client,
       sessionId,
-      `import("/src/lib/indexed-db.ts").then(async ({ createLocalStore }) => {
+      `Promise.all([
+        import("/src/lib/indexed-db.ts"),
+        import("/src/lib/rich-document.ts"),
+      ]).then(async ([{ createLocalStore }, { richDocumentToPlainText, serializeRichDocument }]) => {
         const store = createLocalStore();
+        const resumeRichText = serializeRichDocument(${JSON.stringify(formattedResumeHtml)});
+        const generatedRichText = serializeRichDocument(${JSON.stringify(formattedGeneratedResumeHtml)});
+        const resumeText = richDocumentToPlainText(resumeRichText);
         await store.updateResume(
           ${JSON.stringify(seeded.resumeId)},
-          { rawText: ${JSON.stringify(longResume)}, source: "paste" },
+          { rawText: resumeText, richText: resumeRichText, source: "paste" },
         );
         await store.updateGeneration(
           ${JSON.stringify(seeded.generationIds.resume)},
-          { content: ${JSON.stringify(longGeneratedResume)} },
+          { content: generatedRichText },
         );
         await store.saveWorkspaceDraft({
           profileId: ${JSON.stringify(seeded.profileId)},
           resumeId: ${JSON.stringify(seeded.resumeId)},
           jdId: ${JSON.stringify(seeded.jobId)},
-          resumeText: ${JSON.stringify(longResume)},
+          resumeText,
           jobDescriptionText: "Senior frontend engineer for a reliable web platform",
+          resumeRichText,
         });
-        return true;
+        return {
+          resumeText,
+          generatedText: richDocumentToPlainText(generatedRichText),
+        };
       })`,
     );
     await reloadBrowserPage(client, sessionId);
     await waitForTestId(client, sessionId, "rich-source-editor-resume");
-    await waitForGeneratedValue(
-      client,
-      sessionId,
-      "resume",
-      longGeneratedResume,
+    await waitForTestId(client, sessionId, "textarea-generated-resume");
+    assert.match(
+      await readGeneratedValue(client, sessionId, "resume"),
+      /Tailored achievement 1/,
+      "formatted generated content should be restored before fullscreen changes",
     );
     await waitForGeneratedValue(
       client,
@@ -14548,7 +14566,12 @@ test("keeps compact editors usable on narrow mobile screens", async () => {
       `(() => {
         const root = document.querySelector('[data-testid="rich-source-editor-resume"]');
         const scroll = root?.querySelector(".rich-source-editor-scroll");
-        if (!(root instanceof HTMLElement) || !(scroll instanceof HTMLElement)) {
+        const editor = root?.querySelector(".ProseMirror");
+        if (
+          !(root instanceof HTMLElement) ||
+          !(scroll instanceof HTMLElement) ||
+          !(editor instanceof HTMLElement)
+        ) {
           throw new Error("The mobile compact source editor was not mounted.");
         }
         return {
@@ -14556,6 +14579,9 @@ test("keeps compact editors usable on narrow mobile screens", async () => {
           rootWidth: root.getBoundingClientRect().width,
           clientHeight: scroll.clientHeight,
           scrollHeight: scroll.scrollHeight,
+          headingCount: editor.querySelectorAll(":scope > h2").length,
+          listCount: editor.querySelectorAll(":scope > ul").length,
+          linkCount: editor.querySelectorAll(":scope > p a").length,
           rootScrollWidth: root.scrollWidth,
           rootClientWidth: root.clientWidth,
           documentScrollWidth: document.documentElement.scrollWidth,
@@ -14568,6 +14594,12 @@ test("keeps compact editors usable on narrow mobile screens", async () => {
       `long source content should scroll inside the mobile compact editor: ${JSON.stringify(compactSourceState)}`,
     );
     assert.ok(
+      compactSourceState.headingCount > 0 &&
+        compactSourceState.listCount > 0 &&
+        compactSourceState.linkCount > 0,
+      `formatted source content should mount before fullscreen changes: ${JSON.stringify(compactSourceState)}`,
+    );
+    assert.ok(
       compactSourceState.rootWidth <= compactSourceState.viewportWidth,
       "the mobile compact source editor should stay within the viewport",
     );
@@ -14578,6 +14610,15 @@ test("keeps compact editors usable on narrow mobile screens", async () => {
     assert.ok(
       compactSourceState.documentScrollWidth <= compactSourceState.viewportWidth,
       "the mobile source editor should not widen the document",
+    );
+    assert.equal(
+      await evaluate(
+        client,
+        sessionId,
+        `Boolean(document.querySelector('[data-testid="button-open-editor-resume"]'))`,
+      ),
+      true,
+      "the generated editor action should remain available beside the formatted source editor",
     );
 
     await evaluate(
@@ -14776,6 +14817,14 @@ test("keeps compact editors usable on narrow mobile screens", async () => {
       "leaving fullscreen should restore focus to the source editing surface",
     );
 
+    await reloadBrowserPage(client, sessionId);
+    await waitForTestId(client, sessionId, "rich-source-editor-resume");
+    await waitForTestId(client, sessionId, "textarea-generated-resume");
+    assert.match(
+      await readGeneratedValue(client, sessionId, "resume"),
+      /Tailored achievement 1/,
+      "formatted generated content should remain available for its continuity check",
+    );
     await clickTestId(client, sessionId, "button-open-editor-resume");
     await waitForTestId(client, sessionId, "rich-editor-resume");
     await evaluate(
@@ -14895,7 +14944,7 @@ test("keeps compact editors usable on narrow mobile screens", async () => {
     assert.equal(generatedLinkAfterApply.href, mobileGeneratedUrl);
     assert.equal(
       generatedLinkAfterApply.text,
-      "Mobile generated line 1 with readable content",
+      "Delivered platform improvements with supporting work.",
       "applying a mobile link should preserve the selected generated content",
     );
     assert.ok(
@@ -14978,7 +15027,7 @@ test("keeps compact editors usable on narrow mobile screens", async () => {
     assert.equal(reopenedGeneratedLink.href, mobileGeneratedUrl);
     assert.equal(
       reopenedGeneratedLink.text,
-      "Mobile generated line 1 with readable content",
+      "Delivered platform improvements with supporting work.",
       "reopening the editor should restore the linked generated content",
     );
     await evaluate(
@@ -15091,12 +15140,20 @@ test("keeps compact editors usable on narrow mobile screens", async () => {
       `(() => {
         const root = document.querySelector('[data-testid="rich-editor-resume"]');
         const scroll = root?.querySelector(".rich-draft-editor-scroll");
-        if (!(root instanceof HTMLElement) || !(scroll instanceof HTMLElement)) {
+        const editor = root?.querySelector(".ProseMirror");
+        if (
+          !(root instanceof HTMLElement) ||
+          !(scroll instanceof HTMLElement) ||
+          !(editor instanceof HTMLElement)
+        ) {
           throw new Error("The mobile compact generated editor was not mounted.");
         }
         return {
           clientHeight: scroll.clientHeight,
           scrollHeight: scroll.scrollHeight,
+          headingCount: editor.querySelectorAll(":scope > h2").length,
+          listCount: editor.querySelectorAll(":scope > ol").length,
+          linkCount: editor.querySelectorAll(":scope > p a").length,
           rootScrollWidth: root.scrollWidth,
           rootClientWidth: root.clientWidth,
           documentScrollWidth: document.documentElement.scrollWidth,
@@ -15107,6 +15164,12 @@ test("keeps compact editors usable on narrow mobile screens", async () => {
     assert.ok(
       compactGeneratedState.scrollHeight > compactGeneratedState.clientHeight,
       `long generated content should scroll inside the mobile compact editor: ${JSON.stringify(compactGeneratedState)}`,
+    );
+    assert.ok(
+      compactGeneratedState.headingCount > 0 &&
+        compactGeneratedState.listCount > 0 &&
+        compactGeneratedState.linkCount > 0,
+      `formatted generated content should mount before fullscreen changes: ${JSON.stringify(compactGeneratedState)}`,
     );
     assert.ok(
       compactGeneratedState.rootScrollWidth <= compactGeneratedState.rootClientWidth,
