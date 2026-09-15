@@ -116,6 +116,21 @@ describe('rich document conversion', () => {
     );
   });
 
+  test('preserves authored hard-break line structure in source conversions', () => {
+    const stored = serializeRichDocument(
+      '<p><strong>First line</strong><br><em>Second line</em><br><br>Third line</p><p>Next paragraph</p>',
+    );
+
+    assert.equal(
+      richDocumentToPlainText(stored),
+      'First line\nSecond line\n\nThird line\nNext paragraph',
+    );
+    assert.equal(
+      richDocumentToMarkdown(stored),
+      '**First line**\n*Second line*\n\nThird line\n\nNext paragraph',
+    );
+  });
+
   test('preserves nested list markers and indentation in Markdown exports', () => {
     const stored = serializeRichDocument(
       '<ul><li>Primary bullet<ul><li>Nested bullet</li></ul></li></ul><ol><li>Primary number<ol><li>Nested number</li></ol></li></ol>',

@@ -34,6 +34,9 @@ const unusualLinkContent = serializeRichDocument(
 const repeatedLinkContent = serializeRichDocument(
   '<p><a href="https://example.com/repeated">First</a><a href="https://example.com/repeated">Adjacent</a> <a href="https://example.com/repeated">Repeated</a></p>',
 );
+const richHardBreakContent = serializeRichDocument(
+  '<p><strong>First line</strong><br><em>Second line</em><br><br><a href="https://example.com/third">Third line</a></p><p>Next paragraph</p>',
+);
 
 test('sanitizes unsafe names deterministically', () => {
   assert.equal(
@@ -69,6 +72,13 @@ test('keeps nested inline formatting and line breaks in downloadable Markdown', 
   assert.equal(
     serializeMarkdown('resume', formattedNestedListContent),
     '# Tailored Resume\n\n- Primary **bullet**\n  - [Nested link](https://example.com/nested) with *emphasis*\n    **continued**\n\n1. Primary *number*\n  1. **Nested number** with [step link](https://example.com/step)\n',
+  );
+});
+
+test('keeps authored rich hard breaks in downloadable Markdown', () => {
+  assert.equal(
+    serializeMarkdown('resume', richHardBreakContent),
+    '# Tailored Resume\n\n**First line**\n*Second line*\n\n[Third line](https://example.com/third)\n\nNext paragraph\n',
   );
 });
 
@@ -157,6 +167,31 @@ test('keeps rich formatting in PDF downloads for resumes and cover letters', asy
   }
 });
 
+test('keeps authored rich hard breaks as readable PDF lines', async () => {
+  for (const type of ['resume', 'coverLetter'] as const) {
+    const file = createExportFile(type, 'pdf', richHardBreakContent);
+    const text = new TextDecoder().decode(await file.blob.arrayBuffer());
+
+    const lineY = (font: string, label: string): number => {
+      const match = text.match(
+        new RegExp(
+          `${font} 10 Tf 1 0 0 1 54\\.0 ([\\d.]+) Tm \\(${label}\\) Tj`,
+        ),
+      );
+      assert.ok(match, `expected ${label} to be rendered in the PDF`);
+      return Number(match[1]);
+    };
+
+    const firstY = lineY('F2', 'First line');
+    const secondY = lineY('F3', 'Second line');
+    const thirdY = lineY('F1', 'Third line');
+    const nextY = lineY('F1', 'Next paragraph');
+    assert.equal(firstY - secondY, 14);
+    assert.equal(secondY - thirdY, 28);
+    assert.equal(thirdY - nextY, 14);
+  }
+});
+
 test('keeps rich formatting in DOCX downloads for resumes and cover letters', async () => {
   const content = serializeRichDocument(
     '<h2>Experience</h2><p><strong>Built</strong> <em>reliable</em> products with <a href="https://example.com">measurable results</a>.</p><ul><li>Improved delivery</li></ul><ol><li>Reduced incidents</li></ol>',
@@ -175,6 +210,47 @@ test('keeps rich formatting in DOCX downloads for resumes and cover letters', as
     assert.ok(text.includes('<w:hyperlink r:id="rId2">'));
     assert.ok(text.includes('Target="https://example.com"'));
   }
+});
+
+test('keeps authored rich hard breaks as line breaks in DOCX downloads', async () => {
+  for (const type of ['resume', 'coverLetter'] as const) {
+    const file = createExportFile(type, 'docx', richHardBreakContent);
+    const text = new TextDecoder().decode(await file.blob.arrayBuffer());
+    const documentXmlStart = text.indexOf('<w:document ');
+    const documentXmlEnd = text.indexOf('</w:document>', documentXmlStart);
+    const documentXml = text.slice(documentXmlStart, documentXmlEnd);
+
+    assert.match(
+      documentXml,
+      /<w:b\/>[\s\S]*?First line[\s\S]*?<w:br\/>[\s\S]*?<w:i\/>[\s\S]*?Second line[\s\S]*?<w:br\/><w:br\/>[\s\S]*?Third line/,
+    );
+    assert.ok(documentXml.includes('<w:p><w:r><w:t>Next paragraph</w:t>'));
+  }
+});
+
+test('keeps legacy line-oriented text block structure in every download format', async () => {
+  const legacyContent = 'First line\nSecond line\n\nNext paragraph';
+
+  assert.equal(
+    serializeMarkdown('resume', legacyContent),
+    '# Tailored Resume\n\nFirst line\nSecond line\n\nNext paragraph\n',
+  );
+
+  const pdf = new TextDecoder().decode(
+    await createExportFile('resume', 'pdf', legacyContent).blob.arrayBuffer(),
+  );
+  assert.match(pdf, /\(First line\) Tj\n0 -14 Td \(Second line\) Tj\n0 -14 Td \(\) Tj\n0 -14 Td \(Next paragraph\) Tj/);
+
+  const docx = new TextDecoder().decode(
+    await createExportFile('resume', 'docx', legacyContent).blob.arrayBuffer(),
+  );
+  const documentXmlStart = docx.indexOf('<w:document ');
+  const documentXmlEnd = docx.indexOf('</w:document>', documentXmlStart);
+  const documentXml = docx.slice(documentXmlStart, documentXmlEnd);
+  assert.match(
+    documentXml,
+    /<w:p><w:r><w:t>First line<\/w:t><\/w:r><\/w:p><w:p><w:r><w:t>Second line<\/w:t><\/w:r><\/w:p><w:p\/><w:p><w:r><w:t>Next paragraph/,
+  );
 });
 
 test('keeps unusual rich link targets in PDF downloads', async () => {

@@ -69,7 +69,10 @@ export function serializeMarkdown(
   type: GenerationType,
   content: string,
 ): string {
-  const normalized = normalizeDocumentText(richDocumentToMarkdown(content));
+  const markdown = richDocumentToMarkdown(content);
+  const normalized = richDocumentToBlocks(content)
+    ? markdown.replace(/\r\n?/g, '\n').trim()
+    : normalizeDocumentText(markdown);
   return `# ${exportLabel(type)}\n\n${normalized}\n`;
 }
 
@@ -284,8 +287,8 @@ function appendPdfRun(
 function wrapRichRuns(runs: RichTextRun[], maxCharacters: number): RichTextRun[][] {
   const lines: RichTextRun[][] = [[]];
   let length = 0;
-  const newLine = () => {
-    if (lines[lines.length - 1].length) {
+  const newLine = (preserveEmpty = false) => {
+    if (preserveEmpty || lines[lines.length - 1].length) {
       lines.push([]);
       length = 0;
     }
@@ -323,7 +326,7 @@ function wrapRichRuns(runs: RichTextRun[], maxCharacters: number): RichTextRun[]
           }
         }
       }
-      if (segmentIndex < segments.length - 1) newLine();
+      if (segmentIndex < segments.length - 1) newLine(true);
     }
   }
   return lines.length ? lines : [[]];
