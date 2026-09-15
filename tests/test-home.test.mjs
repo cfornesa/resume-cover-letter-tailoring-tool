@@ -14497,10 +14497,41 @@ test("keeps compact editors usable on narrow mobile screens", async () => {
       `document.querySelector('[data-testid="rich-source-editor-resume"] [aria-label="Add or edit link"]')?.click()`,
     );
 
+    const sourceScrollBeforeFullscreen = await evaluate(
+      client,
+      sessionId,
+      `(() => {
+        const root = document.querySelector('[data-testid="rich-source-editor-resume"]');
+        const scroll = root?.querySelector('[data-testid="rich-source-editor-resume-scroll"]');
+        const editor = root?.querySelector('.ProseMirror');
+        if (
+          !(scroll instanceof HTMLElement) ||
+          !(editor instanceof HTMLElement)
+        ) {
+          throw new Error("The mobile source editor continuity controls were not mounted.");
+        }
+        scroll.scrollTop = Math.min(160, scroll.scrollHeight - scroll.clientHeight);
+        editor.focus();
+        return {
+          scrollTop: scroll.scrollTop,
+          focused: document.activeElement === editor,
+        };
+      })()`,
+    );
+    assert.equal(
+      sourceScrollBeforeFullscreen.focused,
+      true,
+      "the mobile source editor should accept focus before fullscreen changes",
+    );
     await clickTestId(
       client,
       sessionId,
       "rich-source-editor-resume-fullscreen-toggle",
+    );
+    await evaluate(
+      client,
+      sessionId,
+      `new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)))`,
     );
     const fullscreenSourceState = await evaluate(
       client,
@@ -14508,12 +14539,22 @@ test("keeps compact editors usable on narrow mobile screens", async () => {
       `(() => {
         const root = document.querySelector('[data-testid="rich-source-editor-resume"]');
         const toggle = root?.querySelector('[data-testid="rich-source-editor-resume-fullscreen-toggle"]');
-        if (!(root instanceof HTMLElement) || !(toggle instanceof HTMLButtonElement)) {
+        const scroll = root?.querySelector('[data-testid="rich-source-editor-resume-scroll"]');
+        const editor = root?.querySelector('.ProseMirror');
+        if (
+          !(root instanceof HTMLElement) ||
+          !(toggle instanceof HTMLButtonElement) ||
+          !(scroll instanceof HTMLElement) ||
+          !(editor instanceof HTMLElement)
+        ) {
           throw new Error("The mobile fullscreen source editor was not mounted.");
         }
         return {
           position: getComputedStyle(root).position,
           exitLabel: toggle.getAttribute("aria-label"),
+          scrollTop: scroll.scrollTop,
+          maxScrollTop: Math.max(0, scroll.scrollHeight - scroll.clientHeight),
+          focused: document.activeElement === editor,
           documentScrollWidth: document.documentElement.scrollWidth,
           viewportWidth: window.innerWidth,
         };
@@ -14521,6 +14562,19 @@ test("keeps compact editors usable on narrow mobile screens", async () => {
     );
     assert.equal(fullscreenSourceState.position, "fixed");
     assert.equal(fullscreenSourceState.exitLabel, "Exit fullscreen editor");
+    assert.equal(
+      fullscreenSourceState.scrollTop,
+      Math.min(
+        sourceScrollBeforeFullscreen.scrollTop,
+        fullscreenSourceState.maxScrollTop,
+      ),
+      "fullscreen source editing should preserve the compact scroll position within the new bounds",
+    );
+    assert.equal(
+      fullscreenSourceState.focused,
+      true,
+      "fullscreen source editing should restore focus to the editing surface",
+    );
     assert.ok(
       fullscreenSourceState.documentScrollWidth <= fullscreenSourceState.viewportWidth,
       "mobile source fullscreen should not overflow horizontally",
@@ -14529,6 +14583,41 @@ test("keeps compact editors usable on narrow mobile screens", async () => {
       client,
       sessionId,
       "rich-source-editor-resume-fullscreen-toggle",
+    );
+    await evaluate(
+      client,
+      sessionId,
+      `new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)))`,
+    );
+    const compactSourceAfterFullscreen = await evaluate(
+      client,
+      sessionId,
+      `(() => {
+        const root = document.querySelector('[data-testid="rich-source-editor-resume"]');
+        const scroll = root?.querySelector('[data-testid="rich-source-editor-resume-scroll"]');
+        const editor = root?.querySelector('.ProseMirror');
+        if (!(scroll instanceof HTMLElement) || !(editor instanceof HTMLElement)) {
+          throw new Error("The mobile compact source editor was not restored.");
+        }
+        return {
+          scrollTop: scroll.scrollTop,
+          maxScrollTop: Math.max(0, scroll.scrollHeight - scroll.clientHeight),
+          focused: document.activeElement === editor,
+        };
+      })()`,
+    );
+    assert.equal(
+      compactSourceAfterFullscreen.scrollTop,
+      Math.min(
+        fullscreenSourceState.scrollTop,
+        compactSourceAfterFullscreen.maxScrollTop,
+      ),
+      "compact source editing should restore the fullscreen scroll position within the compact bounds",
+    );
+    assert.equal(
+      compactSourceAfterFullscreen.focused,
+      true,
+      "leaving fullscreen should restore focus to the source editing surface",
     );
 
     await clickTestId(client, sessionId, "button-open-editor-resume");
@@ -14632,10 +14721,41 @@ test("keeps compact editors usable on narrow mobile screens", async () => {
       "the mobile generated editor should not widen the document",
     );
 
+    const generatedScrollBeforeFullscreen = await evaluate(
+      client,
+      sessionId,
+      `(() => {
+        const root = document.querySelector('[data-testid="rich-editor-resume"]');
+        const scroll = root?.querySelector('[data-testid="rich-editor-resume-scroll"]');
+        const editor = root?.querySelector('.ProseMirror');
+        if (
+          !(scroll instanceof HTMLElement) ||
+          !(editor instanceof HTMLElement)
+        ) {
+          throw new Error("The mobile generated editor continuity controls were not mounted.");
+        }
+        scroll.scrollTop = Math.min(160, scroll.scrollHeight - scroll.clientHeight);
+        editor.focus();
+        return {
+          scrollTop: scroll.scrollTop,
+          focused: document.activeElement === editor,
+        };
+      })()`,
+    );
+    assert.equal(
+      generatedScrollBeforeFullscreen.focused,
+      true,
+      "the mobile generated editor should accept focus before fullscreen changes",
+    );
     await clickTestId(
       client,
       sessionId,
       "button-toggle-fullscreen-rich-editor-resume",
+    );
+    await evaluate(
+      client,
+      sessionId,
+      `new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)))`,
     );
     const fullscreenGeneratedState = await evaluate(
       client,
@@ -14643,12 +14763,22 @@ test("keeps compact editors usable on narrow mobile screens", async () => {
       `(() => {
         const root = document.querySelector('[data-testid="rich-editor-resume"]');
         const toggle = root?.querySelector('[data-testid="button-toggle-fullscreen-rich-editor-resume"]');
-        if (!(root instanceof HTMLElement) || !(toggle instanceof HTMLButtonElement)) {
+        const scroll = root?.querySelector('[data-testid="rich-editor-resume-scroll"]');
+        const editor = root?.querySelector('.ProseMirror');
+        if (
+          !(root instanceof HTMLElement) ||
+          !(toggle instanceof HTMLButtonElement) ||
+          !(scroll instanceof HTMLElement) ||
+          !(editor instanceof HTMLElement)
+        ) {
           throw new Error("The mobile fullscreen generated editor was not mounted.");
         }
         return {
           position: getComputedStyle(root).position,
           exitLabel: toggle.getAttribute("aria-label"),
+          scrollTop: scroll.scrollTop,
+          maxScrollTop: Math.max(0, scroll.scrollHeight - scroll.clientHeight),
+          focused: document.activeElement === editor,
           documentScrollWidth: document.documentElement.scrollWidth,
           viewportWidth: window.innerWidth,
         };
@@ -14656,10 +14786,63 @@ test("keeps compact editors usable on narrow mobile screens", async () => {
     );
     assert.equal(fullscreenGeneratedState.position, "fixed");
     assert.equal(fullscreenGeneratedState.exitLabel, "Exit fullscreen editor");
+    assert.equal(
+      fullscreenGeneratedState.scrollTop,
+      Math.min(
+        generatedScrollBeforeFullscreen.scrollTop,
+        fullscreenGeneratedState.maxScrollTop,
+      ),
+      "fullscreen generated editing should preserve the compact scroll position within the new bounds",
+    );
+    assert.equal(
+      fullscreenGeneratedState.focused,
+      true,
+      "fullscreen generated editing should restore focus to the editing surface",
+    );
     assert.ok(
       fullscreenGeneratedState.documentScrollWidth <=
         fullscreenGeneratedState.viewportWidth,
       "mobile generated fullscreen should not overflow horizontally",
+    );
+    await clickTestId(
+      client,
+      sessionId,
+      "button-toggle-fullscreen-rich-editor-resume",
+    );
+    await evaluate(
+      client,
+      sessionId,
+      `new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)))`,
+    );
+    const compactGeneratedAfterFullscreen = await evaluate(
+      client,
+      sessionId,
+      `(() => {
+        const root = document.querySelector('[data-testid="rich-editor-resume"]');
+        const scroll = root?.querySelector('[data-testid="rich-editor-resume-scroll"]');
+        const editor = root?.querySelector('.ProseMirror');
+        if (!(scroll instanceof HTMLElement) || !(editor instanceof HTMLElement)) {
+          throw new Error("The mobile compact generated editor was not restored.");
+        }
+        return {
+          scrollTop: scroll.scrollTop,
+          maxScrollTop: Math.max(0, scroll.scrollHeight - scroll.clientHeight),
+          focused: document.activeElement === editor,
+        };
+      })()`,
+    );
+    assert.equal(
+      compactGeneratedAfterFullscreen.scrollTop,
+      Math.min(
+        fullscreenGeneratedState.scrollTop,
+        compactGeneratedAfterFullscreen.maxScrollTop,
+      ),
+      "compact generated editing should restore the fullscreen scroll position within the compact bounds",
+    );
+    assert.equal(
+      compactGeneratedAfterFullscreen.focused,
+      true,
+      "leaving fullscreen should restore focus to the generated editing surface",
     );
   } finally {
     await client?.close();

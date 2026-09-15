@@ -32,6 +32,9 @@ not expand the task's scope. After navigating back from Settings, wait for the
 hydrated library selector before asserting the active saved profile; workspace
  action controls can appear first.
 
+When using Node's test-name filter through pnpm exec, place the filter option
+before the test file so the runner does not start the entire suite.
+
 Paged browser fixtures should wait for the page marker to change and then for
 singular row selectors after clicking navigation. Baseline records can occupy
 the final page, so archive assertions should verify bounded page changes rather

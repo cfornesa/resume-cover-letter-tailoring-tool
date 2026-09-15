@@ -1,4 +1,11 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import {
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+} from 'react';
 import { EditorContent, useEditor, type Editor } from '@tiptap/react';
 import StarterKit from '@tiptap/starter-kit';
 import Link from '@tiptap/extension-link';
@@ -218,6 +225,9 @@ export function RichDraftEditor({
   const [currentHtml, setCurrentHtml] = useState(initialHtml);
   const [closePromptOpen, setClosePromptOpen] = useState(false);
   const [isFullscreen, setIsFullscreen] = useState(false);
+  const scrollContainerRef = useRef<HTMLElement>(null);
+  const scrollTopRef = useRef(0);
+  const restoreEditorStateRef = useRef(false);
   const [saveStatus, setSaveStatus] = useState<SaveStatus>('saved');
   const [lastSavedAt, setLastSavedAt] = useState(initialLastSavedAt);
   const currentHtmlRef = useRef(initialHtml);
@@ -420,6 +430,34 @@ export function RichDraftEditor({
     return () => window.removeEventListener('keydown', handleKeyDown);
   }, [isDirty, onClose]);
 
+  useLayoutEffect(() => {
+    if (!editor || !restoreEditorStateRef.current) return;
+    restoreEditorStateRef.current = false;
+
+    const scrollContainer = scrollContainerRef.current;
+    const restoreEditorState = () => {
+      if (scrollContainer) {
+        const maxScrollTop = Math.max(
+          0,
+          scrollContainer.scrollHeight - scrollContainer.clientHeight,
+        );
+        scrollContainer.scrollTop = Math.min(scrollTopRef.current, maxScrollTop);
+      }
+      editor.commands.focus(undefined, { scrollIntoView: false });
+      if (scrollContainer) {
+        const maxScrollTop = Math.max(
+          0,
+          scrollContainer.scrollHeight - scrollContainer.clientHeight,
+        );
+        scrollContainer.scrollTop = Math.min(scrollTopRef.current, maxScrollTop);
+      }
+    };
+
+    restoreEditorState();
+    const frame = window.requestAnimationFrame(restoreEditorState);
+    return () => window.cancelAnimationFrame(frame);
+  }, [editor, isFullscreen]);
+
   if (!editor) return null;
 
   const reset = () => {
@@ -530,7 +568,11 @@ export function RichDraftEditor({
           </span>
           <button
             type="button"
-            onClick={() => setIsFullscreen((current) => !current)}
+            onClick={() => {
+              scrollTopRef.current = scrollContainerRef.current?.scrollTop ?? 0;
+              restoreEditorStateRef.current = true;
+              setIsFullscreen((current) => !current);
+            }}
             aria-expanded={isFullscreen}
             aria-label={isFullscreen ? 'Exit fullscreen editor' : 'Expand editor to fullscreen'}
             title={isFullscreen ? 'Exit fullscreen editor' : 'Expand editor to fullscreen'}
@@ -593,6 +635,8 @@ export function RichDraftEditor({
         </div>
       )}
       <main
+        ref={scrollContainerRef}
+        data-testid={`rich-editor-${type}-scroll`}
         className={
           isFullscreen
             ? 'min-h-0 flex-1 overflow-y-auto bg-muted/30 px-4 py-5 sm:px-10 sm:py-8'

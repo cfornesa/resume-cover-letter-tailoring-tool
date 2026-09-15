@@ -1,4 +1,11 @@
-import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import {
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+  type ReactNode,
+} from 'react';
 import { EditorContent, useEditor, type Editor } from '@tiptap/react';
 import StarterKit from '@tiptap/starter-kit';
 import Link from '@tiptap/extension-link';
@@ -184,6 +191,9 @@ export function RichSourceEditor({
   onChange,
 }: RichSourceEditorProps) {
   const [isFullscreen, setIsFullscreen] = useState(false);
+  const scrollContainerRef = useRef<HTMLDivElement>(null);
+  const scrollTopRef = useRef(0);
+  const restoreEditorStateRef = useRef(false);
   const initialHtml = useMemo(
     () =>
       richDocumentToEditorHtml(content, {
@@ -242,6 +252,40 @@ export function RichSourceEditor({
     };
   }, [isFullscreen]);
 
+  useLayoutEffect(() => {
+    if (!editor || !restoreEditorStateRef.current) return;
+    restoreEditorStateRef.current = false;
+
+    const scrollContainer = scrollContainerRef.current;
+    const restoreEditorState = () => {
+      if (scrollContainer) {
+        const maxScrollTop = Math.max(
+          0,
+          scrollContainer.scrollHeight - scrollContainer.clientHeight,
+        );
+        scrollContainer.scrollTop = Math.min(scrollTopRef.current, maxScrollTop);
+      }
+      editor.commands.focus(undefined, { scrollIntoView: false });
+      if (scrollContainer) {
+        const maxScrollTop = Math.max(
+          0,
+          scrollContainer.scrollHeight - scrollContainer.clientHeight,
+        );
+        scrollContainer.scrollTop = Math.min(scrollTopRef.current, maxScrollTop);
+      }
+    };
+
+    restoreEditorState();
+    const frame = window.requestAnimationFrame(restoreEditorState);
+    return () => window.cancelAnimationFrame(frame);
+  }, [editor, isFullscreen]);
+
+  const toggleFullscreen = () => {
+    scrollTopRef.current = scrollContainerRef.current?.scrollTop ?? 0;
+    restoreEditorStateRef.current = true;
+    setIsFullscreen((current) => !current);
+  };
+
   if (!editor) return null;
   return (
     <div
@@ -259,7 +303,7 @@ export function RichSourceEditor({
         <SourceToolbar editor={editor} />
         <button
           type="button"
-          onClick={() => setIsFullscreen((current) => !current)}
+          onClick={toggleFullscreen}
           aria-expanded={isFullscreen}
           aria-label={isFullscreen ? 'Exit fullscreen editor' : 'Expand editor to fullscreen'}
           data-testid={`${testId}-fullscreen-toggle`}
@@ -276,6 +320,8 @@ export function RichSourceEditor({
         </button>
       </div>
       <div
+        ref={scrollContainerRef}
+        data-testid={`${testId}-scroll`}
         className={
           isFullscreen
             ? 'min-h-0 flex-1 overflow-y-auto bg-muted/30 px-4 py-5 sm:px-10 sm:py-8'
