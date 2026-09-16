@@ -13329,6 +13329,47 @@ test("autosaves rich edits after a pause and recovers from a failed write", asyn
     );
     await clickTestId(client, sessionId, "button-open-editor-resume");
     await waitForTestId(client, sessionId, "rich-editor-resume");
+    const compactResumeEditorState = await evaluate(
+      client,
+      sessionId,
+      `(() => {
+        const root = document.querySelector('[data-testid="rich-editor-resume"]');
+        const editor = root?.querySelector('.ProseMirror');
+        if (!(root instanceof HTMLElement) || !(editor instanceof HTMLElement)) {
+          throw new Error("The generated resume editor modal was not mounted.");
+        }
+        const bounds = root.getBoundingClientRect();
+        const hit = document.elementFromPoint(
+          window.innerWidth / 2,
+          window.innerHeight / 2,
+        );
+        return {
+          parentIsBody: root.parentElement === document.body,
+          position: getComputedStyle(root).position,
+          width: bounds.width,
+          height: bounds.height,
+          viewportWidth: window.innerWidth,
+          viewportHeight: window.innerHeight,
+          visible: editor.getBoundingClientRect().height > 0,
+          viewportCovered: hit instanceof Node && root.contains(hit),
+          bodyOverflow: document.body.style.overflow,
+        };
+      })()`,
+    );
+    assert.equal(
+      compactResumeEditorState.parentIsBody,
+      true,
+      "the generated resume editor modal should escape the animated workspace layer",
+    );
+    assert.equal(compactResumeEditorState.position, "fixed");
+    assert.equal(compactResumeEditorState.bodyOverflow, "hidden");
+    assert.ok(
+      compactResumeEditorState.visible &&
+        compactResumeEditorState.viewportCovered &&
+        compactResumeEditorState.width >= compactResumeEditorState.viewportWidth &&
+        compactResumeEditorState.height >= compactResumeEditorState.viewportHeight,
+      `the generated resume editor modal should visibly cover the workspace: ${JSON.stringify(compactResumeEditorState)}`,
+    );
 
     const firstAutosavedHtml = "<p>Autosaved after the typing pause.</p>";
     await evaluate(
@@ -14992,6 +15033,7 @@ test("keeps compact editors usable on narrow mobile screens", async () => {
         }
         return {
           position: getComputedStyle(root).position,
+          parentIsBody: root.parentElement === document.body,
           exitLabel: toggle.getAttribute("aria-label"),
           scrollTop: scroll.scrollTop,
           maxScrollTop: Math.max(0, scroll.scrollHeight - scroll.clientHeight),
@@ -15002,6 +15044,11 @@ test("keeps compact editors usable on narrow mobile screens", async () => {
       })()`,
     );
     assert.equal(fullscreenSourceState.position, "fixed");
+    assert.equal(
+      fullscreenSourceState.parentIsBody,
+      true,
+      "source fullscreen editing should remain outside the animated workspace layer",
+    );
     assert.equal(fullscreenSourceState.exitLabel, "Exit fullscreen editor");
     assert.equal(
       fullscreenSourceState.scrollTop,
@@ -16286,6 +16333,11 @@ test("supports full-screen rich editing with save, reset, close protection, and 
     // artifact must retain both the bold run and its link.
     await clickTestId(client, sessionId, "button-close-rich-editor-resume");
     await waitForMissingTestId(client, sessionId, "rich-editor-resume");
+    assert.equal(
+      await evaluate(client, sessionId, "document.body.style.overflow"),
+      "scroll",
+      "closing the generated resume editor should restore the host page overflow style",
+    );
     await installDownloadMock(client, sessionId);
     const richExportExpectations = {
       markdown: {
@@ -17593,6 +17645,11 @@ test("keeps the workspace usable after rapid source and generated fullscreen tog
     await clickTestId(client, sessionId, "button-close-rich-editor-resume");
     await waitForMissingTestId(client, sessionId, "rich-editor-resume");
     assert.equal(
+      await evaluate(client, sessionId, "document.body.style.overflow"),
+      "scroll",
+      "closing the generated resume editor should restore the host page overflow style",
+    );
+    assert.equal(
       await readGeneratedValue(client, sessionId, "resume"),
       "Existing saved resume draft",
       "the generated output panel should remain available after rapid fullscreen toggles",
@@ -17859,6 +17916,47 @@ test("supports full-screen rich editing for cover letters with save, reset, clos
 
     await clickTestId(client, sessionId, "button-open-editor-coverLetter");
     await waitForTestId(client, sessionId, "rich-editor-coverLetter");
+    const compactCoverLetterEditorState = await evaluate(
+      client,
+      sessionId,
+      `(() => {
+        const root = document.querySelector('[data-testid="rich-editor-coverLetter"]');
+        const editor = root?.querySelector('.ProseMirror');
+        if (!(root instanceof HTMLElement) || !(editor instanceof HTMLElement)) {
+          throw new Error("The generated cover-letter editor modal was not mounted.");
+        }
+        const bounds = root.getBoundingClientRect();
+        const hit = document.elementFromPoint(
+          window.innerWidth / 2,
+          window.innerHeight / 2,
+        );
+        return {
+          parentIsBody: root.parentElement === document.body,
+          position: getComputedStyle(root).position,
+          width: bounds.width,
+          height: bounds.height,
+          viewportWidth: window.innerWidth,
+          viewportHeight: window.innerHeight,
+          visible: editor.getBoundingClientRect().height > 0,
+          viewportCovered: hit instanceof Node && root.contains(hit),
+          bodyOverflow: document.body.style.overflow,
+        };
+      })()`,
+    );
+    assert.equal(
+      compactCoverLetterEditorState.parentIsBody,
+      true,
+      "the generated cover-letter editor modal should escape the animated workspace layer",
+    );
+    assert.equal(compactCoverLetterEditorState.position, "fixed");
+    assert.equal(compactCoverLetterEditorState.bodyOverflow, "hidden");
+    assert.ok(
+      compactCoverLetterEditorState.visible &&
+        compactCoverLetterEditorState.viewportCovered &&
+        compactCoverLetterEditorState.width >= compactCoverLetterEditorState.viewportWidth &&
+        compactCoverLetterEditorState.height >= compactCoverLetterEditorState.viewportHeight,
+      `the generated cover-letter editor modal should visibly cover the workspace: ${JSON.stringify(compactCoverLetterEditorState)}`,
+    );
     assert.equal(
       await evaluate(
         client,

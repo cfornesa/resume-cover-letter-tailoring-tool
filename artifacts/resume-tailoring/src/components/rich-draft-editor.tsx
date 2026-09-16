@@ -283,12 +283,13 @@ export function RichDraftEditor({
   });
 
   useEffect(() => {
+    if (!editor) return;
     const previousOverflow = document.body.style.overflow;
     document.body.style.overflow = 'hidden';
     return () => {
       document.body.style.overflow = previousOverflow;
     };
-  }, []);
+  }, [editor]);
 
   useEffect(() => {
     onDirtyChange?.(isDirty);
@@ -681,5 +682,5 @@ export function RichDraftEditor({
     </div>
   );
 
-  return isFullscreen ? createPortal(editorSurface, document.body) : editorSurface;
+  return createPortal(editorSurface, document.body);
 }
