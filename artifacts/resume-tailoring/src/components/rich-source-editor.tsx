@@ -5,6 +5,7 @@ import {
   useState,
   type ReactNode,
 } from 'react';
+import { createPortal } from 'react-dom';
 import { EditorContent, useEditor, type Editor } from '@tiptap/react';
 import StarterKit from '@tiptap/starter-kit';
 import Link from '@tiptap/extension-link';
@@ -262,7 +263,7 @@ export function RichSourceEditor({
   }, [isFullscreen]);
 
   if (!editor) return null;
-  return (
+  const editorSurface = (
     <div
       data-testid={testId}
       role={isFullscreen ? 'dialog' : undefined}
@@ -317,4 +318,6 @@ export function RichSourceEditor({
       </p>
     </div>
   );
+
+  return isFullscreen ? createPortal(editorSurface, document.body) : editorSurface;
 }

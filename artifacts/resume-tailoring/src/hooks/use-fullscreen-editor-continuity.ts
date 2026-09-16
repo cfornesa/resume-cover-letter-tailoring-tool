@@ -1,5 +1,6 @@
 import {
   useCallback,
+  useEffect,
   useLayoutEffect,
   useRef,
   useState,
@@ -63,6 +64,17 @@ export function useFullscreenEditorContinuity({
     const frame = window.requestAnimationFrame(restoreEditorState);
     return () => window.cancelAnimationFrame(frame);
   }, [editor, isFullscreen, scrollContainerRef]);
+
+  useEffect(() => {
+    if (!isFullscreen) return;
+    const appRoot = document.getElementById('root');
+    if (!appRoot) return;
+    const wasInert = appRoot.hasAttribute('inert');
+    appRoot.setAttribute('inert', '');
+    return () => {
+      if (!wasInert) appRoot.removeAttribute('inert');
+    };
+  }, [isFullscreen]);
 
   const toggleFullscreen = useCallback(() => {
     scrollTopRef.current = scrollContainerRef.current?.scrollTop ?? 0;

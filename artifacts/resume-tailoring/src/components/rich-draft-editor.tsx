@@ -5,6 +5,7 @@ import {
   useRef,
   useState,
 } from 'react';
+import { createPortal } from 'react-dom';
 import { EditorContent, useEditor, type Editor } from '@tiptap/react';
 import StarterKit from '@tiptap/starter-kit';
 import Link from '@tiptap/extension-link';
@@ -505,7 +506,7 @@ export function RichDraftEditor({
     })}`;
   })();
 
-  return (
+  const editorSurface = (
     <div
       className={
         isFullscreen
@@ -679,4 +680,6 @@ export function RichDraftEditor({
       )}
     </div>
   );
+
+  return isFullscreen ? createPortal(editorSurface, document.body) : editorSurface;
 }

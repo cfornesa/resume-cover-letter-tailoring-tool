@@ -14562,12 +14562,36 @@ test("keeps source editors compact and scopes saved-resume bullet input to one l
           viewportHeight: window.innerHeight,
           role: root.getAttribute("role"),
           ariaModal: root.getAttribute("aria-modal"),
+          appRootInert: document.getElementById("root")?.hasAttribute("inert") ?? false,
+          parentIsBody: root.parentElement === document.body,
+          viewportCovered: (() => {
+            const hit = document.elementFromPoint(
+              window.innerWidth / 2,
+              window.innerHeight / 2,
+            );
+            return hit instanceof Node && root.contains(hit);
+          })(),
         };
       })()`,
     );
     assert.equal(fullscreenState.position, "fixed");
     assert.equal(fullscreenState.role, "dialog");
     assert.equal(fullscreenState.ariaModal, "true");
+    assert.equal(
+      fullscreenState.appRootInert,
+      true,
+      "fullscreen source editing should make the underlying workspace inert",
+    );
+    assert.equal(
+      fullscreenState.parentIsBody,
+      true,
+      "fullscreen source editing should escape animated workspace stacking contexts",
+    );
+    assert.equal(
+      fullscreenState.viewportCovered,
+      true,
+      "fullscreen source editing should own the viewport hit target",
+    );
     assert.ok(
       fullscreenState.height >= fullscreenState.viewportHeight - 2,
       "fullscreen source editing should use the viewport",
@@ -15020,6 +15044,7 @@ test("keeps compact editors usable on narrow mobile screens", async () => {
           scrollTop: scroll.scrollTop,
           maxScrollTop: Math.max(0, scroll.scrollHeight - scroll.clientHeight),
           focused: document.activeElement === editor,
+          appRootInert: document.getElementById("root")?.hasAttribute("inert") ?? false,
         };
       })()`,
     );
@@ -15036,12 +15061,122 @@ test("keeps compact editors usable on narrow mobile screens", async () => {
       true,
       "leaving fullscreen should restore focus to the source editing surface",
     );
+    assert.equal(
+      compactSourceAfterFullscreen.appRootInert,
+      false,
+      "leaving fullscreen should restore workspace interaction",
+    );
 
     assert.match(
       await readGeneratedValue(client, sessionId, "resume"),
       /Tailored achievement 1/,
       "formatted generated content should remain available after source fullscreen changes",
     );
+    await clickTestId(client, sessionId, "button-open-editor-resume");
+    await waitForTestId(client, sessionId, "rich-editor-resume");
+    await clickTestId(
+      client,
+      sessionId,
+      "button-toggle-fullscreen-rich-editor-resume",
+    );
+    await evaluate(
+      client,
+      sessionId,
+      `new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)))`,
+    );
+    await evaluate(
+      client,
+      sessionId,
+      `new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)))`,
+    );
+    const generatedFullscreenState = await evaluate(
+      client,
+      sessionId,
+      `(() => {
+        const root = document.querySelector('[data-testid="rich-editor-resume"]');
+        if (!(root instanceof HTMLElement)) {
+          throw new Error("Generated resume editor was not mounted.");
+        }
+        const hit = document.elementFromPoint(
+          window.innerWidth / 2,
+          window.innerHeight / 2,
+        );
+        return {
+          position: getComputedStyle(root).position,
+          appRootInert: document.getElementById("root")?.hasAttribute("inert") ?? false,
+          parentIsBody: root.parentElement === document.body,
+          viewportCovered: hit instanceof Node && root.contains(hit),
+          documentScrollWidth: document.documentElement.scrollWidth,
+          viewportWidth: window.innerWidth,
+        };
+      })()`,
+    );
+    assert.equal(generatedFullscreenState.position, "fixed");
+    assert.equal(
+      generatedFullscreenState.appRootInert,
+      true,
+      "fullscreen generated editing should make the underlying workspace inert",
+    );
+    assert.equal(
+      generatedFullscreenState.parentIsBody,
+      true,
+      "fullscreen generated editing should escape animated workspace stacking contexts",
+    );
+    assert.equal(
+      generatedFullscreenState.viewportCovered,
+      true,
+      "fullscreen generated editing should own the viewport hit target",
+    );
+    assert.ok(
+      generatedFullscreenState.documentScrollWidth <=
+        generatedFullscreenState.viewportWidth,
+      "fullscreen generated editing should not overflow horizontally",
+    );
+    await clickTestId(
+      client,
+      sessionId,
+      "button-toggle-fullscreen-rich-editor-resume",
+    );
+    await clickTestId(
+      client,
+      sessionId,
+      "button-close-rich-editor-resume",
+    );
+    const postFullscreenCloseState = await evaluate(
+      client,
+      sessionId,
+      `new Promise((resolve, reject) => {
+        const deadline = Date.now() + 5_000;
+        const check = () => {
+          if (!document.querySelector('[data-testid="rich-editor-resume"]')) {
+            resolve("closed");
+            return;
+          }
+          if (
+            document.querySelector(
+              '[data-testid="rich-editor-close-dialog-resume"]',
+            )
+          ) {
+            resolve("prompt");
+            return;
+          }
+          if (Date.now() >= deadline) {
+            reject(new Error("Timed out waiting for the generated editor to close."));
+            return;
+          }
+          setTimeout(check, 20);
+        };
+        check();
+      })`,
+    );
+    if (postFullscreenCloseState === "prompt") {
+      await clickTestId(
+        client,
+        sessionId,
+        "button-discard-rich-editor-resume",
+      );
+    }
+    await waitForMissingTestId(client, sessionId, "rich-editor-resume");
     await clickTestId(client, sessionId, "button-open-editor-resume");
     await waitForTestId(client, sessionId, "rich-editor-resume");
     await evaluate(
