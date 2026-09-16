@@ -16193,6 +16193,19 @@ test("supports full-screen rich editing with save, reset, close protection, and 
     const seeded = await seedMalformedGenerationWorkspace(client, sessionId);
     await reloadBrowserPage(client, sessionId);
     await waitForTestId(client, sessionId, "textarea-generated-resume");
+    const discardOverflow = await evaluate(
+      client,
+      sessionId,
+      `(() => {
+        document.body.style.overflow = "scroll";
+        return document.body.style.overflow;
+      })()`,
+    );
+    assert.equal(
+      discardOverflow,
+      "scroll",
+      "the discard fixture should start with a non-empty host page overflow style",
+    );
     await clickTestId(client, sessionId, "button-open-editor-resume");
     await waitForTestId(client, sessionId, "rich-editor-resume");
 
@@ -16434,6 +16447,73 @@ test("supports full-screen rich editing with save, reset, close protection, and 
     await waitForTestId(client, sessionId, "rich-editor-close-dialog-resume");
     await clickTestId(client, sessionId, "button-discard-rich-editor-resume");
     await waitForMissingTestId(client, sessionId, "rich-editor-resume");
+    assert.equal(
+      await evaluate(
+        client,
+        sessionId,
+        "document.body.style.overflow",
+      ),
+      discardOverflow,
+      "discarding unsaved edits should restore the host page overflow style",
+    );
+
+    const saveAndCloseOverflow = await evaluate(
+      client,
+      sessionId,
+      `(() => {
+        document.body.style.overflow = "auto";
+        return document.body.style.overflow;
+      })()`,
+    );
+    assert.equal(
+      saveAndCloseOverflow,
+      "auto",
+      "the save-and-close fixture should start with a non-empty host page overflow style",
+    );
+    await clickTestId(client, sessionId, "button-open-editor-resume");
+    await waitForTestId(client, sessionId, "rich-editor-resume");
+    await evaluate(
+      client,
+      sessionId,
+      `(() => {
+        const editor = document.querySelector(
+          '[data-testid="rich-editor-resume"] .ProseMirror',
+        );
+        if (!(editor instanceof HTMLElement)) throw new Error("Rich editor was not mounted");
+        editor.innerHTML = '<p><strong>Existing saved resume draft</strong> with <a href="https://example.com">portfolio</a> and <em>saved on close</em></p>';
+        editor.dispatchEvent(new InputEvent("input", {
+          bubbles: true,
+          inputType: "insertText",
+          data: "saved on close",
+        }));
+        return true;
+      })()`,
+    );
+    await clickTestId(client, sessionId, "button-close-rich-editor-resume");
+    await waitForTestId(client, sessionId, "rich-editor-close-dialog-resume");
+    await clickTestId(client, sessionId, "button-save-and-close-resume");
+    await waitForMissingTestId(client, sessionId, "rich-editor-resume");
+    const savedAfterClose = await evaluate(
+      client,
+      sessionId,
+      `import("/src/lib/indexed-db.ts").then(async ({ createLocalStore }) =>
+        (await createLocalStore().getGeneration(${JSON.stringify(seeded.generationIds.resume)}))?.content
+      )`,
+    );
+    assert.match(
+      savedAfterClose,
+      /saved on close/,
+      "save-and-close should finish saving the unsaved rich edit before closing",
+    );
+    assert.equal(
+      await evaluate(
+        client,
+        sessionId,
+        "document.body.style.overflow",
+      ),
+      saveAndCloseOverflow,
+      "saving and closing unsaved edits should restore the host page overflow style",
+    );
 
     await reloadBrowserPage(client, sessionId);
     await waitForTestId(client, sessionId, "button-open-editor-resume");
