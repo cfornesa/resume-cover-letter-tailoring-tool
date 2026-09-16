@@ -14,3 +14,9 @@ When a browser fixture must edit formatted source content and also assert genera
 **Why:** Applying a source link is a real source change, so later generated-editor checks should not assume the pre-edit generated result still exists.
 
 **How to apply:** Perform pre-apply toolbar geometry checks before continuity assertions, then select and apply the source edit at the end of the fixture.
+
+For generated-editor browser checks, select existing content before asserting that a formatting toolbar action took effect. A collapsed selection can toggle only the future typing mark, leaving the button state unchanged even though the control was clickable.
+
+**Why:** A resize regression test initially treated a successful button click as a formatting change, but TipTap correctly kept the active state false with no selected content.
+
+**How to apply:** Focus the editor, select the saved text, click the formatting control, assert the resulting active state, then undo the temporary format before closing if the test is not about persistence.

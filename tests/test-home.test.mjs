@@ -16206,6 +16206,274 @@ test("keeps compact editors usable on narrow mobile screens", async () => {
   }
 });
 
+test("keeps generated editors usable across viewport resizes", async () => {
+  const appPort = await getFreePort();
+  const appProcess = spawn(
+    "pnpm",
+    ["--filter", "@workspace/resume-tailoring", "run", "dev"],
+    {
+      env: {
+        ...process.env,
+        BASE_PATH: "/",
+        PORT: String(appPort),
+        NODE_ENV: "test",
+      },
+      detached: true,
+      stdio: "ignore",
+    },
+  );
+  const browserProfile = await mkdtemp(
+    join(tmpdir(), "resized-generated-editor-browser-"),
+  );
+  let browser;
+  let client;
+  let sessionId;
+
+  try {
+    const appUrl = `http://127.0.0.1:${appPort}/`;
+    await waitForHttp(appUrl);
+    ({ browser, client, sessionId } = await launchBrowser(
+      appUrl,
+      browserProfile,
+    ));
+    await setViewport(client, sessionId, {
+      width: 1440,
+      height: 900,
+      mobile: false,
+    });
+
+    await seedMalformedGenerationWorkspace(client, sessionId);
+    await reloadBrowserPage(client, sessionId);
+    await waitForTestId(client, sessionId, "button-open-editor-resume");
+    await waitForTestId(client, sessionId, "button-open-editor-coverLetter");
+
+    const originalOverflow = await evaluate(
+      client,
+      sessionId,
+      `(() => {
+        document.body.style.overflow = "scroll";
+        return document.body.style.overflow;
+      })()`,
+    );
+    assert.equal(originalOverflow, "scroll");
+
+    const waitForResize = () =>
+      evaluate(
+        client,
+        sessionId,
+        `new Promise((resolve) =>
+          requestAnimationFrame(() =>
+            requestAnimationFrame(() => resolve(true)),
+          ),
+        )`,
+      );
+
+    const readEditorState = (type) =>
+      evaluate(
+        client,
+        sessionId,
+        `(() => {
+          const root = document.querySelector('[data-testid="rich-editor-${type}"]');
+          const editor = root?.querySelector(".ProseMirror");
+          const toolbar = root?.querySelector('[role="toolbar"]');
+          const close = root?.querySelector('[data-testid="button-close-rich-editor-${type}"]');
+          const fullscreen = root?.querySelector('[data-testid="button-toggle-fullscreen-rich-editor-${type}"]');
+          const bold = root?.querySelector('[aria-label="Bold"]');
+          if (
+            !(root instanceof HTMLElement) ||
+            !(editor instanceof HTMLElement) ||
+            !(toolbar instanceof HTMLElement) ||
+            !(close instanceof HTMLElement) ||
+            !(fullscreen instanceof HTMLElement) ||
+            !(bold instanceof HTMLElement)
+          ) {
+            throw new Error("The resized generated editor controls were not mounted.");
+          }
+          const rect = (element) => {
+            const bounds = element.getBoundingClientRect();
+            return {
+              left: bounds.left,
+              right: bounds.right,
+              top: bounds.top,
+              bottom: bounds.bottom,
+              width: bounds.width,
+              height: bounds.height,
+            };
+          };
+          return {
+            viewport: {
+              width: window.innerWidth,
+              height: window.innerHeight,
+            },
+            root: rect(root),
+            editor: rect(editor),
+            toolbar: rect(toolbar),
+            close: rect(close),
+            fullscreen: rect(fullscreen),
+            bold: rect(bold),
+            content: editor.textContent ?? "",
+            bodyOverflow: document.body.style.overflow,
+            documentScrollWidth: document.documentElement.scrollWidth,
+            rootScrollWidth: root.scrollWidth,
+            rootClientWidth: root.clientWidth,
+            fullscreenExpanded: fullscreen.getAttribute("aria-expanded"),
+          };
+        })()`,
+      );
+
+    const assertEditorState = (state, type, viewportLabel) => {
+      const withinViewport = (bounds) =>
+        bounds.width > 0 &&
+        bounds.height > 0 &&
+        bounds.left >= -1 &&
+        bounds.right <= state.viewport.width + 1 &&
+        bounds.top >= -1 &&
+        bounds.bottom <= state.viewport.height + 1;
+      assert.ok(
+        state.content.includes(
+          type === "resume"
+            ? "Existing saved resume draft"
+            : "Existing saved cover-letter draft",
+        ),
+        `${type} content should remain mounted after the ${viewportLabel} resize`,
+      );
+      assert.ok(
+        withinViewport(state.editor) &&
+          withinViewport(state.toolbar) &&
+          withinViewport(state.close) &&
+          withinViewport(state.fullscreen) &&
+          withinViewport(state.bold),
+        `${type} editor controls should remain visible after the ${viewportLabel} resize: ${JSON.stringify(state)}`,
+      );
+      assert.ok(
+        state.rootScrollWidth <= state.rootClientWidth &&
+          state.documentScrollWidth <= state.viewport.width,
+        `${type} editor should not overflow horizontally after the ${viewportLabel} resize: ${JSON.stringify(state)}`,
+      );
+      assert.equal(
+        state.bodyOverflow,
+        "hidden",
+        `${type} editor should keep the host page scroll-locked while open`,
+      );
+    };
+
+    const exerciseEditor = async (type) => {
+      await clickTestId(client, sessionId, `button-open-editor-${type}`);
+      await waitForTestId(client, sessionId, `rich-editor-${type}`);
+
+      const desktopState = await readEditorState(type);
+      assertEditorState(desktopState, type, "desktop");
+
+      await setViewport(client, sessionId, {
+        width: 375,
+        height: 667,
+        mobile: true,
+      });
+      await waitForResize();
+      const narrowState = await readEditorState(type);
+      assert.equal(narrowState.viewport.width, 375);
+      assertEditorState(narrowState, type, "narrow");
+
+      // Click a toolbar control and the fullscreen control while the modal is
+      // narrow; these interactions catch stale hit targets after a resize.
+      await evaluate(
+        client,
+        sessionId,
+        `(() => {
+          const editor = document.querySelector(
+            '[data-testid="rich-editor-${type}"] .ProseMirror',
+          );
+          if (!(editor instanceof HTMLElement)) {
+            throw new Error("The resized generated editor content was not mounted.");
+          }
+          const selection = window.getSelection();
+          const range = document.createRange();
+          range.selectNodeContents(editor);
+          selection?.removeAllRanges();
+          selection?.addRange(range);
+          editor.focus();
+          return true;
+        })()`,
+      );
+      await evaluate(
+        client,
+        sessionId,
+        `document.querySelector('[data-testid="rich-editor-${type}"] [aria-label="Bold"]')?.click()`,
+      );
+      await waitForResize();
+      assert.equal(
+        await evaluate(
+          client,
+          sessionId,
+          `document.querySelector('[data-testid="rich-editor-${type}"] [aria-label="Bold"]')?.getAttribute("aria-pressed")`,
+        ),
+        "true",
+        `${type} toolbar should remain interactive after the narrow resize`,
+      );
+      await evaluate(
+        client,
+        sessionId,
+        `document.querySelector('[data-testid="rich-editor-${type}"] [aria-label="Bold"]')?.click()`,
+      );
+      await waitForResize();
+      await evaluate(
+        client,
+        sessionId,
+        `document.querySelector('[data-testid="button-toggle-fullscreen-rich-editor-${type}"]')?.click()`,
+      );
+      await waitForResize();
+      const fullscreenState = await readEditorState(type);
+      assert.equal(
+        fullscreenState.fullscreenExpanded,
+        "true",
+        `${type} fullscreen control should remain interactive after the narrow resize`,
+      );
+      assert.ok(
+        fullscreenState.documentScrollWidth <= fullscreenState.viewport.width,
+        `${type} fullscreen editor should not overflow horizontally after the narrow resize`,
+      );
+
+      await clickTestId(
+        client,
+        sessionId,
+        `button-toggle-fullscreen-rich-editor-${type}`,
+      );
+      await waitForResize();
+
+      await setViewport(client, sessionId, {
+        width: 1440,
+        height: 900,
+        mobile: false,
+      });
+      await waitForResize();
+      const restoredDesktopState = await readEditorState(type);
+      assertEditorState(restoredDesktopState, type, "restored desktop");
+
+      await clickTestId(client, sessionId, `button-close-rich-editor-${type}`);
+      await waitForMissingTestId(client, sessionId, `rich-editor-${type}`);
+      assert.equal(
+        await evaluate(client, sessionId, "document.body.style.overflow"),
+        originalOverflow,
+        `${type} editor close should restore the host page overflow style after resizing`,
+      );
+    };
+
+    await exerciseEditor("resume");
+    await waitForTestId(client, sessionId, "button-open-editor-coverLetter");
+    await exerciseEditor("coverLetter");
+  } finally {
+    await client?.close();
+    await stopProcess(browser);
+    await stopProcess(appProcess);
+    await rm(browserProfile, {
+      recursive: true,
+      force: true,
+      maxRetries: 10,
+      retryDelay: 100,
+    });
+  }
+});
+
 test("supports full-screen rich editing with save, reset, close protection, and reload persistence", async () => {
   const appPort = await getFreePort();
   const appProcess = spawn(
