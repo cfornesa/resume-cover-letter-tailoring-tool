@@ -16831,6 +16831,305 @@ test("keeps cover-letter fullscreen editing stable on desktop", async () => {
   }
 });
 
+test("keeps the workspace usable after rapid source and generated fullscreen toggles", async () => {
+  const appPort = await getFreePort();
+  const appProcess = spawn(
+    "pnpm",
+    ["--filter", "@workspace/resume-tailoring", "run", "dev"],
+    {
+      env: {
+        ...process.env,
+        BASE_PATH: "/",
+        PORT: String(appPort),
+        NODE_ENV: "test",
+      },
+      detached: true,
+      stdio: "ignore",
+    },
+  );
+  const browserProfile = await mkdtemp(
+    join(tmpdir(), "rapid-fullscreen-toggle-browser-"),
+  );
+  let browser;
+  let client;
+  let sessionId;
+
+  try {
+    const appUrl = `http://127.0.0.1:${appPort}/`;
+    await waitForHttp(appUrl);
+    ({ browser, client, sessionId } = await launchBrowser(
+      appUrl,
+      browserProfile,
+    ));
+
+    await seedMalformedGenerationWorkspace(client, sessionId);
+    await reloadBrowserPage(client, sessionId);
+    await waitForTestId(client, sessionId, "rich-source-editor-resume");
+    await waitForTestId(client, sessionId, "textarea-generated-resume");
+    await waitForGeneratedValue(
+      client,
+      sessionId,
+      "resume",
+      "Existing saved resume draft",
+    );
+
+    const initialBodyOverflow = await evaluate(
+      client,
+      sessionId,
+      `document.body.style.overflow`,
+    );
+    const toggleAndWait = async (testId) => {
+      await clickTestId(client, sessionId, testId);
+      await evaluate(
+        client,
+        sessionId,
+        `new Promise((resolve) => requestAnimationFrame(resolve))`,
+      );
+    };
+
+    const sourceFullscreenStates = [];
+    for (let index = 0; index < 6; index += 1) {
+      await toggleAndWait("rich-source-editor-resume-fullscreen-toggle");
+      sourceFullscreenStates.push(
+        await evaluate(
+          client,
+          sessionId,
+          `(() => {
+            const root = document.querySelector('[data-testid="rich-source-editor-resume"]');
+            const toggle = root?.querySelector('[data-testid="rich-source-editor-resume-fullscreen-toggle"]');
+            return {
+              position: root instanceof HTMLElement ? getComputedStyle(root).position : null,
+              exitLabel: toggle?.getAttribute("aria-label"),
+              appRootInert: document.getElementById("root")?.hasAttribute("inert") ?? false,
+              bodyOverflow: document.body.style.overflow,
+            };
+          })()`,
+        ),
+      );
+    }
+    assert.deepEqual(
+      sourceFullscreenStates.map(({ position, exitLabel, appRootInert }) => ({
+        position,
+        exitLabel,
+        appRootInert,
+      })),
+      [
+        {
+          position: "fixed",
+          exitLabel: "Exit fullscreen editor",
+          appRootInert: true,
+        },
+        {
+          position: "static",
+          exitLabel: "Expand editor to fullscreen",
+          appRootInert: false,
+        },
+        {
+          position: "fixed",
+          exitLabel: "Exit fullscreen editor",
+          appRootInert: true,
+        },
+        {
+          position: "static",
+          exitLabel: "Expand editor to fullscreen",
+          appRootInert: false,
+        },
+        {
+          position: "fixed",
+          exitLabel: "Exit fullscreen editor",
+          appRootInert: true,
+        },
+        {
+          position: "static",
+          exitLabel: "Expand editor to fullscreen",
+          appRootInert: false,
+        },
+      ],
+      "rapid source fullscreen toggles should alternate between an inert portal and the interactive workspace",
+    );
+    assert.deepEqual(
+      sourceFullscreenStates.map(({ bodyOverflow }) => bodyOverflow),
+      ["hidden", "", "hidden", "", "hidden", ""],
+      "source fullscreen cleanup should restore body scrolling after every collapse",
+    );
+
+    await clickTestId(
+      client,
+      sessionId,
+      "button-open-editor-resume",
+    );
+    await waitForTestId(client, sessionId, "rich-editor-resume");
+
+    const generatedFullscreenStates = [];
+    for (let index = 0; index < 6; index += 1) {
+      await toggleAndWait("button-toggle-fullscreen-rich-editor-resume");
+      generatedFullscreenStates.push(
+        await evaluate(
+          client,
+          sessionId,
+          `(() => {
+            const root = document.querySelector('[data-testid="rich-editor-resume"]');
+            const toggle = root?.querySelector('[data-testid="button-toggle-fullscreen-rich-editor-resume"]');
+            const editor = root?.querySelector('.ProseMirror');
+            return {
+              position: root instanceof HTMLElement ? getComputedStyle(root).position : null,
+              exitLabel: toggle?.getAttribute("aria-label"),
+              appRootInert: document.getElementById("root")?.hasAttribute("inert") ?? false,
+              bodyOverflow: document.body.style.overflow,
+              parentIsBody: root?.parentElement === document.body,
+              editorVisible:
+                editor instanceof HTMLElement &&
+                editor.getBoundingClientRect().width > 0 &&
+                editor.getBoundingClientRect().height > 0,
+            };
+          })()`,
+        ),
+      );
+    }
+    assert.deepEqual(
+      generatedFullscreenStates.map(
+        ({ position, exitLabel, appRootInert, parentIsBody, editorVisible }) => ({
+          position,
+          exitLabel,
+          appRootInert,
+          parentIsBody,
+          editorVisible,
+        }),
+      ),
+      [
+        {
+          position: "fixed",
+          exitLabel: "Exit fullscreen editor",
+          appRootInert: true,
+          parentIsBody: true,
+          editorVisible: true,
+        },
+        {
+          position: "fixed",
+          exitLabel: "Expand editor to fullscreen",
+          appRootInert: false,
+          parentIsBody: false,
+          editorVisible: true,
+        },
+        {
+          position: "fixed",
+          exitLabel: "Exit fullscreen editor",
+          appRootInert: true,
+          parentIsBody: true,
+          editorVisible: true,
+        },
+        {
+          position: "fixed",
+          exitLabel: "Expand editor to fullscreen",
+          appRootInert: false,
+          parentIsBody: false,
+          editorVisible: true,
+        },
+        {
+          position: "fixed",
+          exitLabel: "Exit fullscreen editor",
+          appRootInert: true,
+          parentIsBody: true,
+          editorVisible: true,
+        },
+        {
+          position: "fixed",
+          exitLabel: "Expand editor to fullscreen",
+          appRootInert: false,
+          parentIsBody: false,
+          editorVisible: true,
+        },
+      ],
+      "rapid generated fullscreen toggles should keep the active editor visible while restoring workspace interaction",
+    );
+    assert.deepEqual(
+      generatedFullscreenStates.map(({ bodyOverflow }) => bodyOverflow),
+      ["hidden", "hidden", "hidden", "hidden", "hidden", "hidden"],
+      "the open generated editor should retain its modal scroll lock across fullscreen changes",
+    );
+
+    const finalEditorState = await evaluate(
+      client,
+      sessionId,
+      `(() => {
+        const root = document.querySelector('[data-testid="rich-editor-resume"]');
+        const editor = root?.querySelector('.ProseMirror');
+        const rootElement = document.getElementById("root");
+        if (!(root instanceof HTMLElement) || !(editor instanceof HTMLElement)) {
+          throw new Error("The generated editor was not usable after rapid fullscreen toggles.");
+        }
+        editor.focus();
+        return {
+          editorVisible:
+            editor.getBoundingClientRect().width > 0 &&
+            editor.getBoundingClientRect().height > 0,
+          editorContent: editor.textContent,
+          editorFocused: document.activeElement === editor,
+          editorEditable: editor.contentEditable === "true",
+          appRootInert: rootElement?.hasAttribute("inert") ?? false,
+          bodyOverflow: document.body.style.overflow,
+        };
+      })()`,
+    );
+    assert.equal(finalEditorState.editorVisible, true);
+    assert.match(finalEditorState.editorContent, /Existing saved resume draft/);
+    assert.equal(
+      finalEditorState.editorFocused,
+      true,
+      "the generated editor should remain focusable after rapid fullscreen toggles",
+    );
+    assert.equal(finalEditorState.editorEditable, true);
+    assert.equal(finalEditorState.appRootInert, false);
+    assert.equal(
+      finalEditorState.bodyOverflow,
+      "hidden",
+      "the open generated modal should keep its scroll lock until the editor closes",
+    );
+
+    await clickTestId(client, sessionId, "button-close-rich-editor-resume");
+    await waitForMissingTestId(client, sessionId, "rich-editor-resume");
+    assert.equal(
+      await readGeneratedValue(client, sessionId, "resume"),
+      "Existing saved resume draft",
+      "the generated output panel should remain available after rapid fullscreen toggles",
+    );
+    const finalWorkspaceState = await evaluate(
+      client,
+      sessionId,
+      `(() => {
+        const root = document.getElementById("root");
+        const sourceToggle = document.querySelector(
+          '[data-testid="rich-source-editor-resume-fullscreen-toggle"]',
+        );
+        const generatedOutput = document.querySelector(
+          '[data-testid="textarea-generated-resume"]',
+        );
+        return {
+          appRootInert: root?.hasAttribute("inert") ?? false,
+          bodyOverflow: document.body.style.overflow,
+          sourceToggleUsable:
+            sourceToggle instanceof HTMLButtonElement && !sourceToggle.disabled,
+          generatedOutputAvailable: generatedOutput instanceof HTMLTextAreaElement,
+        };
+      })()`,
+    );
+    assert.equal(finalWorkspaceState.appRootInert, false);
+    assert.equal(finalWorkspaceState.bodyOverflow, initialBodyOverflow);
+    assert.equal(finalWorkspaceState.sourceToggleUsable, true);
+    assert.equal(finalWorkspaceState.generatedOutputAvailable, true);
+  } finally {
+    await client?.close();
+    await stopProcess(browser);
+    await stopProcess(appProcess);
+    await rm(browserProfile, {
+      recursive: true,
+      force: true,
+      maxRetries: 10,
+      retryDelay: 100,
+    });
+  }
+});
+
 test("supports full-screen rich editing for cover letters with save, reset, close protection, and reload persistence", async () => {
   const appPort = await getFreePort();
   const appProcess = spawn(
