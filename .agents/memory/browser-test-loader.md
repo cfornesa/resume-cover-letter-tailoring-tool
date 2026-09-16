@@ -7,4 +7,4 @@ Browser smoke tests must run through the resume-tailoring package's local `tsx` 
 
 **Why:** Direct Node execution cannot resolve the workspace's extensionless TypeScript imports, so it fails before any browser test runs.
 
-**How to apply:** Use the package's browser-test script or invoke its `tsx --test` command with Node test options before the test file path.
+**How to apply:** Use the package's browser-test script, or invoke `node --import tsx --test` from the filtered package with Node test options before the test file path so `--test-name-pattern` actually filters subtests.

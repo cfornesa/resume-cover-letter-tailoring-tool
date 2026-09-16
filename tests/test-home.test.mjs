@@ -17241,6 +17241,24 @@ test("keeps the workspace usable after rapid source and generated fullscreen tog
       "auto",
       "the fullscreen fixture should start with a non-empty host page overflow style",
     );
+    const initialHostScrollTop = await evaluate(
+      client,
+      sessionId,
+      `(() => {
+        const scrollingElement = document.scrollingElement;
+        if (!(scrollingElement instanceof HTMLElement)) {
+          throw new Error("The host page scrolling element was not available.");
+        }
+        const maxScrollTop = Math.max(
+          0,
+          scrollingElement.scrollHeight - scrollingElement.clientHeight,
+        );
+        const targetScrollTop = Math.min(180, maxScrollTop);
+        scrollingElement.scrollTop = targetScrollTop;
+        window.scrollTo(0, targetScrollTop);
+        return window.scrollY;
+      })()`,
+    );
     const toggleAndWait = async (testId) => {
       await clickTestId(client, sessionId, testId);
       await evaluate(
@@ -17487,6 +17505,28 @@ test("keeps the workspace usable after rapid source and generated fullscreen tog
     const coverLetterFullscreenStates = [];
     for (let index = 0; index < 6; index += 1) {
       await toggleAndWait("button-toggle-fullscreen-rich-editor-coverLetter");
+      if (index === 1) {
+        await evaluate(
+          client,
+          sessionId,
+          `(() => {
+            const editor = document.querySelector(
+              '[data-testid="rich-editor-coverLetter"] .ProseMirror',
+            );
+            if (!(editor instanceof HTMLElement)) {
+              throw new Error("The cover-letter editor was not mounted for editing.");
+            }
+            editor.innerHTML =
+              "<p>Edited cover letter survives repeated fullscreen changes.</p>";
+            editor.dispatchEvent(new InputEvent("input", {
+              bubbles: true,
+              inputType: "insertText",
+              data: "Edited cover letter survives repeated fullscreen changes.",
+            }));
+            return editor.textContent;
+          })()`,
+        );
+      }
       coverLetterFullscreenStates.push(
         await evaluate(
           client,
@@ -17504,6 +17544,9 @@ test("keeps the workspace usable after rapid source and generated fullscreen tog
                 editor instanceof HTMLElement &&
                 editor.getBoundingClientRect().width > 0 &&
                 editor.getBoundingClientRect().height > 0,
+              editorContent: editor?.textContent,
+              editorEditable:
+                editor instanceof HTMLElement && editor.contentEditable === "true",
               bodyOverflow: document.body.style.overflow,
             };
           })()`,
@@ -17551,22 +17594,80 @@ test("keeps the workspace usable after rapid source and generated fullscreen tog
       "repeated cover-letter fullscreen toggles should keep the editor visible",
     );
     assert.deepEqual(
+      coverLetterFullscreenStates.slice(2).map(
+        ({ editorContent, editorEditable }) => ({
+          editorContent,
+          editorEditable,
+        }),
+      ),
+      [
+        {
+          editorContent:
+            "Edited cover letter survives repeated fullscreen changes.",
+          editorEditable: true,
+        },
+        {
+          editorContent:
+            "Edited cover letter survives repeated fullscreen changes.",
+          editorEditable: true,
+        },
+        {
+          editorContent:
+            "Edited cover letter survives repeated fullscreen changes.",
+          editorEditable: true,
+        },
+        {
+          editorContent:
+            "Edited cover letter survives repeated fullscreen changes.",
+          editorEditable: true,
+        },
+      ],
+      "cover-letter edits must remain visible and editable after repeated fullscreen transitions",
+    );
+    assert.deepEqual(
       coverLetterFullscreenStates.map(({ bodyOverflow }) => bodyOverflow),
       ["hidden", "hidden", "hidden", "hidden", "hidden", "hidden"],
       "the open cover-letter editor should retain its modal scroll lock across fullscreen changes",
+    );
+
+    await waitForEnabledTestId(
+      client,
+      sessionId,
+      "button-save-rich-editor-coverLetter",
+    );
+    await clickTestId(
+      client,
+      sessionId,
+      "button-save-rich-editor-coverLetter",
+    );
+    await waitForTestIdText(
+      client,
+      sessionId,
+      "generation-feedback-coverLetter",
+      "Your edits were saved locally.",
+    );
+    assert.equal(
+      await readGeneratedValue(client, sessionId, "coverLetter"),
+      "Edited cover letter survives repeated fullscreen changes.",
+      "saving after repeated fullscreen transitions must persist the edited cover letter",
     );
 
     await clickTestId(client, sessionId, "button-close-rich-editor-coverLetter");
     await waitForMissingTestId(client, sessionId, "rich-editor-coverLetter");
     assert.equal(
       await readGeneratedValue(client, sessionId, "coverLetter"),
-      "Existing saved cover-letter draft",
+      "Edited cover letter survives repeated fullscreen changes.",
       "the cover-letter output should remain available after rapid fullscreen toggles",
     );
     assert.equal(
       await evaluate(client, sessionId, "document.body.style.overflow"),
       initialBodyOverflow,
       "closing the cover-letter editor should restore the exact host page overflow style",
+    );
+    assert.equal(
+      await evaluate(client, sessionId, "window.scrollY"),
+      initialHostScrollTop,
+      "closing the cover-letter editor should restore the host page scroll position",
     );
   } finally {
     await client?.close();
