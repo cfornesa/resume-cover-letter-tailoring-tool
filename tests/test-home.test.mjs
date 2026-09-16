@@ -16911,6 +16911,274 @@ test("keeps cover-letter fullscreen editing stable on desktop", async () => {
   }
 });
 
+test("keeps cover-letter fullscreen scroll lock stable on mobile", async () => {
+  const appPort = await getFreePort();
+  const appProcess = spawn(
+    "pnpm",
+    ["--filter", "@workspace/resume-tailoring", "run", "dev"],
+    {
+      env: {
+        ...process.env,
+        BASE_PATH: "/",
+        PORT: String(appPort),
+        NODE_ENV: "test",
+      },
+      detached: true,
+      stdio: "ignore",
+    },
+  );
+  const browserProfile = await mkdtemp(
+    join(tmpdir(), "mobile-cover-letter-fullscreen-browser-"),
+  );
+  let browser;
+  let client;
+  let sessionId;
+
+  try {
+    const appUrl = `http://127.0.0.1:${appPort}/`;
+    await waitForHttp(appUrl);
+    ({ browser, client, sessionId } = await launchBrowser(
+      appUrl,
+      browserProfile,
+    ));
+    await setViewport(client, sessionId, {
+      width: 375,
+      height: 740,
+      mobile: true,
+    });
+
+    const seeded = await seedMalformedGenerationWorkspace(client, sessionId);
+    const formattedCoverLetterHtml = [
+      "<h2>Application introduction</h2>",
+      "<p>Experienced product engineer ready to contribute.</p>",
+      "<ul><li>Built reliable product experiences</li><li>Improved delivery quality</li></ul>",
+      ...Array.from(
+        { length: 12 },
+        (_, index) =>
+          [
+            `<h2>Why this role ${index + 1}</h2>`,
+            `<p>I have led cross-functional work with measurable outcomes in section ${index + 1}.</p>`,
+            "<ol><li>Led platform delivery</li><li>Measured the outcome</li></ol>",
+          ].join(""),
+      ),
+    ].join("");
+    await evaluate(
+      client,
+      sessionId,
+      `Promise.all([
+        import("/src/lib/indexed-db.ts"),
+        import("/src/lib/rich-document.ts"),
+      ]).then(async ([{ createLocalStore }, { serializeRichDocument }]) => {
+        await createLocalStore().updateGeneration(
+          ${JSON.stringify(seeded.generationIds.coverLetter)},
+          { content: serializeRichDocument(${JSON.stringify(formattedCoverLetterHtml)}) },
+        );
+        return true;
+      })`,
+    );
+    await reloadBrowserPage(client, sessionId);
+    await waitForTestId(client, sessionId, "textarea-generated-coverLetter");
+
+    const initialBodyOverflow = await evaluate(
+      client,
+      sessionId,
+      `(() => {
+        document.body.style.overflow = "scroll";
+        return {
+          overflow: document.body.style.overflow,
+          viewportWidth: window.innerWidth,
+          viewportHeight: window.innerHeight,
+        };
+      })()`,
+    );
+    assert.deepEqual(initialBodyOverflow, {
+      overflow: "scroll",
+      viewportWidth: 375,
+      viewportHeight: 740,
+    });
+
+    await clickTestId(client, sessionId, "button-open-editor-coverLetter");
+    await waitForTestId(client, sessionId, "rich-editor-coverLetter");
+
+    const openedState = await evaluate(
+      client,
+      sessionId,
+      `(() => {
+        const root = document.querySelector('[data-testid="rich-editor-coverLetter"]');
+        const scroll = root?.querySelector('[data-testid="rich-editor-coverLetter-scroll"]');
+        const editor = root?.querySelector('.ProseMirror');
+        if (
+          !(root instanceof HTMLElement) ||
+          !(scroll instanceof HTMLElement) ||
+          !(editor instanceof HTMLElement)
+        ) {
+          throw new Error("The mobile saved cover-letter editor was not mounted.");
+        }
+        return {
+          bodyOverflow: document.body.style.overflow,
+          scrollHeight: scroll.scrollHeight,
+          clientHeight: scroll.clientHeight,
+          editorVisible:
+            editor.getBoundingClientRect().width > 0 &&
+            editor.getBoundingClientRect().height > 0,
+          headingCount: editor.querySelectorAll(":scope > h2").length,
+          listCount: editor.querySelectorAll(":scope > ul, :scope > ol").length,
+        };
+      })()`,
+    );
+    assert.equal(openedState.bodyOverflow, "hidden");
+    assert.ok(
+      openedState.scrollHeight > openedState.clientHeight,
+      `the saved mobile cover-letter editor should scroll internally: ${JSON.stringify(openedState)}`,
+    );
+    assert.equal(openedState.editorVisible, true);
+    assert.ok(
+      openedState.headingCount > 0 && openedState.listCount > 0,
+      `the saved mobile cover-letter content should remain usable: ${JSON.stringify(openedState)}`,
+    );
+
+    const toggleAndWait = async () => {
+      await clickTestId(
+        client,
+        sessionId,
+        "button-toggle-fullscreen-rich-editor-coverLetter",
+      );
+      await evaluate(
+        client,
+        sessionId,
+        `new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)))`,
+      );
+    };
+    const fullscreenStates = [];
+    for (let index = 0; index < 6; index += 1) {
+      await toggleAndWait();
+      fullscreenStates.push(
+        await evaluate(
+          client,
+          sessionId,
+          `(() => {
+            const root = document.querySelector('[data-testid="rich-editor-coverLetter"]');
+            const toggle = root?.querySelector(
+              '[data-testid="button-toggle-fullscreen-rich-editor-coverLetter"]',
+            );
+            const editor = root?.querySelector('.ProseMirror');
+            return {
+              position: root instanceof HTMLElement ? getComputedStyle(root).position : null,
+              exitLabel: toggle?.getAttribute("aria-label"),
+              bodyOverflow: document.body.style.overflow,
+              editorVisible:
+                editor instanceof HTMLElement &&
+                editor.getBoundingClientRect().width > 0 &&
+                editor.getBoundingClientRect().height > 0,
+            };
+          })()`,
+        ),
+      );
+    }
+    assert.deepEqual(
+      fullscreenStates.map(({ position, exitLabel, editorVisible }) => ({
+        position,
+        exitLabel,
+        editorVisible,
+      })),
+      [
+        {
+          position: "fixed",
+          exitLabel: "Exit fullscreen editor",
+          editorVisible: true,
+        },
+        {
+          position: "fixed",
+          exitLabel: "Expand editor to fullscreen",
+          editorVisible: true,
+        },
+        {
+          position: "fixed",
+          exitLabel: "Exit fullscreen editor",
+          editorVisible: true,
+        },
+        {
+          position: "fixed",
+          exitLabel: "Expand editor to fullscreen",
+          editorVisible: true,
+        },
+        {
+          position: "fixed",
+          exitLabel: "Exit fullscreen editor",
+          editorVisible: true,
+        },
+        {
+          position: "fixed",
+          exitLabel: "Expand editor to fullscreen",
+          editorVisible: true,
+        },
+      ],
+      "repeated mobile cover-letter fullscreen transitions should keep the editor usable",
+    );
+    assert.deepEqual(
+      fullscreenStates.map(({ bodyOverflow }) => bodyOverflow),
+      ["hidden", "hidden", "hidden", "hidden", "hidden", "hidden"],
+      "mobile cover-letter fullscreen transitions should retain the modal scroll lock",
+    );
+
+    await clickTestId(
+      client,
+      sessionId,
+      "button-close-rich-editor-coverLetter",
+    );
+    const closeState = await evaluate(
+      client,
+      sessionId,
+      `new Promise((resolve, reject) => {
+        const deadline = Date.now() + 5_000;
+        const check = () => {
+          if (!document.querySelector('[data-testid="rich-editor-coverLetter"]')) {
+            resolve("closed");
+            return;
+          }
+          if (
+            document.querySelector(
+              '[data-testid="rich-editor-close-dialog-coverLetter"]',
+            )
+          ) {
+            resolve("prompt");
+            return;
+          }
+          if (Date.now() >= deadline) {
+            reject(new Error("Timed out waiting for the mobile cover-letter editor to close."));
+            return;
+          }
+          setTimeout(check, 20);
+        };
+        check();
+      })`,
+    );
+    if (closeState === "prompt") {
+      await clickTestId(
+        client,
+        sessionId,
+        "button-discard-rich-editor-coverLetter",
+      );
+      await waitForMissingTestId(client, sessionId, "rich-editor-coverLetter");
+    }
+    assert.equal(
+      await evaluate(client, sessionId, "document.body.style.overflow"),
+      initialBodyOverflow.overflow,
+      "closing the mobile cover-letter editor should restore the exact host page overflow style",
+    );
+  } finally {
+    await client?.close();
+    await stopProcess(browser);
+    await stopProcess(appProcess);
+    await rm(browserProfile, {
+      recursive: true,
+      force: true,
+      maxRetries: 10,
+      retryDelay: 100,
+    });
+  }
+});
+
 test("keeps the workspace usable after rapid source and generated fullscreen toggles", async () => {
   const appPort = await getFreePort();
   const appProcess = spawn(
