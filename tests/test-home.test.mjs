@@ -16946,11 +16946,18 @@ test("keeps the workspace usable after rapid source and generated fullscreen tog
     await reloadBrowserPage(client, sessionId);
     await waitForTestId(client, sessionId, "rich-source-editor-resume");
     await waitForTestId(client, sessionId, "textarea-generated-resume");
+    await waitForTestId(client, sessionId, "textarea-generated-coverLetter");
     await waitForGeneratedValue(
       client,
       sessionId,
       "resume",
       "Existing saved resume draft",
+    );
+    await waitForGeneratedValue(
+      client,
+      sessionId,
+      "coverLetter",
+      "Existing saved cover-letter draft",
     );
 
     const initialBodyOverflow = await evaluate(
@@ -17205,6 +17212,94 @@ test("keeps the workspace usable after rapid source and generated fullscreen tog
     assert.equal(finalWorkspaceState.bodyOverflow, initialBodyOverflow);
     assert.equal(finalWorkspaceState.sourceToggleUsable, true);
     assert.equal(finalWorkspaceState.generatedOutputAvailable, true);
+
+    await clickTestId(client, sessionId, "button-open-editor-coverLetter");
+    await waitForTestId(client, sessionId, "rich-editor-coverLetter");
+
+    const coverLetterFullscreenStates = [];
+    for (let index = 0; index < 6; index += 1) {
+      await toggleAndWait("button-toggle-fullscreen-rich-editor-coverLetter");
+      coverLetterFullscreenStates.push(
+        await evaluate(
+          client,
+          sessionId,
+          `(() => {
+            const root = document.querySelector('[data-testid="rich-editor-coverLetter"]');
+            const toggle = root?.querySelector(
+              '[data-testid="button-toggle-fullscreen-rich-editor-coverLetter"]',
+            );
+            const editor = root?.querySelector('.ProseMirror');
+            return {
+              position: root instanceof HTMLElement ? getComputedStyle(root).position : null,
+              exitLabel: toggle?.getAttribute("aria-label"),
+              editorVisible:
+                editor instanceof HTMLElement &&
+                editor.getBoundingClientRect().width > 0 &&
+                editor.getBoundingClientRect().height > 0,
+              bodyOverflow: document.body.style.overflow,
+            };
+          })()`,
+        ),
+      );
+    }
+    assert.deepEqual(
+      coverLetterFullscreenStates.map(({ position, exitLabel, editorVisible }) => ({
+        position,
+        exitLabel,
+        editorVisible,
+      })),
+      [
+        {
+          position: "fixed",
+          exitLabel: "Exit fullscreen editor",
+          editorVisible: true,
+        },
+        {
+          position: "fixed",
+          exitLabel: "Expand editor to fullscreen",
+          editorVisible: true,
+        },
+        {
+          position: "fixed",
+          exitLabel: "Exit fullscreen editor",
+          editorVisible: true,
+        },
+        {
+          position: "fixed",
+          exitLabel: "Expand editor to fullscreen",
+          editorVisible: true,
+        },
+        {
+          position: "fixed",
+          exitLabel: "Exit fullscreen editor",
+          editorVisible: true,
+        },
+        {
+          position: "fixed",
+          exitLabel: "Expand editor to fullscreen",
+          editorVisible: true,
+        },
+      ],
+      "repeated cover-letter fullscreen toggles should keep the editor visible",
+    );
+    assert.deepEqual(
+      coverLetterFullscreenStates.map(({ bodyOverflow }) => bodyOverflow),
+      ["hidden", "hidden", "hidden", "hidden", "hidden", "hidden"],
+      "the open cover-letter editor should retain its modal scroll lock across fullscreen changes",
+    );
+
+    await clickTestId(client, sessionId, "button-close-rich-editor-coverLetter");
+    await waitForMissingTestId(client, sessionId, "rich-editor-coverLetter");
+    assert.equal(
+      await readGeneratedValue(client, sessionId, "coverLetter"),
+      "Existing saved cover-letter draft",
+      "the cover-letter output should remain available after rapid fullscreen toggles",
+    );
+    assert.equal(
+      await evaluate(client, sessionId, "document.body.style.overflow"),
+      initialBodyOverflow,
+      "closing the cover-letter editor should restore the exact host page overflow style",
+    );
   } finally {
     await client?.close();
     await stopProcess(browser);
