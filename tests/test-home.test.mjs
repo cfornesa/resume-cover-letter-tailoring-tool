@@ -17179,6 +17179,129 @@ test("keeps cover-letter fullscreen scroll lock stable on mobile", async () => {
   }
 });
 
+test("restores mobile cover-letter scroll style when fullscreen editor unmounts during workspace navigation", async () => {
+  const appPort = await getFreePort();
+  const appProcess = spawn(
+    "pnpm",
+    ["--filter", "@workspace/resume-tailoring", "run", "dev"],
+    {
+      env: {
+        ...process.env,
+        BASE_PATH: "/",
+        PORT: String(appPort),
+        NODE_ENV: "test",
+      },
+      detached: true,
+      stdio: "ignore",
+    },
+  );
+  const browserProfile = await mkdtemp(
+    join(tmpdir(), "mobile-cover-letter-navigation-browser-"),
+  );
+  let browser;
+  let client;
+  let sessionId;
+
+  try {
+    const appUrl = `http://127.0.0.1:${appPort}/`;
+    await waitForHttp(appUrl);
+    ({ browser, client, sessionId } = await launchBrowser(
+      appUrl,
+      browserProfile,
+    ));
+    await setViewport(client, sessionId, {
+      width: 375,
+      height: 740,
+      mobile: true,
+    });
+
+    await seedMalformedGenerationWorkspace(client, sessionId);
+    await reloadBrowserPage(client, sessionId);
+    await waitForTestId(client, sessionId, "textarea-generated-coverLetter");
+
+    const initialBodyOverflow = await evaluate(
+      client,
+      sessionId,
+      `(() => {
+        document.body.style.overflow = "scroll";
+        return document.body.style.overflow;
+      })()`,
+    );
+    assert.notEqual(
+      initialBodyOverflow,
+      "",
+      "the mobile navigation fixture must record a non-empty host page overflow style",
+    );
+
+    await clickTestId(client, sessionId, "button-open-editor-coverLetter");
+    await waitForTestId(client, sessionId, "rich-editor-coverLetter");
+    await clickTestId(
+      client,
+      sessionId,
+      "button-toggle-fullscreen-rich-editor-coverLetter",
+    );
+    await evaluate(
+      client,
+      sessionId,
+      `new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)))`,
+    );
+    assert.deepEqual(
+      await evaluate(
+        client,
+        sessionId,
+        `(() => {
+          const root = document.querySelector('[data-testid="rich-editor-coverLetter"]');
+          return {
+            editorMounted: Boolean(root),
+            position: root instanceof HTMLElement
+              ? getComputedStyle(root).position
+              : null,
+            bodyOverflow: document.body.style.overflow,
+          };
+        })()`,
+      ),
+      {
+        editorMounted: true,
+        position: "fixed",
+        bodyOverflow: "hidden",
+      },
+      "the mobile saved cover-letter editor must be fullscreen before navigation",
+    );
+
+    await evaluate(
+      client,
+      sessionId,
+      `(() => {
+        const link = document.querySelector('[data-testid="link-library"]');
+        if (!(link instanceof HTMLAnchorElement)) {
+          throw new Error("The saved library navigation link was not found.");
+        }
+        window.history.pushState({}, "", link.href);
+        window.dispatchEvent(new PopStateEvent("popstate"));
+        return window.location.pathname;
+      })()`,
+    );
+    await waitForTestId(client, sessionId, "button-new-profile");
+    await waitForMissingTestId(client, sessionId, "rich-editor-coverLetter");
+
+    assert.equal(
+      await evaluate(client, sessionId, "document.body.style.overflow"),
+      initialBodyOverflow,
+      "workspace navigation must restore the exact host page overflow style after the fullscreen cover-letter editor unmounts",
+    );
+  } finally {
+    await client?.close();
+    await stopProcess(browser);
+    await stopProcess(appProcess);
+    await rm(browserProfile, {
+      recursive: true,
+      force: true,
+      maxRetries: 10,
+      retryDelay: 100,
+    });
+  }
+});
+
 test("keeps the workspace usable after rapid source and generated fullscreen toggles", async () => {
   const appPort = await getFreePort();
   const appProcess = spawn(
