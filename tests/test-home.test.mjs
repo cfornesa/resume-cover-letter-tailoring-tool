@@ -16876,7 +16876,15 @@ test("keeps the workspace usable after rapid source and generated fullscreen tog
     const initialBodyOverflow = await evaluate(
       client,
       sessionId,
-      `document.body.style.overflow`,
+      `(() => {
+        document.body.style.overflow = "auto";
+        return document.body.style.overflow;
+      })()`,
+    );
+    assert.equal(
+      initialBodyOverflow,
+      "auto",
+      "the fullscreen fixture should start with a non-empty host page overflow style",
     );
     const toggleAndWait = async (testId) => {
       await clickTestId(client, sessionId, testId);
@@ -16949,8 +16957,8 @@ test("keeps the workspace usable after rapid source and generated fullscreen tog
     );
     assert.deepEqual(
       sourceFullscreenStates.map(({ bodyOverflow }) => bodyOverflow),
-      ["hidden", "", "hidden", "", "hidden", ""],
-      "source fullscreen cleanup should restore body scrolling after every collapse",
+      ["hidden", "auto", "hidden", "auto", "hidden", "auto"],
+      "source fullscreen cleanup should restore the host page overflow after every collapse",
     );
 
     await clickTestId(
