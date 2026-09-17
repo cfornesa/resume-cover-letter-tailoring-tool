@@ -28460,7 +28460,7 @@ test("downloads generated Markdown styling through PDF and DOCX in the browser",
       coverLetter: "cover-letter",
     };
 
-    function assertRichExport(file, type, format, transport) {
+    function assertRichExport(file, type, format, transport, editMarker) {
       const body = Buffer.from(file.bytes).toString("utf8");
       const label = `${type} ${format} ${transport}`;
       assert.equal(
@@ -28546,6 +28546,13 @@ test("downloads generated Markdown styling through PDF and DOCX in the browser",
         /\*\*Built\*\*|\*reliable\*|\[portfolio\]\(https:\/\/example\.com\/portfolio\)|^- Improved delivery$|4\. Led launch|5\. Mentored team|1\. Coordinated release|2\. Documented handoff/m,
         `${label} should not contain literal Markdown markers`,
       );
+      if (editMarker) {
+        assert.match(
+          body,
+          new RegExp(editMarker),
+          `${label} should contain the saved rich edit`,
+        );
+      }
     }
 
     for (const type of ["resume", "coverLetter"]) {
@@ -28569,6 +28576,61 @@ test("downloads generated Markdown styling through PDF and DOCX in the browser",
       }
     }
 
+    const editMarkers = {
+      resume: "Edited resume follow-up",
+      coverLetter: "Edited cover letter follow-up",
+    };
+    for (const type of ["resume", "coverLetter"]) {
+      await clickTestId(client, sessionId, `button-open-editor-${type}`);
+      await waitForTestId(client, sessionId, `rich-editor-${type}`);
+      await evaluate(
+        client,
+        sessionId,
+        `(() => {
+          const editor = document.querySelector(
+            '[data-testid="rich-editor-${type}"] .ProseMirror',
+          );
+          if (!(editor instanceof HTMLElement)) {
+            throw new Error("Rich editor was not mounted");
+          }
+          editor.insertAdjacentHTML(
+            "beforeend",
+            ${JSON.stringify(
+              `<p><strong>${editMarkers[type]}</strong> with <em>new emphasis</em>, <a href="https://example.com/edited-${type}">an edited link</a>, and an edited nested list.</p><ul><li>Edited parent<ul><li>Edited nested item</li></ul></li></ul>`,
+            )},
+          );
+          editor.dispatchEvent(new InputEvent("input", {
+            bubbles: true,
+            inputType: "insertText",
+            data: ${JSON.stringify(editMarkers[type])},
+          }));
+          return true;
+        })()`,
+      );
+      await clickTestId(
+        client,
+        sessionId,
+        `button-save-rich-editor-${type}`,
+      );
+      await waitForTestIdText(
+        client,
+        sessionId,
+        `rich-editor-save-status-${type}`,
+        "Saved",
+      );
+      await clickTestId(
+        client,
+        sessionId,
+        `button-close-rich-editor-${type}`,
+      );
+      await waitForMissingTestId(client, sessionId, `rich-editor-${type}`);
+      assert.match(
+        await readGeneratedValue(client, sessionId, type),
+        new RegExp(editMarkers[type]),
+        `${type} preview should include the saved rich edit`,
+      );
+    }
+
     // Chromium's fallback path uses an anchor and object URL when the save
     // picker is unavailable. Run the same rich-format checks for both
     // generated result types so the transports cannot diverge.
@@ -28589,7 +28651,7 @@ test("downloads generated Markdown styling through PDF and DOCX in the browser",
           1,
           `${type} ${format} should download one file`,
         );
-        assertRichExport(files[0], type, format, "fallback");
+        assertRichExport(files[0], type, format, "fallback", editMarkers[type]);
       }
     }
     await setDownloadMockTransport(client, sessionId, "picker");
