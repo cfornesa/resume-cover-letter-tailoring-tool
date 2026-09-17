@@ -20894,9 +20894,9 @@ test("supports Persona-free results from the saved library", async () => {
       }
 
       // A failed fallback download must not discard the edited draft. Retry
-      // the document formats after the forced failure and verify the retry
+      // every document format after the forced failure and verify the retry
       // still uses the saved edit and preserves each generated file type.
-      for (const format of ["pdf", "docx"]) {
+      for (const format of ["markdown", "pdf", "docx"]) {
         await clearDownloadedFiles(client, sessionId);
         await setDownloadMockMode(client, sessionId, "failure");
         await clickTestId(
