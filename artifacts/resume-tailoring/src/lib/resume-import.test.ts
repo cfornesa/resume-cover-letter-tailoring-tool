@@ -156,6 +156,25 @@ const generatedMarkdownSource = normalizeGeneratedContent(
   ].join("\n"),
 );
 
+const multiPageGeneratedMarkdownSource = normalizeGeneratedContent(
+  [
+    "## Multi-page impact",
+    "",
+    "**Built** *reliable* systems with a [portfolio](https://example.com/portfolio) and visible punctuation: (alpha), 100%, and end.",
+    "",
+    ...Array.from({ length: 50 }, (_, index) => [
+      `Milestone ${index + 1}: **built** systems; see [details](https://example.com/m${index + 1}) (v${index + 1}).`,
+      "",
+    ]).flat(),
+    "",
+    "## Closing impact",
+    "",
+    "Published a case study safely: done.",
+    "",
+    "[case study](https://example.com/case-study)",
+  ].join("\n"),
+);
+
 const mixedGeneratedMarkdownSource = normalizeGeneratedContent(
   [
     "- Primary **bullet**",
@@ -479,6 +498,52 @@ test("preserves generated Markdown formatting and list levels through PDF and DO
   assert.match(pdf.rawText, /Coordinated release/);
   assert.match(pdf.rawText, /Mentored team/);
   assert.doesNotMatch(pdf.richText ?? "", /(?:\*\*|\*reliable\*|\[[^\]]+\]\()/);
+});
+
+test("preserves generated line boundaries across a multi-page PDF round trip", async () => {
+  const exported = createExportFile(
+    "resume",
+    "pdf",
+    multiPageGeneratedMarkdownSource,
+  );
+  const pdf = await importResumeFile({
+    name: exported.filename,
+    type: exported.mimeType,
+    size: exported.blob.size,
+    arrayBuffer: () => exported.blob.arrayBuffer(),
+  });
+
+  assert.equal(pdf.format, "pdf");
+  assert.equal(isImportedRichDocument(pdf.richText ?? ""), true);
+  assert.match(
+    pdf.rawText,
+    /Multi-page impact\nBuilt reliable systems with a portfolio \(https:\/\/example\.com\/portfolio\) and visible punctuation: \(alpha\), 100%, and end\./,
+  );
+  assert.match(
+    pdf.rawText,
+    /Milestone 1: built systems; see details \(https:\/\/example\.com\/m1\) \(v1\)\./,
+  );
+  assert.match(
+    pdf.rawText,
+    /Milestone 50: built systems; see details \(https:\/\/example\.com\/m50\) \(v50\)\./,
+  );
+  assert.match(
+    pdf.rawText,
+    /Closing impact\nPublished a case study safely: done\.\ncase study \(https:\/\/example\.com\/case-study\)/,
+  );
+  assert.match(
+    pdf.richText ?? "",
+    /<a href="https:\/\/example\.com\/portfolio">portfolio<\/a>/,
+  );
+  assert.match(
+    pdf.richText ?? "",
+    /<a href="https:\/\/example\.com\/case-study">case study<\/a>/,
+  );
+  assert.ok((pdf.rawText.match(/\n\n/g) ?? []).length >= 1);
+  assert.doesNotMatch(
+    pdf.richText ?? "",
+    /(?:\*\*|\*reliable\*|\[[^\]]+\]\([^)]*\))/,
+  );
 });
 
 test("preserves mixed generated list types, levels, and formatting through a DOCX round trip", async () => {

@@ -8,3 +8,13 @@ PDF exports include a generated title spacer that is not authored content, while
 **Why:** Round-trip checks can pass for visible text while silently dropping intentional blank lines or adding a blank line after the generated title.
 
 **How to apply:** When changing PDF line reconstruction or DOCX paragraph filtering, test authored hard breaks and legacy line-oriented content together, including the title-prefixed exported files.
+
+Generated Markdown PDF fixtures should separate each intended visual line with an
+explicit paragraph break; consecutive Markdown source lines become soft-break
+paragraphs and PDF text extraction can reflow them during a round trip.
+
+**Why:** A fixture that relies on consecutive source lines can fail or pass because
+of exporter wrapping rather than because page joins or imported line boundaries changed.
+
+**How to apply:** Use blank Markdown lines between generated fixture entries when
+the test is meant to isolate page boundaries, punctuation, or link preservation.

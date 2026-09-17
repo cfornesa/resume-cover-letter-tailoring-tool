@@ -57,6 +57,25 @@ const generatedMarkdownContent = normalizeGeneratedContent(
   ].join('\n'),
 );
 
+const multiPageGeneratedMarkdownContent = normalizeGeneratedContent(
+  [
+    '## Multi-page impact',
+    '',
+    '**Built** *reliable* systems with a [portfolio](https://example.com/portfolio) and visible punctuation: (alpha), 100%, and end.',
+    '',
+    ...Array.from({ length: 50 }, (_, index) => [
+      `Milestone ${index + 1}: **built** systems; see [details](https://example.com/m${index + 1}) (v${index + 1}).`,
+      '',
+    ]).flat(),
+    '',
+    '## Closing impact',
+    '',
+    'Published a case study safely: done.',
+    '',
+    '[case study](https://example.com/case-study)',
+  ].join('\n'),
+);
+
 test('sanitizes unsafe names deterministically', () => {
   assert.equal(
     sanitizeFilename('  Résumé: Senior/Staff? 2026  '),
@@ -319,6 +338,22 @@ test('keeps generated Markdown styling in DOCX downloads', async () => {
     assert.doesNotMatch(text, /- Improved delivery/);
     assert.doesNotMatch(text, /1\. Led launch/);
   }
+});
+
+test('keeps generated Markdown content across multiple PDF pages', async () => {
+  const file = createExportFile(
+    'resume',
+    'pdf',
+    multiPageGeneratedMarkdownContent,
+  );
+  const text = new TextDecoder().decode(await file.blob.arrayBuffer());
+
+  assert.ok((text.match(/\/Type \/Page\b/g) ?? []).length >= 2);
+  assert.match(text, /Milestone 1:/);
+  assert.match(text, /Milestone 50:/);
+  assert.ok(text.includes('/URI (https://example.com/portfolio)'));
+  assert.ok(text.includes('/URI (https://example.com/case-study)'));
+  assert.doesNotMatch(text, /\*\*built\*\*|\*reliable\*|\[details\]\(/);
 });
 
 test('keeps authored rich hard breaks as line breaks in DOCX downloads', async () => {
