@@ -25,6 +25,8 @@ const PRIVATE_UPDATED_JOB_DESCRIPTION = "private-updated-job-description";
 const PRIVATE_GENERATED_CONTENT = "private-generated-resume-text";
 const PRIVATE_GENERATED_COVER_LETTER =
   "private-generated-cover-letter-text";
+const PRIVATE_FALLBACK_DOWNLOAD_ERROR =
+  "private-fallback-download-error-detail";
 const PRIVATE_UNICODE_JOB_DESCRIPTION = "求人票非公開-日本語-🔒";
 const PRIVATE_UNICODE_RESUME = "履歴書非公開-résumé-Ελληνικά-🔒";
 const PRIVATE_UNICODE_GENERATED_CONTENT = "草稿非公開-محتوى-中文-🔒";
@@ -4368,6 +4370,9 @@ async function installDownloadMock(client, sessionId) {
         const mock = window.__downloadMock;
         const blob = mock?.blobs.get(this.href);
         if (mock?.transport === "fallback" && this.download && blob) {
+          if (mock.mode === "failure") {
+            throw new Error(${JSON.stringify(PRIVATE_FALLBACK_DOWNLOAD_ERROR)});
+          }
           mock.pending.push(
             blob.arrayBuffer().then((buffer) => {
               mock.files.push({
@@ -20885,6 +20890,69 @@ test("supports Persona-free results from the saved library", async () => {
       // picker is unavailable. Repeat the PDF and DOCX checks there as well.
       await setDownloadMockTransport(client, sessionId, "fallback");
       for (const format of exportFormats) {
+        await assertPersonaFreeExport(result, format);
+      }
+
+      // A failed fallback download must not discard the edited draft. Retry
+      // the document formats after the forced failure and verify the retry
+      // still uses the saved edit and preserves each generated file type.
+      for (const format of ["pdf", "docx"]) {
+        await clearDownloadedFiles(client, sessionId);
+        await setDownloadMockMode(client, sessionId, "failure");
+        await clickTestId(
+          client,
+          sessionId,
+          `button-export-${result.type}-${format}`,
+        );
+        await waitForTestIdText(
+          client,
+          sessionId,
+          `export-feedback-${result.type}`,
+          `The ${format.toUpperCase()} export failed. Your draft remains unchanged; try again.`,
+        );
+        const failedExportState = await evaluate(
+          client,
+          sessionId,
+          `(() => {
+            const feedback = document.querySelector(
+              '[data-testid="export-feedback-${result.type}"]',
+            );
+            const editor = document.querySelector(
+              '[data-testid="textarea-generated-${result.type}"]',
+            );
+            const button = document.querySelector(
+              '[data-testid="button-export-${result.type}-${format}"]',
+            );
+            return {
+              feedback: feedback?.textContent ?? "",
+              feedbackMarkup: feedback?.outerHTML ?? "",
+              editedContent: editor?.value ?? "",
+              buttonDisabled:
+                button instanceof HTMLButtonElement ? button.disabled : null,
+            };
+          })()`,
+        );
+        assert.equal(
+          failedExportState.feedback,
+          `The ${format.toUpperCase()} export failed. Your draft remains unchanged; try again.`,
+        );
+        assert.equal(failedExportState.editedContent, result.edited);
+        assert.equal(failedExportState.buttonDisabled, false);
+        assert.doesNotMatch(
+          `${failedExportState.feedback}\n${failedExportState.feedbackMarkup}`,
+          new RegExp(
+            [
+              PRIVATE_FALLBACK_DOWNLOAD_ERROR,
+              "provider",
+              "credential",
+              "document",
+            ].join("|"),
+            "i",
+          ),
+          `${result.type} ${format} fallback failure must expose only safe retry feedback`,
+        );
+
+        await setDownloadMockMode(client, sessionId, "success");
         await assertPersonaFreeExport(result, format);
       }
 
