@@ -9,6 +9,12 @@ Browser smoke tests that reload the resume-tailoring page must reinstall the pag
 
 **How to apply:** After `reloadPage` in a provider-backed scenario, install the mock again and save the test provider settings before clicking parse, generate, or ATS actions. Keep local-storage recovery assertions independent of the provider request count across the reload.
 
+The provider fixture checkbox and selected fixture mode are also page-memory state; a reload can preserve generated records while leaving provider-backed controls disabled until the fixture is enabled again.
+
+**Why:** Recovery tests that reload after successful generation otherwise fail before the recovery action, making a fixture setup regression look like a saved-time regression.
+
+**How to apply:** After a reload, verify the fixture checkbox and mode immediately before starting a new provider-backed action, even when the generated result itself restored successfully.
+
 Fixture-backed requests are already authorized by the fixture setting, so their post-response freshness guards must not require a real provider profile key. Keep the epoch and fixture-enabled checks, but use the saved-key check only for real provider requests.
 
 **Why:** A successful fixture response was previously discarded after the request completed because the shared guard still looked for a transient API-key profile. The UI then showed no generated content or success feedback even though the fixture endpoint succeeded.

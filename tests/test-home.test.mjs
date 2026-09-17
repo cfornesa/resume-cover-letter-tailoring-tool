@@ -4645,6 +4645,16 @@ const storageRetryControllerDocumentScript = `(() => {
   };
   Storage.prototype.setItem = function (key, value) {
     if (
+      window.__storageRetryTest.mode === "fail-generation-metadata" &&
+      key === "draftline-rich-draft-last-saved" &&
+      this === window.localStorage
+    ) {
+      throw new DOMException(
+        "Generation metadata is temporarily blocked",
+        "QuotaExceededError",
+      );
+    }
+    if (
       window.__storageRetryTest.mode === "block-autosave-cleanup" &&
       (key === "draftline-rich-draft-last-saved" ||
         key === "draftline-rich-draft-save-failures")
@@ -19979,6 +19989,147 @@ test("runs provider flows through the local fixture route without credentials", 
       ),
       "cancellation should start the slow fixture request",
     );
+
+    // Generation writes its IndexedDB record before the browser metadata
+    // timestamp. A failed metadata write must remain actionable without
+    // displaying the previous generation's saved time.
+    await waitForTestId(client, sessionId, "provider-fixture-panel");
+    if (
+      !(await evaluate(
+        client,
+        sessionId,
+        `document.querySelector('[data-testid="checkbox-provider-fixture"]')?.checked`,
+      ))
+    ) {
+      await clickTestId(client, sessionId, "checkbox-provider-fixture");
+    }
+    await setSelectValue(
+      client,
+      sessionId,
+      "select-provider-fixture-mode",
+      "success",
+    );
+    await evaluate(client, sessionId, storageRetryControllerDocumentScript);
+    const recoveryJobDescription =
+      "Senior platform engineer for metadata recovery verification";
+    await setTextarea(
+      client,
+      sessionId,
+      "textarea-job-description",
+      recoveryJobDescription,
+    );
+    await clickTestId(client, sessionId, "button-parse-job-description");
+    await waitForTestId(client, sessionId, "parsed-job-description");
+    await waitForTestId(client, sessionId, "button-generate-resume");
+    const generationBeforeMetadataRecovery = await evaluate(
+      client,
+      sessionId,
+      `import("/src/lib/indexed-db.ts").then(async ({ createLocalStore }) =>
+        (await createLocalStore().listGenerations()).find(({ type }) => type === "resume")?.id
+      )`,
+    );
+    await setStorageRetryMode(
+      client,
+      sessionId,
+      "fail-generation-metadata",
+    );
+    await clickTestId(client, sessionId, "button-generate-resume");
+    await waitForTestIdText(
+      client,
+      sessionId,
+      "generation-feedback-resume",
+      "could not be saved in this browser",
+    );
+    await waitForTestId(client, sessionId, "storage-recovery-alert");
+    const generationAfterMetadataFailure = await evaluate(
+      client,
+      sessionId,
+      `import("/src/lib/indexed-db.ts").then(async ({ createLocalStore }) =>
+        (await createLocalStore().listGenerations()).find(
+          ({ type, id }) => type === "resume" && id !== ${JSON.stringify(generationBeforeMetadataRecovery)},
+        )
+      )`,
+    );
+    assert.ok(
+      generationAfterMetadataFailure?.id,
+      "the generation record should remain available for retry",
+    );
+    assert.equal(
+      await evaluate(
+        client,
+        sessionId,
+        `document.querySelector('[data-testid="rich-editor-last-saved-resume"]')`,
+      ),
+      null,
+      "an unconfirmed generation must not present a stale saved time",
+    );
+    assert.equal(
+      await evaluate(
+        client,
+        sessionId,
+        `JSON.parse(localStorage.getItem("draftline-rich-draft-last-saved") || "{}")[${JSON.stringify(generationAfterMetadataFailure.id)}] ?? null`,
+      ),
+      null,
+      "the failed generation must not retain a saved timestamp",
+    );
+
+    await setStorageRetryMode(client, sessionId, "success");
+    await clickTestId(client, sessionId, "button-retry-draft-save");
+    await waitForTestIdText(
+      client,
+      sessionId,
+      "generation-feedback-resume",
+      "saved in this browser",
+    );
+    await waitForMissingTestId(client, sessionId, "storage-recovery-alert");
+    const generationAfterMetadataRecovery = await evaluate(
+      client,
+      sessionId,
+      `import("/src/lib/indexed-db.ts").then(async ({ createLocalStore }) =>
+        (await createLocalStore().listGenerations()).find(({ type }) => type === "resume")?.id
+      )`,
+    );
+    assert.notEqual(
+      generationAfterMetadataRecovery,
+      generationBeforeMetadataRecovery,
+      "retrying generation metadata should keep the already-written record",
+    );
+    await clickTestId(client, sessionId, "button-open-editor-resume");
+    await waitForTestId(client, sessionId, "rich-editor-resume");
+    assert.match(
+      await evaluate(
+        client,
+        sessionId,
+        `document.querySelector('[data-testid="rich-editor-last-saved-resume"]')?.textContent`,
+      ),
+      /^Last saved \d{1,2}:\d{2}/,
+      "a successful generation retry should restore the current saved time",
+    );
+    await clickTestId(client, sessionId, "button-close-rich-editor-resume");
+    await waitForMissingTestId(client, sessionId, "rich-editor-resume");
+    await reloadPage(client, sessionId, {
+      resumeText: `Alex Candidate\nFrontend Engineer\n${PRIVATE_BROWSER_INPUT}`,
+      jobDescriptionText: recoveryJobDescription,
+    });
+    await waitForGeneratedValue(
+      client,
+      sessionId,
+      "resume",
+      "Fixture tailored resume for Alex Candidate",
+    );
+    await clickTestId(client, sessionId, "button-open-editor-resume");
+    await waitForTestId(client, sessionId, "rich-editor-resume");
+    assert.match(
+      await evaluate(
+        client,
+        sessionId,
+        `document.querySelector('[data-testid="rich-editor-last-saved-resume"]')?.textContent`,
+      ),
+      /^Last saved \d{1,2}:\d{2}/,
+      "the recovered generation time should survive a full reload",
+    );
+    await clickTestId(client, sessionId, "button-close-rich-editor-resume");
+    await waitForMissingTestId(client, sessionId, "rich-editor-resume");
 
     const pageMarkup = await readPageMarkup(client, sessionId);
     assert.doesNotMatch(

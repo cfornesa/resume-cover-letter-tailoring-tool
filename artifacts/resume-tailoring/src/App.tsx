@@ -1694,6 +1694,9 @@ function Home() {
         : coverLetterGenerationMutation;
 
     let localSaveRetry: StorageRecoveryAction | undefined;
+    let savedGeneration:
+      | Awaited<ReturnType<typeof createGeneration>>
+      | undefined;
     try {
       const response: unknown = fixtureSettings
         ? await requestProviderFixture(
@@ -1714,9 +1717,6 @@ function Home() {
         throw new Error('The provider returned a different draft type.');
       }
       const normalizedContent = normalizeGeneratedContent(normalized.content);
-      let savedGeneration:
-        | Awaited<ReturnType<typeof createGeneration>>
-        | undefined;
       const retryReplacement =
         generationRetryReplacementRef.current[type];
       const shouldReplaceRetry =
@@ -1804,6 +1804,17 @@ function Home() {
       )
         return;
       if (localSaveRetry) {
+        if (savedGeneration) {
+          markRichDraftSaveFailure(savedGeneration.id);
+          setGenerationLastSavedAt((current) => {
+            const visibleGeneration = generationRecord(type);
+            const generationId = visibleGeneration?.id ?? savedGeneration?.id;
+            if (!generationId || !(generationId in current)) return current;
+            const next = { ...current };
+            delete next[generationId];
+            return next;
+          });
+        }
         retainStorageRecovery(caught, localSaveRetry);
         setGenerationFeedback((current) => ({
           ...current,
