@@ -9,7 +9,10 @@ import {
   sanitizeFilename,
   serializeMarkdown,
 } from './export';
-import { serializeRichDocument } from './rich-document';
+import {
+  normalizeGeneratedContent,
+  serializeRichDocument,
+} from './rich-document';
 
 const nestedListContent = serializeRichDocument(
   '<ul><li>Primary bullet<ul><li>Nested bullet</li></ul></li></ul><ol><li>Primary number<ol><li>Nested number</li></ol></li></ol>',
@@ -37,6 +40,21 @@ const repeatedLinkContent = serializeRichDocument(
 );
 const richHardBreakContent = serializeRichDocument(
   '<p><strong>First line</strong><br><em>Second line</em><br><br><a href="https://example.com/third">Third line</a></p><p>Next paragraph</p>',
+);
+const generatedMarkdownContent = normalizeGeneratedContent(
+  [
+    '## Selected impact',
+    '',
+    '**Built** *reliable* systems with a [portfolio](https://example.com/portfolio).',
+    '',
+    '- Improved delivery',
+    '  - Reduced cycle time',
+    '- Automated **quality** checks',
+    '',
+    '1. Led launch',
+    '   1. Coordinated release',
+    '2. Mentored team',
+  ].join('\n'),
 );
 
 test('sanitizes unsafe names deterministically', () => {
@@ -221,6 +239,85 @@ test('keeps rich formatting in DOCX downloads for resumes and cover letters', as
     assert.ok(text.includes('<w:numPr>'));
     assert.ok(text.includes('<w:hyperlink r:id="rId2">'));
     assert.ok(text.includes('Target="https://example.com"'));
+  }
+});
+
+test('keeps generated Markdown styling in PDF downloads', async () => {
+  for (const type of ['resume', 'coverLetter'] as const) {
+    const file = createExportFile(type, 'pdf', generatedMarkdownContent);
+    const text = new TextDecoder().decode(await file.blob.arrayBuffer());
+
+    assert.match(text, /F2 16 Tf [\s\S]*\(Selected impact\) Tj/);
+    assert.match(text, /F2 10 Tf [\s\S]*\(Built\) Tj/);
+    assert.match(text, /F3 10 Tf [\s\S]*\(reliable\) Tj/);
+    assert.match(text, /\/URI \(https:\/\/example\.com\/portfolio\)/);
+    assert.deepEqual(
+      [
+        ...text.matchAll(
+          /1 0 0 1 (70|84)\.0 [\d.]+ Tm \((\\225 |\d+\. )\) Tj/g,
+        ),
+      ].map((match) => [Number(match[1]), match[2]]),
+      [
+        [70, '\\225 '],
+        [84, '\\225 '],
+        [70, '\\225 '],
+        [70, '1. '],
+        [84, '1. '],
+        [70, '2. '],
+      ],
+    );
+    assert.match(text, /Improved delivery/);
+    assert.match(text, /Reduced cycle time/);
+    assert.match(text, /Automated/);
+    assert.match(text, /Led launch/);
+    assert.match(text, /Coordinated release/);
+    assert.match(text, /Mentored team/);
+    assert.doesNotMatch(text, /\*\*Built\*\*/);
+    assert.doesNotMatch(text, /\*reliable\*/);
+    assert.doesNotMatch(text, /\[portfolio\]\(https:\/\/example\.com\/portfolio\)/);
+    assert.doesNotMatch(text, /- Improved delivery/);
+    assert.doesNotMatch(text, /1\. Led launch/);
+  }
+});
+
+test('keeps generated Markdown styling in DOCX downloads', async () => {
+  for (const type of ['resume', 'coverLetter'] as const) {
+    const file = createExportFile(type, 'docx', generatedMarkdownContent);
+    const text = new TextDecoder().decode(await file.blob.arrayBuffer());
+    const documentXmlStart = text.indexOf('<w:document ');
+    const documentXmlEnd = text.indexOf('</w:document>', documentXmlStart);
+    const documentXml = text.slice(documentXmlStart, documentXmlEnd);
+
+    assert.match(documentXml, /<w:pStyle w:val="Heading2"\/>[\s\S]*?Selected impact/);
+    assert.match(documentXml, /<w:b\/>[\s\S]*?Built/);
+    assert.match(documentXml, /<w:i\/>[\s\S]*?reliable/);
+    assert.match(
+      documentXml,
+      /<w:hyperlink r:id="rId2">[\s\S]*?portfolio[\s\S]*?<\/w:hyperlink>/,
+    );
+    assert.match(
+      documentXml,
+      /<w:numPr><w:ilvl w:val="0"\/><w:numId w:val="\d+"\/><\/w:numPr>[\s\S]*?Improved delivery/,
+    );
+    assert.match(
+      documentXml,
+      /<w:numPr><w:ilvl w:val="1"\/><w:numId w:val="\d+"\/><\/w:numPr>[\s\S]*?Reduced cycle time/,
+    );
+    assert.match(
+      documentXml,
+      /<w:numPr><w:ilvl w:val="0"\/><w:numId w:val="\d+"\/><\/w:numPr>[\s\S]*?Led launch/,
+    );
+    assert.match(
+      documentXml,
+      /<w:numPr><w:ilvl w:val="1"\/><w:numId w:val="\d+"\/><\/w:numPr>[\s\S]*?Coordinated release/,
+    );
+    assert.match(text, /<w:numFmt w:val="bullet"\/>/);
+    assert.match(text, /<w:numFmt w:val="decimal"\/>/);
+    assert.doesNotMatch(text, /\*\*Built\*\*/);
+    assert.doesNotMatch(text, /\*reliable\*/);
+    assert.doesNotMatch(text, /\[portfolio\]\(https:\/\/example\.com\/portfolio\)/);
+    assert.doesNotMatch(text, /- Improved delivery/);
+    assert.doesNotMatch(text, /1\. Led launch/);
   }
 });
 
