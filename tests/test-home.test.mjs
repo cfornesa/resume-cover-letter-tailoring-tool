@@ -29267,6 +29267,59 @@ test("covers generation, ATS recovery, local association, and reload restoration
     assert.equal((await readDownloadedFiles(client, sessionId)).length, 0);
     await setDownloadMockMode(client, sessionId, "success");
 
+    // A canceled or failed picker must not poison the next export when the
+    // browser falls back to an anchor and object URL. Check both binary
+    // formats for both generated result types and require exactly one file
+    // with no object URLs left behind.
+    await setDownloadMockTransport(client, sessionId, "fallback");
+    for (const type of exportTypes) {
+      for (const format of ["pdf", "docx"]) {
+        await clearDownloadedFiles(client, sessionId);
+        await clickTestId(client, sessionId, `button-export-${type}-${format}`);
+        await waitForTestIdText(
+          client,
+          sessionId,
+          `export-feedback-${type}`,
+          `${format.toUpperCase()} downloaded`,
+        );
+        const files = await readDownloadedFiles(client, sessionId);
+        assert.equal(
+          files.length,
+          1,
+          `${type} ${format} should download exactly one file after picker recovery`,
+        );
+        const [file] = files;
+        assert.equal(file.filename, expectedExportNames[type][format]);
+        const bytes = Buffer.from(file.bytes);
+        if (format === "pdf") {
+          assert.equal(file.mimeType, "application/pdf");
+          assert.equal(bytes.toString("utf8").startsWith("%PDF-1.4"), true);
+        } else {
+          assert.equal(
+            file.mimeType,
+            "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+          );
+          assert.equal(bytes[0], 0x50);
+          assert.equal(bytes[1], 0x4b);
+        }
+        await evaluate(
+          client,
+          sessionId,
+          "new Promise((resolve) => window.setTimeout(resolve, 0))",
+        );
+        assert.equal(
+          await evaluate(
+            client,
+            sessionId,
+            "window.__downloadMock?.blobs.size ?? 0",
+          ),
+          0,
+          `${type} ${format} should revoke its fallback object URL`,
+        );
+      }
+    }
+    await setDownloadMockTransport(client, sessionId, "picker");
+
     // Whitespace-only generated content is rejected before a Blob is made.
     await setControlValue(
       client,
