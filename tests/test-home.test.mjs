@@ -28631,9 +28631,113 @@ test("downloads generated Markdown styling through PDF and DOCX in the browser",
       );
     }
 
+    // Rehydrate each edited result independently before exercising the
+    // fallback transport. This proves the persisted rich document, rather
+    // than the editor's in-memory state, still contains the formatting.
+    for (const type of ["resume", "coverLetter"]) {
+      await reloadPage(client, sessionId);
+      await waitForTestId(client, sessionId, `textarea-generated-${type}`);
+      await clickTestId(client, sessionId, `button-open-editor-${type}`);
+      await waitForTestId(client, sessionId, `rich-editor-${type}`);
+
+      const reloadedRichState = await evaluate(
+        client,
+        sessionId,
+        `(() => {
+          const editor = document.querySelector(
+            '[data-testid="rich-editor-${type}"] .ProseMirror',
+          );
+          if (!(editor instanceof HTMLElement)) {
+            throw new Error("Rich editor was not mounted after reload");
+          }
+          return {
+            text: editor.textContent ?? "",
+            headings: [...editor.querySelectorAll("h2")].map(
+              (element) => element.textContent?.trim() ?? "",
+            ),
+            strong: [...editor.querySelectorAll("strong")].map(
+              (element) => element.textContent?.trim() ?? "",
+            ),
+            emphasis: [...editor.querySelectorAll("em")].map(
+              (element) => element.textContent?.trim() ?? "",
+            ),
+            links: [...editor.querySelectorAll("a")].map((element) => ({
+              text: element.textContent?.trim() ?? "",
+              href: element.getAttribute("href"),
+            })),
+            orderedListStarts: [...editor.querySelectorAll("ol")].map(
+              (element) => element.getAttribute("start") ?? "1",
+            ),
+            hasNestedUnorderedList: Boolean(
+              editor.querySelector("ul > li > ul"),
+            ),
+            hasNestedOrderedList: Boolean(
+              editor.querySelector("ul > li > ol"),
+            ),
+          };
+        })()`,
+      );
+      const impactHeading =
+        type === "resume" ? "Resume impact" : "Cover letter impact";
+      const expectedEditMarker = editMarkers[type];
+      assert.ok(
+        reloadedRichState.headings.includes(impactHeading) &&
+          reloadedRichState.headings.includes("Nested rollout"),
+        `${type} reload should preserve generated headings`,
+      );
+      assert.ok(
+        reloadedRichState.strong.includes("Built") &&
+          reloadedRichState.strong.includes("quality") &&
+          reloadedRichState.strong.includes(expectedEditMarker),
+        `${type} reload should preserve bold text and the saved edit`,
+      );
+      assert.ok(
+        reloadedRichState.emphasis.includes("reliable") &&
+          reloadedRichState.emphasis.includes("new emphasis"),
+        `${type} reload should preserve emphasized text`,
+      );
+      assert.ok(
+        reloadedRichState.links.some(
+          ({ text, href }) =>
+            text === "portfolio" &&
+            href === "https://example.com/portfolio",
+        ) &&
+          reloadedRichState.links.some(
+            ({ text, href }) =>
+              text === "an edited link" &&
+              href === `https://example.com/edited-${type}`,
+          ),
+        `${type} reload should preserve generated and edited links`,
+      );
+      assert.deepEqual(
+        reloadedRichState.orderedListStarts,
+        ["4", "1"],
+        `${type} reload should preserve ordered-list starts`,
+      );
+      assert.equal(
+        reloadedRichState.hasNestedUnorderedList,
+        true,
+        `${type} reload should preserve the generated nested unordered list`,
+      );
+      assert.equal(
+        reloadedRichState.hasNestedOrderedList,
+        true,
+        `${type} reload should preserve the generated nested ordered list`,
+      );
+      assert.doesNotMatch(
+        reloadedRichState.text,
+        /\*\*Built\*\*|\*reliable\*|\[portfolio\]\(https:\/\/example\.com\/portfolio\)|^- Improved delivery$|4\. Led launch|5\. Mentored team|1\. Coordinated release|2\. Documented handoff/m,
+        `${type} reload should not expose raw Markdown markers`,
+      );
+
+      await clickTestId(client, sessionId, `button-close-rich-editor-${type}`);
+      await waitForMissingTestId(client, sessionId, `rich-editor-${type}`);
+    }
+
     // Chromium's fallback path uses an anchor and object URL when the save
     // picker is unavailable. Run the same rich-format checks for both
     // generated result types so the transports cannot diverge.
+    await installDownloadMock(client, sessionId);
     await setDownloadMockTransport(client, sessionId, "fallback");
     for (const type of ["resume", "coverLetter"]) {
       for (const format of ["pdf", "docx"]) {
