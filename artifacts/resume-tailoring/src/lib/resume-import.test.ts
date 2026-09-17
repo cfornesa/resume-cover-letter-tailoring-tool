@@ -156,6 +156,18 @@ const generatedMarkdownSource = normalizeGeneratedContent(
   ].join("\n"),
 );
 
+const mixedGeneratedMarkdownSource = normalizeGeneratedContent(
+  [
+    "- Primary **bullet**",
+    "  1. Nested *number*",
+    "     - Deep [bullet](https://example.com/deep-bullet)",
+    "",
+    "1. Primary *number*",
+    "   - Nested **bullet**",
+    "     1. Deep [number](https://example.com/deep-number)",
+  ].join("\n"),
+);
+
 const unusualRichLinks = [
   {
     label: "Angle target",
@@ -467,6 +479,36 @@ test("preserves generated Markdown formatting and list levels through PDF and DO
   assert.match(pdf.rawText, /Coordinated release/);
   assert.match(pdf.rawText, /Mentored team/);
   assert.doesNotMatch(pdf.richText ?? "", /(?:\*\*|\*reliable\*|\[[^\]]+\]\()/);
+});
+
+test("preserves mixed generated list types, levels, and formatting through a DOCX round trip", async () => {
+  const imported = await importExportedResume("docx", mixedGeneratedMarkdownSource);
+
+  assert.equal(imported.format, "docx");
+  assert.equal(
+    imported.rawText,
+    [
+      "Tailored Resume",
+      "- Primary bullet",
+      "- Nested number",
+      "- Deep bullet (https://example.com/deep-bullet)",
+      "- Primary number",
+      "- Nested bullet",
+      "- Deep number (https://example.com/deep-number)",
+    ].join("\n"),
+  );
+  assert.match(
+    imported.richText ?? "",
+    /<ul><li>Primary <strong>bullet<\/strong><ol><li>Nested <em>number<\/em><ul><li>Deep <a href="https:\/\/example\.com\/deep-bullet">bullet<\/a><\/li><\/ul><\/li><\/ol><\/li><\/ul>/,
+  );
+  assert.match(
+    imported.richText ?? "",
+    /<ol><li>Primary <em>number<\/em><ul><li>Nested <strong>bullet<\/strong><ol><li>Deep <a href="https:\/\/example\.com\/deep-number">number<\/a><\/li><\/ol><\/li><\/ul><\/li><\/ol>/,
+  );
+  assert.doesNotMatch(
+    imported.richText ?? "",
+    /(?:\*\*|\*[^*]+\*|\[[^\]]+\]\([^)]*\))/,
+  );
 });
 
 test("preserves unusual approved link destinations through a DOCX round trip", async () => {
