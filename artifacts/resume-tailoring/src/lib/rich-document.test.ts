@@ -5,6 +5,8 @@ import {
   RICH_DOCUMENT_PREFIX,
   isRichDocument,
   isImportedRichDocument,
+  markdownToEditorHtml,
+  normalizeGeneratedContent,
   plainTextToEditorHtml,
   richDocumentToEditorHtml,
   richDocumentProvenance,
@@ -24,6 +26,29 @@ describe('rich document conversion', () => {
     );
     assert.equal(richDocumentToEditorHtml('Legacy draft'), '<p>Legacy draft</p>');
     assert.equal(isRichDocument('Legacy draft'), false);
+  });
+
+  test('renders generated Markdown as safe rich editor content', () => {
+    const markdown = [
+      '**Professional Summary**',
+      '',
+      'Results-driven **engineer** with a [portfolio](https://example.com).',
+      '',
+      '- Built resilient systems',
+      '- Improved **reliability**',
+    ].join('\n');
+    const html = markdownToEditorHtml(markdown);
+
+    assert.equal(
+      html,
+      '<p><strong>Professional Summary</strong></p>\n<p>Results-driven <strong>engineer</strong> with a <a href="https://example.com">portfolio</a>.</p>\n<ul>\n<li>Built resilient systems</li>\n<li>Improved <strong>reliability</strong></li>\n</ul>',
+    );
+    assert.equal(
+      richDocumentToEditorHtml(normalizeGeneratedContent(markdown)),
+      html,
+    );
+    assert.match(richDocumentToMarkdown(normalizeGeneratedContent(markdown)), /\*\*Professional Summary\*\*/);
+    assert.doesNotMatch(normalizeGeneratedContent(markdown), /draftline-rich-document:v1[\s\S]*\*\*/);
   });
 
   test('stores formatted HTML behind a backwards-compatible marker', () => {

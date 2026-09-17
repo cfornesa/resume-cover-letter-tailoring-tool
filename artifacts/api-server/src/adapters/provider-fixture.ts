@@ -10,6 +10,8 @@ import { providerError } from "./errors";
 
 const FIXTURE_PROVIDER = "openai" as const;
 const INVALID_RESPONSE_DETAIL = "private-invalid-provider-fixture-response";
+const MARKDOWN_FIXTURE_ENABLED =
+  process.env.DRAFTLINE_PROVIDER_FIXTURE_MARKDOWN === "1";
 
 function fixtureFailure(
   mode: ProviderFixtureParseRequest["fixtureMode"],
@@ -105,8 +107,11 @@ export function createProviderFixtureAdapter() {
       }
       return {
         type: request.type,
-        content:
-          request.type === "resume"
+        content: MARKDOWN_FIXTURE_ENABLED
+          ? request.type === "resume"
+            ? "**Fixture tailored resume for Alex Candidate**"
+            : "**Fixture cover letter for Alex Candidate**"
+          : request.type === "resume"
             ? "Fixture tailored resume for Alex Candidate"
             : "Fixture cover letter for Alex Candidate",
       };

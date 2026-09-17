@@ -19267,6 +19267,7 @@ test("runs provider flows through the local fixture route without credentials", 
         PORT: String(apiPort),
         NODE_ENV: "development",
         DRAFTLINE_PROVIDER_FIXTURE: "1",
+        DRAFTLINE_PROVIDER_FIXTURE_MARKDOWN: "1",
       },
       detached: true,
       stdio: "ignore",
@@ -19558,6 +19559,40 @@ test("runs provider flows through the local fixture route without credentials", 
         `generation-feedback-${type}`,
         "saved in this browser",
       );
+      const savedGeneration = await evaluate(
+        client,
+        sessionId,
+        `import("/src/lib/indexed-db.ts").then(async ({ createLocalStore }) =>
+          (await createLocalStore().listGenerations()).find(
+            ({ type: generationType }) => generationType === ${JSON.stringify(type)},
+          )
+        )`,
+      );
+      assert.match(
+        savedGeneration?.content ?? "",
+        /draftline-rich-document:v1/,
+        `${type} Markdown generation should be persisted as a rich document`,
+      );
+      await clickTestId(client, sessionId, `button-open-editor-${type}`);
+      await waitForTestId(client, sessionId, `rich-editor-${type}`);
+      const generatedEditorHtml = await evaluate(
+        client,
+        sessionId,
+        `document.querySelector('[data-testid="rich-editor-${type}"] .ProseMirror')?.innerHTML`,
+      );
+      assert.match(generatedEditorHtml, /<strong>Fixture (?:tailored resume|cover letter) for Alex Candidate<\/strong>/);
+      assert.doesNotMatch(generatedEditorHtml, /\*\*/);
+      assert.match(
+        await evaluate(
+          client,
+          sessionId,
+          `document.querySelector('[data-testid="rich-editor-last-saved-${type}"]')?.textContent`,
+        ),
+        /^Last saved \d{1,2}:\d{2}/,
+        `${type} generation should show the successful generation time`,
+      );
+      await clickTestId(client, sessionId, `button-close-rich-editor-${type}`);
+      await waitForMissingTestId(client, sessionId, `rich-editor-${type}`);
       const generateRequest = fixtureRequests
         .map((request) => {
           try {
@@ -19811,12 +19846,20 @@ test("runs provider flows through the local fixture route without credentials", 
       [
         {
           type: "coverLetter",
-          content: "Fixture cover letter for Alex Candidate",
+          content: [
+            "<!-- draftline-rich-document:v1 -->",
+            "<!-- draftline-rich-document:provenance=authored -->",
+            "<p><strong>Fixture cover letter for Alex Candidate</strong></p>",
+          ].join("\n"),
           profileId: null,
         },
         {
           type: "resume",
-          content: "Fixture tailored resume for Alex Candidate",
+          content: [
+            "<!-- draftline-rich-document:v1 -->",
+            "<!-- draftline-rich-document:provenance=authored -->",
+            "<p><strong>Fixture tailored resume for Alex Candidate</strong></p>",
+          ].join("\n"),
           profileId: null,
         },
       ].sort((left, right) => left.type.localeCompare(right.type)),

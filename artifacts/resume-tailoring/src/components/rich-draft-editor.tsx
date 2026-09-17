@@ -230,6 +230,7 @@ export function RichDraftEditor({
     () =>
       richDocumentToEditorHtml(content, {
         splitParagraphBreaks: true,
+        parseMarkdown: true,
       }),
     [content],
   );
@@ -461,6 +462,7 @@ export function RichDraftEditor({
     if (!conflict) return;
     const newerHtml = richDocumentToEditorHtml(conflict.content, {
       splitParagraphBreaks: true,
+      parseMarkdown: true,
     });
     if (saveTimerRef.current !== null) {
       window.clearTimeout(saveTimerRef.current);

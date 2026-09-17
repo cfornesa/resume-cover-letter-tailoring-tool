@@ -45,3 +45,4 @@
 - [Rich editor line hydration](rich-editor-line-hydration.md) — legacy line-oriented text must hydrate into separate paragraphs so TipTap list input stays scoped to one line.
 - [TipTap browser selections](tiptap-browser-selections.md) — sync native DOM ranges with selectionchange and a frame before toolbar actions in browser smoke tests.
 - [Rich fullscreen continuity coverage](rich-fullscreen-continuity.md) — isolate source and generated editor fullscreen checks when rich source hydration can reset generated draft controls.
+- [Generated rich draft normalization](generated-rich-drafts.md) — normalize new provider Markdown at persistence while keeping legacy/source Markdown parsing opt-in.

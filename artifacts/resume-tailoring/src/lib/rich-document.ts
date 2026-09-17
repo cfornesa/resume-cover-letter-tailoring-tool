@@ -1,3 +1,5 @@
+import MarkdownIt from 'markdown-it';
+
 export const RICH_DOCUMENT_PREFIX = '<!-- draftline-rich-document:v1 -->';
 export const AUTHORED_RICH_DOCUMENT_MARKER =
   '<!-- draftline-rich-document:provenance=authored -->';
@@ -23,6 +25,12 @@ export type RichDocumentBlock =
       listStart?: number;
       text: RichTextRun[];
     };
+
+const markdownRenderer = new MarkdownIt({
+  html: false,
+  linkify: false,
+  typographer: false,
+});
 
 function escapeHtml(value: string): string {
   return value
@@ -431,15 +439,38 @@ export function plainTextToEditorHtml(
     .join('');
 }
 
+export function markdownToEditorHtml(
+  value: string,
+  options: { splitParagraphBreaks?: boolean } = {},
+): string {
+  const normalized = value.replace(/\r\n?/g, '\n').trim();
+  if (!normalized) return '<p></p>';
+  return sanitizeRichHtml(markdownRenderer.render(normalized), {
+    splitParagraphBreaks: options.splitParagraphBreaks,
+  });
+}
+
+export function normalizeGeneratedContent(value: string): string {
+  if (isRichDocument(value)) {
+    return sanitizeRichDocument(value) ?? value;
+  }
+  return serializeRichDocument(markdownToEditorHtml(value));
+}
+
 export function richDocumentToEditorHtml(
   value: string,
   options: {
     splitParagraphBreaks?: boolean;
     legacyImported?: boolean;
+    parseMarkdown?: boolean;
   } = {},
 ): string {
   const html = storedHtml(value);
-  if (!html) return plainTextToEditorHtml(value, options);
+  if (!html) {
+    return options.parseMarkdown
+      ? markdownToEditorHtml(value, options)
+      : plainTextToEditorHtml(value, options);
+  }
   // Imported formatted files use <br> for visual resume lines. Split those
   // lines into paragraphs so TipTap input rules stay scoped to the active
   // line. Authored rich documents retain intentional hard breaks.

@@ -119,6 +119,8 @@ import {
 } from '@/lib/provider-fixture';
 import { safeProviderErrorMessage } from '@/lib/provider-errors';
 import {
+  normalizeGeneratedContent,
+  plainTextToEditorHtml,
   richDocumentToPlainText,
   serializeRichDocument,
 } from '@/lib/rich-document';
@@ -1711,6 +1713,7 @@ function Home() {
       if (normalized.type !== type) {
         throw new Error('The provider returned a different draft type.');
       }
+      const normalizedContent = normalizeGeneratedContent(normalized.content);
       let savedGeneration:
         | Awaited<ReturnType<typeof createGeneration>>
         | undefined;
@@ -1734,14 +1737,14 @@ function Home() {
           (shouldReplaceRetry
             ? await updateGeneration(
                 retryReplacement.id,
-                { content: normalized.content },
+                { content: normalizedContent },
                 { expectedRecord: retryReplacement },
               )
             : await createGeneration({
                 ...(profile ? { profileId: profile.id } : {}),
                 jdId: jobDescriptionId,
                 type,
-                content: normalized.content,
+                content: normalizedContent,
               }));
         savedGeneration = record;
         if (
@@ -1749,6 +1752,11 @@ function Home() {
           !providerRequestStillCurrent()
         )
           return;
+        const lastSavedAt = new Date().toISOString();
+        if (!setRichDraftLastSavedAt(record.id, lastSavedAt)) {
+          throw new LocalStorageError('temporary');
+        }
+        clearRichDraftSaveFailure(record.id);
         generationBaselineRef.current[type] = record;
         generationEditedRef.current[type] = false;
         if (
@@ -1760,6 +1768,10 @@ function Home() {
           record,
           ...current.filter((item) => item.id !== record.id),
         ]);
+        setGenerationLastSavedAt((current) => ({
+          ...current,
+          [record.id]: lastSavedAt,
+        }));
         setGeneratedDrafts((current) => ({
           ...current,
           [type]: record.content,
@@ -3085,7 +3097,11 @@ function Home() {
                   tabIndex={-1}
                   value={resume}
                   onChange={(event) =>
-                    updateResumeSource(serializeRichDocument(event.target.value))
+                    updateResumeSource(
+                      serializeRichDocument(
+                        plainTextToEditorHtml(event.target.value),
+                      ),
+                    )
                   }
                   data-testid="textarea-resume"
                   className="sr-only"
@@ -3331,7 +3347,9 @@ function Home() {
                   value={jobDescription}
                   onChange={(event) =>
                     updateJobDescriptionSource(
-                      serializeRichDocument(event.target.value),
+                        serializeRichDocument(
+                          plainTextToEditorHtml(event.target.value),
+                        ),
                     )
                   }
                   data-testid="textarea-job-description"
