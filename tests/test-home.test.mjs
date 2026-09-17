@@ -28456,6 +28456,64 @@ test("downloads generated Markdown styling through PDF and DOCX in the browser",
       coverLetter: "cover-letter",
     };
 
+    function assertRichExport(file, type, format, transport) {
+      const body = Buffer.from(file.bytes).toString("utf8");
+      const label = `${type} ${format} ${transport}`;
+      assert.equal(
+        file.filename,
+        `${expectedExportNames[type]}.${format}`,
+        `${label} should use the expected filename`,
+      );
+
+      if (format === "pdf") {
+        assert.equal(file.mimeType, "application/pdf", `${label} MIME type`);
+        assert.match(
+          body,
+          new RegExp(
+            `F2 16 Tf [\\s\\S]*\\(${type === "resume" ? "Resume" : "Cover letter"} impact\\) Tj`,
+          ),
+          `${label} should contain the generated heading`,
+        );
+        assert.match(body, /F2 10 Tf [\s\S]*\(Built\) Tj/);
+        assert.match(body, /F3 10 Tf [\s\S]*\(reliable\) Tj/);
+        assert.match(body, /\/URI \(https:\/\/example\.com\/portfolio\)/);
+        assert.match(body, /\(\\225 \) Tj[\s\S]*\(Reduced cycle time\)/);
+        assert.match(body, /\(1\. \) Tj[\s\S]*\(Coordinated release\)/);
+        assert.match(body, /Automated/);
+      } else {
+        assert.equal(
+          file.mimeType,
+          "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+          `${label} MIME type`,
+        );
+        assert.equal(file.bytes[0], 0x50);
+        assert.equal(file.bytes[1], 0x4b);
+        assert.match(
+          body,
+          new RegExp(
+            `<w:pStyle w:val="Heading2"\\/>[\\s\\S]*?${type === "resume" ? "Resume" : "Cover letter"} impact`,
+          ),
+          `${label} should contain the generated heading`,
+        );
+        assert.match(body, /<w:b\/>[\s\S]*?Built/);
+        assert.match(body, /<w:i\/>[\s\S]*?reliable/);
+        assert.match(
+          body,
+          /<w:hyperlink r:id="rId2">[\s\S]*?portfolio[\s\S]*?<\/w:hyperlink>/,
+        );
+        assert.match(body, /<w:ilvl w:val="0"\/>[\s\S]*?Improved delivery/);
+        assert.match(body, /<w:ilvl w:val="1"\/>[\s\S]*?Reduced cycle time/);
+        assert.match(body, /<w:ilvl w:val="0"\/>[\s\S]*?Led launch/);
+        assert.match(body, /<w:ilvl w:val="1"\/>[\s\S]*?Coordinated release/);
+      }
+
+      assert.doesNotMatch(
+        body,
+        /\*\*Built\*\*|\*reliable\*|\[portfolio\]\(https:\/\/example\.com\/portfolio\)|^- Improved delivery$/m,
+        `${label} should not contain literal Markdown markers`,
+      );
+    }
+
     for (const type of ["resume", "coverLetter"]) {
       for (const format of ["pdf", "docx"]) {
         await clearDownloadedFiles(client, sessionId);
@@ -28468,78 +28526,39 @@ test("downloads generated Markdown styling through PDF and DOCX in the browser",
         );
 
         const files = await readDownloadedFiles(client, sessionId);
-        assert.equal(files.length, 1, `${type} ${format} should download one file`);
-        const file = files[0];
-        const body = Buffer.from(file.bytes).toString("utf8");
         assert.equal(
-          file.filename,
-          `${expectedExportNames[type]}.${format}`,
-          `${type} ${format} should use the expected filename`,
+          files.length,
+          1,
+          `${type} ${format} should download one file`,
         );
-
-        if (format === "pdf") {
-          assert.equal(file.mimeType, "application/pdf");
-          assert.match(
-            body,
-            new RegExp(
-              `F2 16 Tf [\\s\\S]*\\(${type === "resume" ? "Resume" : "Cover letter"} impact\\) Tj`,
-            ),
-            `${type} PDF should contain the generated heading`,
-          );
-          assert.match(body, /F2 10 Tf [\s\S]*\(Built\) Tj/);
-          assert.match(body, /F3 10 Tf [\s\S]*\(reliable\) Tj/);
-          assert.match(
-            body,
-            /\/URI \(https:\/\/example\.com\/portfolio\)/,
-          );
-          assert.match(body, /\(\\225 \) Tj[\s\S]*\(Reduced cycle time\)/);
-          assert.match(body, /\(1\. \) Tj[\s\S]*\(Coordinated release\)/);
-          assert.match(body, /Automated/);
-        } else {
-          assert.equal(
-            file.mimeType,
-            "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
-          );
-          assert.equal(file.bytes[0], 0x50);
-          assert.equal(file.bytes[1], 0x4b);
-          assert.match(
-            body,
-            new RegExp(
-              `<w:pStyle w:val="Heading2"\\/>[\\s\\S]*?${type === "resume" ? "Resume" : "Cover letter"} impact`,
-            ),
-            `${type} DOCX should contain the generated heading`,
-          );
-          assert.match(body, /<w:b\/>[\s\S]*?Built/);
-          assert.match(body, /<w:i\/>[\s\S]*?reliable/);
-          assert.match(
-            body,
-            /<w:hyperlink r:id="rId2">[\s\S]*?portfolio[\s\S]*?<\/w:hyperlink>/,
-          );
-          assert.match(
-            body,
-            /<w:ilvl w:val="0"\/>[\s\S]*?Improved delivery/,
-          );
-          assert.match(
-            body,
-            /<w:ilvl w:val="1"\/>[\s\S]*?Reduced cycle time/,
-          );
-          assert.match(
-            body,
-            /<w:ilvl w:val="0"\/>[\s\S]*?Led launch/,
-          );
-          assert.match(
-            body,
-            /<w:ilvl w:val="1"\/>[\s\S]*?Coordinated release/,
-          );
-        }
-
-        assert.doesNotMatch(
-          body,
-          /\*\*Built\*\*|\*reliable\*|\[portfolio\]\(https:\/\/example\.com\/portfolio\)|^- Improved delivery$/m,
-          `${type} ${format} should not contain literal Markdown markers`,
-        );
+        assertRichExport(files[0], type, format, "save-picker");
       }
     }
+
+    // Chromium's fallback path uses an anchor and object URL when the save
+    // picker is unavailable. Run the same rich-format checks for both
+    // generated result types so the transports cannot diverge.
+    await setDownloadMockTransport(client, sessionId, "fallback");
+    for (const type of ["resume", "coverLetter"]) {
+      for (const format of ["pdf", "docx"]) {
+        await clearDownloadedFiles(client, sessionId);
+        await clickTestId(client, sessionId, `button-export-${type}-${format}`);
+        await waitForTestIdText(
+          client,
+          sessionId,
+          `export-feedback-${type}`,
+          `${format.toUpperCase()} downloaded`,
+        );
+        const files = await readDownloadedFiles(client, sessionId);
+        assert.equal(
+          files.length,
+          1,
+          `${type} ${format} should download one file`,
+        );
+        assertRichExport(files[0], type, format, "fallback");
+      }
+    }
+    await setDownloadMockTransport(client, sessionId, "picker");
 
     assert.equal(
       await evaluate(
