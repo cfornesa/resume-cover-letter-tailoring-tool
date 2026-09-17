@@ -28826,6 +28826,91 @@ test("downloads generated Markdown styling through PDF and DOCX in the browser",
         assertRichExport(files[0], type, format, "fallback", editMarkers[type]);
       }
     }
+
+    // A failed fallback download must leave the persisted rich draft intact.
+    // Retry both binary formats for both result types and verify that the
+    // retry still contains the formatting and edited text.
+    for (const type of ["resume", "coverLetter"]) {
+      for (const format of ["pdf", "docx"]) {
+        await clearDownloadedFiles(client, sessionId);
+        await setDownloadMockMode(client, sessionId, "failure");
+        await clickTestId(client, sessionId, `button-export-${type}-${format}`);
+        await waitForTestIdText(
+          client,
+          sessionId,
+          `export-feedback-${type}`,
+          `The ${format.toUpperCase()} export failed. Your draft remains unchanged; try again.`,
+        );
+
+        const failedExportState = await evaluate(
+          client,
+          sessionId,
+          `(() => {
+            const feedback = document.querySelector(
+              '[data-testid="export-feedback-${type}"]',
+            );
+            return {
+              feedback: feedback?.textContent ?? "",
+              feedbackMarkup: feedback?.outerHTML ?? "",
+              generatedText:
+                document.querySelector(
+                  '[data-testid="textarea-generated-${type}"]',
+                )?.value ?? "",
+            };
+          })()`,
+        );
+        assert.equal(
+          failedExportState.feedback,
+          `The ${format.toUpperCase()} export failed. Your draft remains unchanged; try again.`,
+        );
+        assert.match(
+          failedExportState.generatedText,
+          new RegExp(editMarkers[type]),
+          `${type} ${format} failure must preserve the edited rich draft`,
+        );
+        assert.doesNotMatch(
+          `${failedExportState.feedback}\n${failedExportState.feedbackMarkup}`,
+          new RegExp(
+            [
+              PRIVATE_FALLBACK_DOWNLOAD_ERROR,
+              "provider",
+              "credential",
+              "document",
+            ].join("|"),
+            "i",
+          ),
+          `${type} ${format} fallback failure must expose only safe retry feedback`,
+        );
+        assert.equal(
+          (await readDownloadedFiles(client, sessionId)).length,
+          0,
+          `${type} ${format} failure must not record a partial download`,
+        );
+
+        await setDownloadMockMode(client, sessionId, "success");
+        await clickTestId(client, sessionId, `button-export-${type}-${format}`);
+        await waitForTestIdText(
+          client,
+          sessionId,
+          `export-feedback-${type}`,
+          `${format.toUpperCase()} downloaded`,
+        );
+        const retryFiles = await readDownloadedFiles(client, sessionId);
+        assert.equal(
+          retryFiles.length,
+          1,
+          `${type} ${format} retry should download one file`,
+        );
+        assertRichExport(
+          retryFiles[0],
+          type,
+          format,
+          "fallback retry",
+          editMarkers[type],
+        );
+      }
+    }
+    await setDownloadMockMode(client, sessionId, "success");
     await setDownloadMockTransport(client, sessionId, "picker");
 
     assert.equal(
