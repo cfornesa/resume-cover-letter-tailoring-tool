@@ -85,9 +85,13 @@ const BROWSER_GENERATED_MARKDOWN = [
   "  - Reduced cycle time",
   "- Automated **quality** checks",
   "",
-  "1. Led launch",
-  "   1. Coordinated release",
-  "2. Mentored team",
+  "4. Led launch",
+  "5. Mentored team",
+  "",
+  "## Nested rollout",
+  "- Nested section",
+  "  1. Coordinated release",
+  "  2. Documented handoff",
 ].join("\n");
 const SUPPORTED_BASE_PATHS = [
   "/resume-tailoring/",
@@ -28478,7 +28482,13 @@ test("downloads generated Markdown styling through PDF and DOCX in the browser",
         assert.match(body, /F3 10 Tf [\s\S]*\(reliable\) Tj/);
         assert.match(body, /\/URI \(https:\/\/example\.com\/portfolio\)/);
         assert.match(body, /\(\\225 \) Tj[\s\S]*\(Reduced cycle time\)/);
+        assert.deepEqual(
+          [...body.matchAll(/\((\d+)\. \) Tj/g)].map((match) => Number(match[1])),
+          [4, 5, 1, 2],
+          `${label} should preserve custom ordered-list starts and increments`,
+        );
         assert.match(body, /\(1\. \) Tj[\s\S]*\(Coordinated release\)/);
+        assert.match(body, /\(2\. \) Tj[\s\S]*\(Documented handoff\)/);
         assert.match(body, /Automated/);
       } else {
         assert.equal(
@@ -28503,13 +28513,37 @@ test("downloads generated Markdown styling through PDF and DOCX in the browser",
         );
         assert.match(body, /<w:ilvl w:val="0"\/>[\s\S]*?Improved delivery/);
         assert.match(body, /<w:ilvl w:val="1"\/>[\s\S]*?Reduced cycle time/);
+        const documentXmlStart = body.indexOf("<w:document ");
+        const documentXmlEnd = body.indexOf("</w:document>", documentXmlStart);
+        const documentXml = body.slice(documentXmlStart, documentXmlEnd);
+        const numberingXmlStart = body.indexOf("<w:numbering ");
+        const numberingXmlEnd = body.indexOf("</w:numbering>", numberingXmlStart);
+        const numberingXml = body.slice(numberingXmlStart, numberingXmlEnd);
+        const orderedNumIds = new Set(
+          [...numberingXml.matchAll(
+            /<w:num w:numId="(\d+)"><w:abstractNumId w:val="1"\/>/g,
+          )].map((match) => match[1]),
+        );
+        assert.deepEqual(
+          [
+            ...documentXml.matchAll(
+              /<w:numPr><w:ilvl w:val="(\d+)"\/><w:numId w:val="(\d+)"\/><\/w:numPr>/g,
+            ),
+          ].filter((match) => orderedNumIds.has(match[2]))
+            .map((match) => Number(match[1])),
+          [0, 0, 1, 1],
+          `${label} should preserve ordered-list levels`,
+        );
+        assert.match(numberingXml, /<w:startOverride w:val="4"\/>/);
         assert.match(body, /<w:ilvl w:val="0"\/>[\s\S]*?Led launch/);
+        assert.match(body, /<w:ilvl w:val="0"\/>[\s\S]*?Mentored team/);
         assert.match(body, /<w:ilvl w:val="1"\/>[\s\S]*?Coordinated release/);
+        assert.match(body, /<w:ilvl w:val="1"\/>[\s\S]*?Documented handoff/);
       }
 
       assert.doesNotMatch(
         body,
-        /\*\*Built\*\*|\*reliable\*|\[portfolio\]\(https:\/\/example\.com\/portfolio\)|^- Improved delivery$/m,
+        /\*\*Built\*\*|\*reliable\*|\[portfolio\]\(https:\/\/example\.com\/portfolio\)|^- Improved delivery$|4\. Led launch|5\. Mentored team|1\. Coordinated release|2\. Documented handoff/m,
         `${label} should not contain literal Markdown markers`,
       );
     }

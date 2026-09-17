@@ -46,3 +46,4 @@
 - [TipTap browser selections](tiptap-browser-selections.md) — sync native DOM ranges with selectionchange and a frame before toolbar actions in browser smoke tests.
 - [Rich fullscreen continuity coverage](rich-fullscreen-continuity.md) — isolate source and generated editor fullscreen checks when rich source hydration can reset generated draft controls.
 - [Generated rich draft normalization](generated-rich-drafts.md) — normalize new provider Markdown at persistence while keeping legacy/source Markdown parsing opt-in.
+- [Markdown ordered-list starts](markdown-list-starts.md) — Markdown-it keeps custom starts at the root but treats non-1 nested markers as text.
