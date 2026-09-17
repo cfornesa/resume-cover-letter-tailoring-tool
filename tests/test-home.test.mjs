@@ -76,6 +76,19 @@ const RICH_MARKUP_OR_UNSAFE_MARKERS = [
   "javascript:",
   "drop-this-script",
 ];
+const BROWSER_GENERATED_MARKDOWN = [
+  "## Selected impact",
+  "",
+  "**Built** *reliable* systems with a [portfolio](https://example.com/portfolio).",
+  "",
+  "- Improved delivery",
+  "  - Reduced cycle time",
+  "- Automated **quality** checks",
+  "",
+  "1. Led launch",
+  "   1. Coordinated release",
+  "2. Mentored team",
+].join("\n");
 const SUPPORTED_BASE_PATHS = [
   "/resume-tailoring/",
   "/candidate-review",
@@ -28315,6 +28328,235 @@ test("does not attach a late ATS report after its generated result is deleted", 
         },
       ],
       "the deleted result must stay deleted and the sibling result must keep its own metadata",
+    );
+  } finally {
+    await client?.close();
+    await stopProcess(browser);
+    await stopProcess(appProcess);
+    await rm(browserProfile, {
+      recursive: true,
+      force: true,
+      maxRetries: 10,
+      retryDelay: 100,
+    });
+  }
+});
+
+test("downloads generated Markdown styling through PDF and DOCX in the browser", async () => {
+  const appPort = await getFreePort();
+  const appProcess = spawn(
+    "pnpm",
+    ["--filter", "@workspace/resume-tailoring", "run", "dev"],
+    {
+      env: {
+        ...process.env,
+        BASE_PATH: "/",
+        PORT: String(appPort),
+        NODE_ENV: "test",
+      },
+      detached: true,
+      stdio: "ignore",
+    },
+  );
+  const browserProfile = await mkdtemp(
+    join(tmpdir(), "generated-markdown-download-browser-"),
+  );
+  let browser;
+  let client;
+  let sessionId;
+
+  try {
+    const appUrl = `http://127.0.0.1:${appPort}/`;
+    await waitForHttp(appUrl);
+    ({ browser, client, sessionId } = await launchBrowser(
+      appUrl,
+      browserProfile,
+    ));
+
+    const sourceRecords = await seedSourceRecords(client, sessionId);
+    await reloadPage(client, sessionId);
+    await waitForTestId(client, sessionId, "select-active-profile");
+    await installProviderMock(client, sessionId);
+
+    await evaluate(
+      client,
+      sessionId,
+      `import("/src/lib/provider-settings.ts").then(({ providerSettingsStore }) => {
+        providerSettingsStore.save({
+          provider: "openai",
+          apiKey: ${JSON.stringify(TEST_API_KEY)},
+        });
+        return true;
+      })`,
+    );
+    await waitForMissingTestId(client, sessionId, "provider-setup-notice");
+    await waitForTestId(client, sessionId, "button-parse-job-description");
+
+    await setTextarea(
+      client,
+      sessionId,
+      "textarea-job-description",
+      "Senior frontend engineer building reliable TypeScript and React products.",
+    );
+    await clickTestId(client, sessionId, "button-parse-job-description");
+    await waitForTestId(client, sessionId, "parsed-job-description");
+    await waitForTestIdText(
+      client,
+      sessionId,
+      "job-description-feedback",
+      "parsed and saved",
+    );
+
+    const generatedContents = {
+      resume: BROWSER_GENERATED_MARKDOWN.replace(
+        "Selected impact",
+        "Resume impact",
+      ),
+      coverLetter: BROWSER_GENERATED_MARKDOWN.replace(
+        "Selected impact",
+        "Cover letter impact",
+      ),
+    };
+    await setProviderMockModes(client, sessionId, {
+      generateContents: [
+        generatedContents.resume,
+        generatedContents.coverLetter,
+      ],
+    });
+
+    for (const type of ["resume", "coverLetter"]) {
+      await clickTestId(client, sessionId, `button-generate-${type}`);
+      await waitForTestId(client, sessionId, `textarea-generated-${type}`);
+      await waitForTestIdText(
+        client,
+        sessionId,
+        `generation-feedback-${type}`,
+        "saved in this browser",
+      );
+      const visibleGeneratedText = await readGeneratedValue(
+        client,
+        sessionId,
+        type,
+      );
+      assert.match(
+        visibleGeneratedText,
+        new RegExp(`${type === "resume" ? "Resume" : "Cover letter"} impact`),
+        `${type} should restore the generated Markdown content`,
+      );
+      assert.doesNotMatch(
+        visibleGeneratedText,
+        /\*\*|\*reliable\*|\[[^\]]+\]\([^)]*\)/,
+        `${type} preview should expose rendered text rather than Markdown markers`,
+      );
+    }
+
+    await installDownloadMock(client, sessionId);
+    const expectedExportNames = {
+      resume: "tailored-resume",
+      coverLetter: "cover-letter",
+    };
+
+    for (const type of ["resume", "coverLetter"]) {
+      for (const format of ["pdf", "docx"]) {
+        await clearDownloadedFiles(client, sessionId);
+        await clickTestId(client, sessionId, `button-export-${type}-${format}`);
+        await waitForTestIdText(
+          client,
+          sessionId,
+          `export-feedback-${type}`,
+          `${format.toUpperCase()} downloaded`,
+        );
+
+        const files = await readDownloadedFiles(client, sessionId);
+        assert.equal(files.length, 1, `${type} ${format} should download one file`);
+        const file = files[0];
+        const body = Buffer.from(file.bytes).toString("utf8");
+        assert.equal(
+          file.filename,
+          `${expectedExportNames[type]}.${format}`,
+          `${type} ${format} should use the expected filename`,
+        );
+
+        if (format === "pdf") {
+          assert.equal(file.mimeType, "application/pdf");
+          assert.match(
+            body,
+            new RegExp(
+              `F2 16 Tf [\\s\\S]*\\(${type === "resume" ? "Resume" : "Cover letter"} impact\\) Tj`,
+            ),
+            `${type} PDF should contain the generated heading`,
+          );
+          assert.match(body, /F2 10 Tf [\s\S]*\(Built\) Tj/);
+          assert.match(body, /F3 10 Tf [\s\S]*\(reliable\) Tj/);
+          assert.match(
+            body,
+            /\/URI \(https:\/\/example\.com\/portfolio\)/,
+          );
+          assert.match(body, /\(\\225 \) Tj[\s\S]*\(Reduced cycle time\)/);
+          assert.match(body, /\(1\. \) Tj[\s\S]*\(Coordinated release\)/);
+          assert.match(body, /Automated/);
+        } else {
+          assert.equal(
+            file.mimeType,
+            "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+          );
+          assert.equal(file.bytes[0], 0x50);
+          assert.equal(file.bytes[1], 0x4b);
+          assert.match(
+            body,
+            new RegExp(
+              `<w:pStyle w:val="Heading2"\\/>[\\s\\S]*?${type === "resume" ? "Resume" : "Cover letter"} impact`,
+            ),
+            `${type} DOCX should contain the generated heading`,
+          );
+          assert.match(body, /<w:b\/>[\s\S]*?Built/);
+          assert.match(body, /<w:i\/>[\s\S]*?reliable/);
+          assert.match(
+            body,
+            /<w:hyperlink r:id="rId2">[\s\S]*?portfolio[\s\S]*?<\/w:hyperlink>/,
+          );
+          assert.match(
+            body,
+            /<w:ilvl w:val="0"\/>[\s\S]*?Improved delivery/,
+          );
+          assert.match(
+            body,
+            /<w:ilvl w:val="1"\/>[\s\S]*?Reduced cycle time/,
+          );
+          assert.match(
+            body,
+            /<w:ilvl w:val="0"\/>[\s\S]*?Led launch/,
+          );
+          assert.match(
+            body,
+            /<w:ilvl w:val="1"\/>[\s\S]*?Coordinated release/,
+          );
+        }
+
+        assert.doesNotMatch(
+          body,
+          /\*\*Built\*\*|\*reliable\*|\[portfolio\]\(https:\/\/example\.com\/portfolio\)|^- Improved delivery$/m,
+          `${type} ${format} should not contain literal Markdown markers`,
+        );
+      }
+    }
+
+    assert.equal(
+      await evaluate(
+        client,
+        sessionId,
+        `import("/src/lib/indexed-db.ts").then(async ({ createLocalStore }) =>
+          (await createLocalStore().listGenerations())
+            .filter(({ profileId, jdId }) =>
+              profileId === ${JSON.stringify(sourceRecords.profileId)} &&
+              jdId
+            )
+            .map(({ type, content }) => ({ type, content }))
+            .sort((left, right) => left.type.localeCompare(right.type))
+        )`,
+      ).then((records) => records.length),
+      2,
+      "both generated result types should be saved before export",
     );
   } finally {
     await client?.close();

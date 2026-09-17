@@ -27,6 +27,18 @@ Browser fixtures for provider-backed settings must mirror the encrypted credenti
 
 **How to apply:** Keep credential API request records separate from provider-operation records, assert the current sanitized save feedback, and use only the sanitized provider error message in mocked failure responses.
 
+Generation and export tests that replace provider API fetches can seed a
+transient test profile through `providerSettingsStore` instead of navigating
+the Settings page; reserve the UI path for credential-API coverage.
+
+**Why:** The Settings page depends on the API credential service, while
+page-level provider mocks should stay focused on the generation or export flow
+and not require a second service.
+
+**How to apply:** After installing the page mock, save a test-only provider
+profile in the tab, then wait for the provider setup notice to disappear before
+starting parse or generation.
+
 Mounted ownership fixtures must use separate browser user-data directories for separate provider owners. Direct API probes from a browser must also send that browser's stored client-identity header.
 
 **Why:** Chromium tabs share localStorage and therefore intentionally share the provider owner; omitting the ownership header tests request validation rather than cross-owner isolation.
