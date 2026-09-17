@@ -9,6 +9,7 @@ import {
 import { createExportFile } from "./export";
 import {
   isImportedRichDocument,
+  normalizeGeneratedContent,
   richDocumentToPlainText,
   serializeRichDocument,
 } from "./rich-document";
@@ -138,6 +139,22 @@ const authoredHardBreakSource = serializeRichDocument(
 );
 
 const legacyLineOrientedSource = "First line\nSecond line\n\nNext paragraph";
+
+const generatedMarkdownSource = normalizeGeneratedContent(
+  [
+    "## Selected impact",
+    "",
+    "**Built** *reliable* systems with a [portfolio](https://example.com/portfolio).",
+    "",
+    "- Improved delivery",
+    "  - Reduced cycle time",
+    "- Automated **quality** checks",
+    "",
+    "1. Led launch",
+    "   1. Coordinated release",
+    "2. Mentored team",
+  ].join("\n"),
+);
 
 const unusualRichLinks = [
   {
@@ -402,6 +419,54 @@ test("imports editable DOCX with supported formatting, lists, and safe links", a
   assert.match(imported.richText ?? "", /<a href="https:\/\/example.com">/);
   assert.match(imported.richText ?? "", /<ul><li>Improved delivery<\/li><\/ul>/);
   assert.match(imported.richText ?? "", /<ol><li>Reduced incidents<\/li><\/ol>/);
+});
+
+test("preserves generated Markdown formatting and list levels through PDF and DOCX round trips", async () => {
+  const imported = await importExportedResume("docx", generatedMarkdownSource);
+
+  assert.equal(imported.format, "docx");
+  assert.equal(
+    imported.rawText,
+    [
+      "Tailored Resume",
+      "Selected impact",
+      "Built reliable systems with a portfolio (https://example.com/portfolio).",
+      "- Improved delivery",
+      "- Reduced cycle time",
+      "- Automated quality checks",
+      "- Led launch",
+      "- Coordinated release",
+      "- Mentored team",
+    ].join("\n"),
+  );
+  assert.match(
+    imported.richText ?? "",
+    /<h2>Selected impact<\/h2><p><strong>Built<\/strong> <em>reliable<\/em> systems with a <a href="https:\/\/example\.com\/portfolio">portfolio<\/a>\.<\/p>/,
+  );
+  assert.match(
+    imported.richText ?? "",
+    /<ul><li>Improved delivery<ul><li>Reduced cycle time<\/li><\/ul><\/li><li>Automated <strong>quality<\/strong> checks<\/li><\/ul>/,
+  );
+  assert.match(
+    imported.richText ?? "",
+    /<ol><li>Led launch<ol><li>Coordinated release<\/li><\/ol><\/li><li>Mentored team<\/li><\/ol>/,
+  );
+  assert.doesNotMatch(imported.richText ?? "", /(?:\*\*|\*reliable\*|\[[^\]]+\]\()/);
+
+  const pdf = await importExportedResume("pdf", generatedMarkdownSource);
+  assert.equal(pdf.format, "pdf");
+  assert.equal(isImportedRichDocument(pdf.richText ?? ""), true);
+  assert.match(
+    pdf.richText ?? "",
+    /<a href="https:\/\/example\.com\/portfolio">portfolio<\/a>/,
+  );
+  assert.match(pdf.rawText, /Selected impact/);
+  assert.match(pdf.rawText, /Improved delivery/);
+  assert.match(pdf.rawText, /Reduced cycle time/);
+  assert.match(pdf.rawText, /Led launch/);
+  assert.match(pdf.rawText, /Coordinated release/);
+  assert.match(pdf.rawText, /Mentored team/);
+  assert.doesNotMatch(pdf.richText ?? "", /(?:\*\*|\*reliable\*|\[[^\]]+\]\()/);
 });
 
 test("preserves unusual approved link destinations through a DOCX round trip", async () => {

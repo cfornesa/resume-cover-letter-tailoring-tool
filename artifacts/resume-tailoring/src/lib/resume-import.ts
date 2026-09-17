@@ -810,6 +810,7 @@ function docxBlocksToHtml(blocks: DocxParagraphBlock[]): string {
       );
       continue;
     }
+    const html = block.html.replace(/\s+$/, "");
     const { level, ordered, start } = block.list;
     if (
       !listLevels.length ||
@@ -819,7 +820,7 @@ function docxBlocksToHtml(blocks: DocxParagraphBlock[]): string {
       result.push(
         `<${ordered ? "ol" : "ul"}${start ? ` start="${start}"` : ""}>`,
       );
-      result.push(`<li>${block.html}`);
+      result.push(`<li>${html}`);
       listLevels = [{ ordered }];
       continue;
     }
@@ -830,19 +831,20 @@ function docxBlocksToHtml(blocks: DocxParagraphBlock[]): string {
         result.push(`<${nested ? "ol" : "ul"}><li>`);
         listLevels.push({ ordered: nested });
       }
-      result.push(block.html);
+      result.push(html);
       continue;
     }
     if (listLevels[level].ordered !== ordered) {
       closeLists();
       result.push(
-        `<${ordered ? "ol" : "ul"}${start ? ` start="${start}"` : ""}><li>${block.html}`,
+        `<${ordered ? "ol" : "ul"}${start ? ` start="${start}"` : ""}><li>${html}`,
       );
       listLevels = [{ ordered }];
       continue;
     }
     closeLists(level);
-    result.push(`<li>${block.html}`);
+    result.push("</li>");
+    result.push(`<li>${html}`);
   }
   closeLists();
   return result.join("");
@@ -957,6 +959,7 @@ function pageText(items: unknown[]): string {
   const lines: string[] = [];
   let currentLine = "";
   let currentY: number | undefined;
+  let currentLineEndsAtEol = false;
 
   for (const value of items) {
     if (!value || typeof value !== "object" || !("str" in value)) continue;
@@ -973,7 +976,7 @@ function pageText(items: unknown[]): string {
       ((typeof y === "number" &&
         typeof currentY === "number" &&
         Math.abs(y - currentY) > 2) ||
-        item.hasEOL === true);
+        currentLineEndsAtEol);
 
     if (startsNewLine) {
       const hasEarlierLines = lines.length > 0;
@@ -988,9 +991,11 @@ function pageText(items: unknown[]): string {
         }
       }
       currentLine = "";
+      currentLineEndsAtEol = false;
     }
     if (currentLine && !currentLine.endsWith(" ")) currentLine += " ";
     currentLine += item.str;
+    currentLineEndsAtEol = item.hasEOL === true;
     if (typeof y === "number") currentY = y;
   }
   if (currentLine) lines.push(currentLine);
@@ -1198,6 +1203,7 @@ function pageRichText(
   const lines: string[] = [];
   let currentLine: Array<{ text: string; href?: string }> = [];
   let currentY: number | undefined;
+  let currentLineEndsAtEol = false;
   const flushLine = () => {
     if (!currentLine.length) return;
     lines.push(
@@ -1217,7 +1223,7 @@ function pageRichText(
       currentLine.length > 0 &&
       ((typeof currentY === "number" &&
         Math.abs(placement.y - currentY) > 2) ||
-        placement.hasEOL);
+        currentLineEndsAtEol);
     if (startsNewLine) {
       flushLine();
       if (lines.length > 1) {
@@ -1229,6 +1235,7 @@ function pageRichText(
           lines.push("<p></p>");
         }
       }
+      currentLineEndsAtEol = false;
     }
     if (
       currentLine.length &&
@@ -1240,6 +1247,7 @@ function pageRichText(
       text: placement.text,
       href: hrefByItem.get(placement.index),
     });
+    currentLineEndsAtEol = placement.hasEOL;
     currentY = placement.y;
   }
   flushLine();
