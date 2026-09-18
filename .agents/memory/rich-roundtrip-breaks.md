@@ -40,3 +40,13 @@ exercised.
 **How to apply:** Add explicit empty paragraphs to long DOCX fixtures and compare
 line arrays without filtering empty entries, while separately checking the
 generated title spacer is not treated as authored content.
+
+Rich-document plain-text projections must retain repeated paragraph separators;
+only plain-text input normalization should collapse excessive blank lines.
+
+**Why:** The rich representation is the source of truth for editor hydration,
+and collapsing its separators makes a later save/reload lose authored empty
+paragraphs even when the sanitized HTML still contains them.
+
+**How to apply:** Keep rich round-trip assertions on the rich blocks or rich
+plain-text projection, separately from normalized legacy `rawText` fallbacks.

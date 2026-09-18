@@ -11,6 +11,7 @@ import {
   isImportedRichDocument,
   richDocumentToBlocks,
   normalizeGeneratedContent,
+  richDocumentToEditorHtml,
   richDocumentToPlainText,
   serializeRichDocument,
 } from "./rich-document";
@@ -717,6 +718,46 @@ test("preserves consecutive intentional empty paragraphs after a DOCX round trip
     "",
     "After the intentional gap",
   ]);
+});
+
+test("preserves consecutive empty paragraphs after saving and reloading an imported DOCX", async () => {
+  const imported = await importExportedResume(
+    "docx",
+    repeatedBlankParagraphContent,
+  );
+  const savedRichText = serializeRichDocument(
+    richDocumentToEditorHtml(imported.richText ?? imported.rawText, {
+      splitParagraphBreaks: true,
+    }),
+  );
+  const reloadedExport = createExportFile("resume", "docx", savedRichText);
+  const reloaded = await importResumeFile({
+    name: reloadedExport.filename,
+    type: reloadedExport.mimeType,
+    size: reloadedExport.blob.size,
+    arrayBuffer: () => reloadedExport.blob.arrayBuffer(),
+  });
+  const paragraphText = richDocumentToBlocks(reloaded.richText ?? "")?.map(
+    (block) => block.text.map((run) => run.text).join(""),
+  );
+
+  assert.deepEqual(paragraphText, [
+    "Tailored Resume",
+    "Before the intentional gap",
+    "",
+    "",
+    "After the intentional gap",
+  ]);
+  assert.deepEqual(
+    richDocumentToPlainText(reloaded.richText ?? "").split("\n"),
+    [
+      "Tailored Resume",
+      "Before the intentional gap",
+      "",
+      "",
+      "After the intentional gap",
+    ],
+  );
 });
 
 test("preserves generated line boundaries across a multi-page PDF round trip", async () => {

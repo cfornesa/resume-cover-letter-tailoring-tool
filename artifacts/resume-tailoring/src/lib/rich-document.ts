@@ -652,7 +652,6 @@ export function richDocumentToPlainText(value: string): string {
   return text
     .join('\n')
     .replace(/[ \t]+\n/g, '\n')
-    .replace(/\n{3,}/g, '\n\n')
     .trim();
 }
 
