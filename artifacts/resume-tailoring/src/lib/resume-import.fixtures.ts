@@ -434,6 +434,38 @@ export const blankParagraphAtPdfPageBreak = multiPageFragmentedTextPdfFixture([
   },
 ]);
 
+export const blankParagraphsAcrossPdfPageJoins =
+  multiPageFragmentedTextPdfFixture([
+    {
+      fragments: [
+        { text: "Page one opening", x: 72, y: 720 },
+        { text: "Page one before the join", x: 72, y: 706 },
+        { text: "Page one closing", x: 72, y: 678 },
+      ],
+      links: [
+        { href: pageBreakLink, rect: [70, 717, 220, 735] },
+        { href: pageBreakLink, rect: [70, 703, 260, 721] },
+        { href: pageBreakLink, rect: [70, 675, 220, 693] },
+      ],
+    },
+    {
+      fragments: [
+        { text: "Page two opening", x: 72, y: 720 },
+        { text: "Page two before the join", x: 72, y: 706 },
+        { text: "Page two closing", x: 72, y: 678 },
+      ],
+      links: [
+        { href: pageBreakLink, rect: [70, 717, 220, 735] },
+        { href: pageBreakLink, rect: [70, 703, 260, 721] },
+        { href: pageBreakLink, rect: [70, 675, 220, 693] },
+      ],
+    },
+    {
+      fragments: [{ text: "Page three closing", x: 72, y: 720 }],
+      links: [{ href: pageBreakLink, rect: [70, 717, 230, 735] }],
+    },
+  ]);
+
 export const repeatedBlankLinkFreePdf = fragmentedTextPdfFixture(
   [
     { text: "Tailored Resume", x: 54, y: 756 },

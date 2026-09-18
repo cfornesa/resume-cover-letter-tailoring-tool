@@ -18,6 +18,7 @@ import {
 import {
   docxFixture,
   blankParagraphAtPdfPageBreak,
+  blankParagraphsAcrossPdfPageJoins,
   exportedResumeBlankParagraphAtPdfPageBoundary,
   fragmentedTextPdfFixture,
   inheritedHeadingStyles,
@@ -812,6 +813,55 @@ test("distinguishes an authored blank paragraph from a PDF page join", async () 
       (text) => text === "",
     ).length,
     2,
+  );
+});
+
+test("preserves authored blank paragraphs across repeated PDF page joins", async () => {
+  const imported = await importResumeFile(
+    file(
+      "blank-paragraphs-across-page-joins.pdf",
+      blankParagraphsAcrossPdfPageJoins,
+      "application/pdf",
+    ),
+  );
+  const blocks = richDocumentToBlocks(imported.richText ?? "");
+  const paragraphText = blocks?.map((block) =>
+    block.text.map((run) => run.text).join(""),
+  );
+  const expectedBlocks = [
+    "Page one opening",
+    "Page one before the join",
+    "",
+    "Page one closing",
+    "",
+    "Page two opening",
+    "Page two before the join",
+    "",
+    "Page two closing",
+    "",
+    "Page three closing",
+  ];
+
+  assert.equal(imported.format, "pdf");
+  assert.deepEqual(
+    blocks?.map((block) => ({
+      kind: block.kind,
+      text: block.text.map((run) => run.text).join(""),
+    })),
+    expectedBlocks.map((text) => ({ kind: "paragraph", text })),
+  );
+  assert.equal(paragraphText?.filter((text) => text === "").length, 4);
+  assert.deepEqual(
+    richDocumentToPlainText(imported.richText ?? "").split("\n"),
+    expectedBlocks.map((text) =>
+      text ? `${text} (https://example.com/page-break)` : text,
+    ),
+  );
+  assert.equal(
+    richDocumentToPlainText(imported.richText ?? "")
+      .split("\n")
+      .filter((text) => text === "").length,
+    4,
   );
 });
 
