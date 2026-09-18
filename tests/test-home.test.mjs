@@ -14008,7 +14008,7 @@ test("importing a workspace clears omitted autosave metadata in the same tab", a
   }
 });
 
-test("restores imported resume provenance and authored hard breaks from a workspace backup", async () => {
+test("restores rich resume titles and blank paragraphs from a workspace backup", async () => {
   const appPort = await getFreePort();
   const appProcess = spawn(
     "pnpm",
@@ -14052,7 +14052,7 @@ test("restores imported resume provenance and authored hard breaks from a worksp
       }]) => {
         const store = createLocalStore();
         const importedRichText = serializeRichDocument(
-          "<p>First visual line<br>Second visual line<br>Third visual line</p>",
+          "<p>Tailored Resume</p><p>First visual line<br>Second visual line<br>Third visual line</p><p></p><p></p><p>Closing visual line</p>",
           { provenance: "imported" },
         );
         const authoredRichText = serializeRichDocument(
@@ -14148,14 +14148,18 @@ test("restores imported resume provenance and authored hard breaks from a worksp
       })()`,
     );
     assert.deepEqual(editorState.resumeParagraphs, [
+      "Tailored Resume",
       "First visual line",
       "Second visual line",
       "Third visual line",
+      "",
+      "",
+      "Closing visual line",
     ]);
     assert.equal(
       editorState.resumeBreakCount,
-      0,
-      "imported visual lines should remain separate paragraphs after restore",
+      2,
+      "only the two authored empty paragraphs should need editor trailing breaks after restore",
     );
     assert.deepEqual(editorState.jobParagraphs, [
       "Authored line oneAuthored line two",
