@@ -3,6 +3,7 @@ import {
   access,
   chmod,
   mkdtemp,
+  readdir,
   readFile,
   rm,
   writeFile,
@@ -240,6 +241,21 @@ async function waitForHttp(url, timeout = 15_000) {
     await new Promise((resolve) => setTimeout(resolve, 100));
   }
   throw lastError ?? new Error(`Timed out waiting for ${url}.`);
+}
+
+async function waitForDownloadedFile(directory, timeout = 5_000) {
+  const deadline = Date.now() + timeout;
+  let files = [];
+  while (Date.now() < deadline) {
+    files = (await readdir(directory)).filter((filename) =>
+      filename.endsWith(".json"),
+    );
+    if (files.length > 0) return files[0];
+    await new Promise((resolve) => setTimeout(resolve, 50));
+  }
+  throw new Error(
+    `Timed out waiting for a downloaded JSON file in ${directory}.`,
+  );
 }
 
 const MAX_PRODUCTION_OUTPUT_LENGTH = 8_000;
@@ -14269,6 +14285,250 @@ test("restores rich resume titles and blank paragraphs from a workspace backup",
     await stopProcess(browser);
     await stopProcess(appProcess);
     await rm(browserProfile, {
+      recursive: true,
+      force: true,
+      maxRetries: 10,
+      retryDelay: 100,
+    });
+  }
+});
+
+test("restores a downloaded rich workspace backup after browser storage is cleared", async () => {
+  const appPort = await getFreePort();
+  const appProcess = spawn(
+    "pnpm",
+    ["--filter", "@workspace/resume-tailoring", "run", "dev"],
+    {
+      env: {
+        ...process.env,
+        BASE_PATH: "/",
+        PORT: String(appPort),
+        NODE_ENV: "test",
+      },
+      detached: true,
+      stdio: "ignore",
+    },
+  );
+  const browserProfile = await mkdtemp(
+    join(tmpdir(), "workspace-backup-browser-"),
+  );
+  const downloadDirectory = await mkdtemp(
+    join(tmpdir(), "workspace-backup-download-"),
+  );
+  let browser;
+  let client;
+  let sessionId;
+
+  try {
+    const appUrl = `http://127.0.0.1:${appPort}/`;
+    await waitForHttp(appUrl);
+    ({ browser, client, sessionId } = await launchBrowser(
+      appUrl,
+      browserProfile,
+    ));
+
+    const seeded = await seedSourceRecords(client, sessionId);
+    const richContent = await evaluate(
+      client,
+      sessionId,
+      `Promise.all([
+        import("/src/lib/indexed-db.ts"),
+        import("/src/lib/rich-document.ts"),
+      ]).then(async ([{ createLocalStore }, {
+        richDocumentToPlainText,
+        serializeRichDocument,
+      }]) => {
+        const store = createLocalStore();
+        const resumeRichText = serializeRichDocument(
+          "<p>Tailored Resume</p><p>First visual line<br>Second visual line<br>Third visual line</p><p></p><p></p><p>Closing visual line</p>",
+          { provenance: "imported" },
+        );
+        const jobDescriptionRichText = serializeRichDocument(
+          "<p>Authored line one<br>Authored line two</p><p></p><p></p><p>Closing authored line</p>",
+          { provenance: "authored" },
+        );
+        const resume = await store.updateResume(
+          ${JSON.stringify(seeded.resumeId)},
+          {
+            rawText: richDocumentToPlainText(resumeRichText),
+            richText: resumeRichText,
+            source: "upload",
+          },
+        );
+        const job = await store.createJobDescription({
+          jdText: richDocumentToPlainText(jobDescriptionRichText),
+          richText: jobDescriptionRichText,
+          parsedResult: {
+            requiredKeywords: ["TypeScript"],
+            preferredKeywords: [],
+            industry: "Technology",
+            seniorityLevel: "Senior",
+          },
+        });
+        await store.saveWorkspaceDraft({
+          profileId: ${JSON.stringify(seeded.profileId)},
+          resumeId: resume.id,
+          jdId: job.id,
+          resumeText: resume.rawText,
+          jobDescriptionText: job.jdText,
+          resumeRichText,
+          jobDescriptionRichText,
+        });
+        return {
+          resumeRichText,
+          jobDescriptionRichText,
+        };
+      })`,
+    );
+
+    await reloadBrowserPage(client, sessionId);
+    await waitForTestId(client, sessionId, "textarea-resume");
+    await clickTestId(client, sessionId, "link-settings");
+    await waitForTestId(client, sessionId, "workspace-backup-section");
+
+    await client.send("Browser.setDownloadBehavior", {
+      behavior: "allow",
+      downloadPath: downloadDirectory,
+    });
+    await clickTestId(client, sessionId, "button-export-workspace-backup");
+    await waitForPageText(client, sessionId, "Workspace backup downloaded.");
+
+    const downloadedFilename = await waitForDownloadedFile(downloadDirectory);
+    assert.match(
+      downloadedFilename,
+      /^draftline-workspace-\d{4}-\d{2}-\d{2}\.json$/,
+      "the settings action must create a dated workspace backup file",
+    );
+    const downloadedBackup = JSON.parse(
+      await readFile(join(downloadDirectory, downloadedFilename), "utf8"),
+    );
+    assert.equal(downloadedBackup.format, "draftline-workspace-backup");
+    assert.equal(downloadedBackup.version, 1);
+    assert.equal(
+      downloadedBackup.draft.resumeRichText,
+      richContent.resumeRichText,
+      "the downloaded backup must contain the rich resume draft",
+    );
+    assert.equal(
+      downloadedBackup.draft.jobDescriptionRichText,
+      richContent.jobDescriptionRichText,
+      "the downloaded backup must contain the rich job description draft",
+    );
+
+    await client.send(
+      "Storage.clearDataForOrigin",
+      {
+        origin: new URL(appUrl).origin,
+        storageTypes: "all",
+      },
+      sessionId,
+    );
+    await reloadBrowserPage(client, sessionId);
+    await waitForTestId(client, sessionId, "workspace-backup-section");
+
+    await clickTestId(client, sessionId, "button-import-workspace-backup");
+    await evaluate(
+      client,
+      sessionId,
+      `(() => {
+        const input = document.querySelector(
+          '[data-testid="input-import-workspace-backup"]',
+        );
+        if (!(input instanceof HTMLInputElement)) {
+          throw new Error("The workspace backup input was not mounted.");
+        }
+        const transfer = new DataTransfer();
+        transfer.items.add(
+          new File(
+            [${JSON.stringify(
+              await readFile(
+                join(downloadDirectory, downloadedFilename),
+                "utf8",
+              ),
+            )}],
+            ${JSON.stringify(downloadedFilename)},
+            { type: "application/json" },
+          ),
+        );
+        input.files = transfer.files;
+        input.dispatchEvent(new Event("change", { bubbles: true }));
+        return true;
+      })()`,
+    );
+    await waitForPageText(client, sessionId, "Workspace restored.");
+
+    await reloadBrowserPage(client, sessionId);
+    await clickTestId(client, sessionId, "link-back-workspace");
+    await waitForTestId(client, sessionId, "rich-source-editor-resume");
+    await waitForTestId(
+      client,
+      sessionId,
+      "rich-source-editor-job-description",
+    );
+    const restoredEditorState = await evaluate(
+      client,
+      sessionId,
+      `(() => {
+        const resumeEditor = document.querySelector(
+          '[data-testid="rich-source-editor-resume"] .ProseMirror',
+        );
+        const jobEditor = document.querySelector(
+          '[data-testid="rich-source-editor-job-description"] .ProseMirror',
+        );
+        if (
+          !(resumeEditor instanceof HTMLElement) ||
+          !(jobEditor instanceof HTMLElement)
+        ) {
+          throw new Error("Restored source editors were not mounted.");
+        }
+        return {
+          resumeParagraphs: [...resumeEditor.querySelectorAll(":scope > p")].map(
+            (paragraph) => paragraph.textContent,
+          ),
+          resumeBreakCount: resumeEditor.querySelectorAll(":scope > p > br").length,
+          jobParagraphs: [...jobEditor.querySelectorAll(":scope > p")].map(
+            (paragraph) => paragraph.textContent,
+          ),
+          jobBreakCount: jobEditor.querySelectorAll(":scope > p > br").length,
+        };
+      })()`,
+    );
+    assert.deepEqual(restoredEditorState.resumeParagraphs, [
+      "Tailored Resume",
+      "First visual line",
+      "Second visual line",
+      "Third visual line",
+      "",
+      "",
+      "Closing visual line",
+    ]);
+    assert.equal(
+      restoredEditorState.resumeBreakCount,
+      2,
+      "the restored resume must retain both authored empty paragraphs",
+    );
+    assert.deepEqual(restoredEditorState.jobParagraphs, [
+      "Authored line oneAuthored line two",
+      "",
+      "",
+      "Closing authored line",
+    ]);
+    assert.equal(
+      restoredEditorState.jobBreakCount,
+      3,
+      "the restored job description must retain its hard break and empty paragraphs",
+    );
+  } finally {
+    await client?.close();
+    await stopProcess(browser);
+    await stopProcess(appProcess);
+    await rm(browserProfile, {
+      recursive: true,
+      force: true,
+      maxRetries: 10,
+      retryDelay: 100,
+    });
+    await rm(downloadDirectory, {
       recursive: true,
       force: true,
       maxRetries: 10,
