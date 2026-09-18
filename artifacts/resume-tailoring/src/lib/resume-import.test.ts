@@ -667,6 +667,33 @@ test("preserves long flattened generated resume order after DOCX re-import", asy
   assert.deepEqual(importedRichLines, expected);
 });
 
+test("preserves long flattened generated resume content after a second DOCX save", async () => {
+  const firstImport = await importExportedResume(
+    "docx",
+    longFlattenedGeneratedResumeContent,
+  );
+  const firstRichText = firstImport.richText ?? firstImport.rawText;
+  const secondExport = createExportFile("resume", "docx", firstRichText);
+  const secondImport = await importResumeFile({
+    name: secondExport.filename,
+    type: secondExport.mimeType,
+    size: secondExport.blob.size,
+    arrayBuffer: () => secondExport.blob.arrayBuffer(),
+  });
+
+  assert.equal(secondImport.format, "docx");
+  assert.deepEqual(
+    secondImport.rawText.split(/\n+/).filter(Boolean),
+    firstImport.rawText.split(/\n+/).filter(Boolean),
+  );
+  assert.deepEqual(
+    richDocumentToPlainText(secondImport.richText ?? secondImport.rawText)
+      .split(/\n+/)
+      .filter(Boolean),
+    richDocumentToPlainText(firstRichText).split(/\n+/).filter(Boolean),
+  );
+});
+
 test("preserves generated line boundaries across a multi-page PDF round trip", async () => {
   const exported = createExportFile(
     "resume",

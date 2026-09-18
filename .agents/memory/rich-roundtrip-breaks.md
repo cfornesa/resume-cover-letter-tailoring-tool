@@ -18,3 +18,13 @@ of exporter wrapping rather than because page joins or imported line boundaries 
 
 **How to apply:** Use blank Markdown lines between generated fixture entries when
 the test is meant to isolate page boundaries, punctuation, or link preservation.
+
+Application DOCX exports prepend the generated document title, so a re-export of
+an imported rich document must avoid treating that already-imported leading
+title as body content.
+
+**Why:** Importing an exported DOCX retains the title as a normal paragraph;
+prepending it again changes the saved document on every subsequent export.
+
+**How to apply:** Repeated DOCX round-trip tests should export the imported rich
+document itself and compare both visible source order and rich-document text.

@@ -703,7 +703,17 @@ function createNumbering(blocks: RichDocumentBlock[]): WordNumbering {
 }
 
 function createDocxBlob(title: string, content: string): Blob {
-  const richBlocks = richDocumentToBlocks(content);
+  const parsedRichBlocks = richDocumentToBlocks(content);
+  const richBlocks =
+    parsedRichBlocks?.[0]?.kind === 'paragraph' &&
+    parsedRichBlocks[0].text.length === 1 &&
+    parsedRichBlocks[0].text[0].text === title &&
+    !parsedRichBlocks[0].text[0].bold &&
+    !parsedRichBlocks[0].text[0].italic &&
+    !parsedRichBlocks[0].text[0].strike &&
+    !parsedRichBlocks[0].text[0].href
+      ? parsedRichBlocks.slice(1)
+      : parsedRichBlocks;
   const links = new Map<string, string>();
   const numbering = richBlocks ? createNumbering(richBlocks) : undefined;
   const paragraphs = richBlocks
