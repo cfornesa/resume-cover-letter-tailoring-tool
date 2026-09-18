@@ -29283,6 +29283,365 @@ test("keeps structured generated resumes through retry and reload", async () => 
   }
 });
 
+test("keeps structured generated cover letters through retry and reload", async () => {
+  const appPort = await getFreePort();
+  const appProcess = spawn(
+    "pnpm",
+    ["--filter", "@workspace/resume-tailoring", "run", "dev"],
+    {
+      env: {
+        ...process.env,
+        BASE_PATH: "/",
+        PORT: String(appPort),
+        NODE_ENV: "test",
+      },
+      detached: true,
+      stdio: "ignore",
+    },
+  );
+  const browserProfile = await mkdtemp(
+    join(tmpdir(), "structured-cover-letter-retry-browser-"),
+  );
+  let browser;
+  let client;
+  let sessionId;
+  const initialStructuredCoverLetter = [
+    "## Initial cover letter impact",
+    "",
+    "**Prepared** a thoughtful application.",
+    "",
+    "- Connected experience to the role",
+    "  - Highlighted customer outcomes",
+    "- Kept the message concise",
+  ].join("\n");
+  const retryStructuredCoverLetter = [
+    "## Retry cover letter impact",
+    "",
+    "**Replaced** the earlier letter.",
+    "",
+    "- Preserved the tailored introduction",
+    "  - Kept the specific achievement",
+    "- Passed ATS checks",
+  ].join("\n");
+  const retryPlainText = [
+    "Retry cover letter impact",
+    "Replaced the earlier letter.",
+    "- Preserved the tailored introduction",
+    "- Kept the specific achievement",
+    "- Passed ATS checks",
+  ].join("\n");
+  const readRichEditorStructure = () =>
+    evaluate(
+      client,
+      sessionId,
+      `(() => {
+        const editor = document.querySelector(
+          '[data-testid="rich-editor-coverLetter"] .ProseMirror',
+        );
+        if (!(editor instanceof HTMLElement)) {
+          throw new Error("The generated cover letter rich editor was not mounted.");
+        }
+        return {
+          headings: [...editor.querySelectorAll("h1, h2, h3")].map(
+            (heading) => heading.textContent ?? "",
+          ),
+          bullets: [...editor.querySelectorAll("ul li")].map(
+            (item) => item.textContent?.replace(/\\s+/g, " ").trim() ?? "",
+          ),
+        };
+      })()`,
+    );
+  const closeRichEditor = async () => {
+    await clickTestId(client, sessionId, "button-close-rich-editor-coverLetter");
+    if (
+      await evaluate(
+        client,
+        sessionId,
+        `Boolean(document.querySelector('[data-testid="rich-editor-close-dialog-coverLetter"]'))`,
+      )
+    ) {
+      await clickTestId(
+        client,
+        sessionId,
+        "button-discard-rich-editor-coverLetter",
+      );
+    }
+    await waitForMissingTestId(client, sessionId, "rich-editor-coverLetter");
+  };
+
+  try {
+    const appUrl = `http://127.0.0.1:${appPort}/`;
+    await waitForHttp(appUrl);
+    ({ browser, client, sessionId } = await launchBrowser(
+      appUrl,
+      browserProfile,
+    ));
+    const sourceRecords = await seedSourceRecords(client, sessionId);
+    await reloadPage(client, sessionId);
+    await waitForTestId(client, sessionId, "select-active-profile");
+    await installProviderMock(client, sessionId);
+    await evaluate(
+      client,
+      sessionId,
+      `import("/src/lib/provider-settings.ts").then(({ providerSettingsStore }) => {
+        providerSettingsStore.save({
+          provider: "openai",
+          apiKey: ${JSON.stringify(TEST_API_KEY)},
+        });
+        return true;
+      })`,
+    );
+    await waitForMissingTestId(client, sessionId, "provider-setup-notice");
+
+    const jobDescription =
+      "Senior frontend engineer building reliable TypeScript and React products.";
+    await setTextarea(
+      client,
+      sessionId,
+      "textarea-job-description",
+      jobDescription,
+    );
+    await clickTestId(client, sessionId, "button-parse-job-description");
+    await waitForTestId(client, sessionId, "parsed-job-description");
+    await waitForTestIdText(
+      client,
+      sessionId,
+      "job-description-feedback",
+      "parsed and saved",
+    );
+    await setProviderMockModes(client, sessionId, {
+      generateContents: [
+        initialStructuredCoverLetter,
+        retryStructuredCoverLetter,
+      ],
+    });
+    await clickTestId(client, sessionId, "button-generate-coverLetter");
+    await waitForTestId(client, sessionId, "textarea-generated-coverLetter");
+    await waitForTestIdText(
+      client,
+      sessionId,
+      "generation-feedback-coverLetter",
+      "saved in this browser",
+    );
+    assert.equal(
+      await readGeneratedValue(client, sessionId, "coverLetter"),
+      [
+        "Initial cover letter impact",
+        "Prepared a thoughtful application.",
+        "- Connected experience to the role",
+        "- Highlighted customer outcomes",
+        "- Kept the message concise",
+      ].join("\n"),
+      "initial generated cover-letter content should be exposed as ATS-safe text",
+    );
+
+    await clickTestId(client, sessionId, "button-open-editor-coverLetter");
+    await waitForTestId(client, sessionId, "rich-editor-coverLetter");
+    const initialEditorStructure = await readRichEditorStructure();
+    assert.deepEqual(initialEditorStructure.headings, [
+      "Initial cover letter impact",
+    ]);
+    assert.ok(
+      initialEditorStructure.bullets.some((item) =>
+        item.includes("Connected experience to the role"),
+      ),
+      "initial rich editor should render the cover-letter bullet list",
+    );
+    assert.ok(
+      initialEditorStructure.bullets.some((item) =>
+        item.includes("Highlighted customer outcomes"),
+      ),
+      "initial rich editor should render the nested cover-letter bullet",
+    );
+    await closeRichEditor();
+
+    const initialGeneration = await evaluate(
+      client,
+      sessionId,
+      `import("/src/lib/indexed-db.ts").then(async ({ createLocalStore }) =>
+        (await createLocalStore().listGenerations()).find(
+          ({ type, profileId }) =>
+            type === "coverLetter" &&
+            profileId === ${JSON.stringify(sourceRecords.profileId)}
+        )
+      )`,
+    );
+    assert.ok(
+      initialGeneration?.id,
+      "the first structured cover-letter generation should save",
+    );
+
+    await clickTestId(client, sessionId, "button-reset-generated-coverLetter");
+    await waitForMissingTestId(
+      client,
+      sessionId,
+      "textarea-generated-coverLetter",
+    );
+    await waitForTestId(client, sessionId, "button-generate-coverLetter");
+    await setProviderMockModes(client, sessionId, { generateMode: "failure" });
+    await clickTestId(client, sessionId, "button-generate-coverLetter");
+    await waitForTestIdText(
+      client,
+      sessionId,
+      "generation-feedback-coverLetter",
+      "This draft could not be generated. Your source inputs are still here to retry.",
+    );
+    assert.equal(
+      await evaluate(
+        client,
+        sessionId,
+        `Boolean(document.querySelector('[data-testid="textarea-generated-coverLetter"]'))`,
+      ),
+      false,
+      "a failed cover-letter replacement should leave the cleared result ready to retry",
+    );
+
+    await setProviderMockModes(client, sessionId, { generateMode: "success" });
+    await waitForTestIdText(
+      client,
+      sessionId,
+      "button-generate-coverLetter",
+      "Retry cover letter",
+    );
+    await clickTestId(client, sessionId, "button-generate-coverLetter");
+    await waitForTestIdText(
+      client,
+      sessionId,
+      "generation-feedback-coverLetter",
+      "saved in this browser",
+    );
+    assert.equal(
+      await readGeneratedValue(client, sessionId, "coverLetter"),
+      retryPlainText,
+      "a successful cover-letter retry should replace the draft with ATS-safe text",
+    );
+
+    const retriedGeneration = await evaluate(
+      client,
+      sessionId,
+      `Promise.all([
+        import("/src/lib/indexed-db.ts"),
+        import("/src/lib/rich-document.ts"),
+      ]).then(async ([{ createLocalStore }, { isRichDocument, richDocumentToPlainText }]) => {
+        const records = (await createLocalStore().listGenerations()).filter(
+          ({ type, profileId }) =>
+            type === "coverLetter" &&
+            profileId === ${JSON.stringify(sourceRecords.profileId)}
+        );
+        const record = records[0];
+        return {
+          count: records.length,
+          id: record?.id,
+          content: record?.content,
+          isRichDocument: record ? isRichDocument(record.content) : false,
+          plainText: record ? richDocumentToPlainText(record.content) : "",
+        };
+      })`,
+    );
+    assert.equal(
+      retriedGeneration.count,
+      1,
+      "cover-letter retry replacement should keep one saved result",
+    );
+    assert.equal(
+      retriedGeneration.id,
+      initialGeneration.id,
+      "cover-letter retry should replace the existing saved result rather than create a duplicate",
+    );
+    assert.equal(retriedGeneration.isRichDocument, true);
+    assert.equal(retriedGeneration.plainText, retryPlainText);
+    assert.match(
+      retriedGeneration.content,
+      /<h2>Retry cover letter impact<\/h2>/,
+    );
+    assert.match(retriedGeneration.content, /<ul>/);
+
+    await clickTestId(client, sessionId, "button-open-editor-coverLetter");
+    await waitForTestId(client, sessionId, "rich-editor-coverLetter");
+    const retriedEditorStructure = await readRichEditorStructure();
+    assert.deepEqual(retriedEditorStructure.headings, [
+      "Retry cover letter impact",
+    ]);
+    assert.ok(
+      retriedEditorStructure.bullets.some((item) =>
+        item.includes("Preserved the tailored introduction"),
+      ),
+      "cover-letter retry should keep the replacement heading's bullet list",
+    );
+    assert.ok(
+      retriedEditorStructure.bullets.some((item) =>
+        item.includes("Kept the specific achievement"),
+      ),
+      "cover-letter retry should keep nested bullet structure",
+    );
+    await closeRichEditor();
+
+    await reloadPage(client, sessionId, {
+      resumeText: "Alex Candidate\nFrontend Engineer\nTypeScript and React",
+      jobDescriptionText: jobDescription,
+    });
+    await waitForTestId(client, sessionId, "textarea-generated-coverLetter");
+    assert.equal(
+      await readGeneratedValue(client, sessionId, "coverLetter"),
+      retryPlainText,
+      "reload should preserve the same ATS-safe cover-letter text",
+    );
+    const reloadedGeneration = await evaluate(
+      client,
+      sessionId,
+      `Promise.all([
+        import("/src/lib/indexed-db.ts"),
+        import("/src/lib/rich-document.ts"),
+      ]).then(async ([{ createLocalStore }, { richDocumentToPlainText }]) => {
+        const record = (await createLocalStore().listGenerations()).find(
+          ({ type, profileId }) =>
+            type === "coverLetter" &&
+            profileId === ${JSON.stringify(sourceRecords.profileId)}
+        );
+        return {
+          content: record?.content,
+          plainText: record ? richDocumentToPlainText(record.content) : "",
+        };
+      })`,
+    );
+    assert.equal(
+      reloadedGeneration.content,
+      retriedGeneration.content,
+      "reload should restore the same normalized cover-letter rich document",
+    );
+    assert.equal(reloadedGeneration.plainText, retryPlainText);
+
+    await clickTestId(client, sessionId, "button-open-editor-coverLetter");
+    await waitForTestId(client, sessionId, "rich-editor-coverLetter");
+    const reloadedEditorStructure = await readRichEditorStructure();
+    assert.deepEqual(reloadedEditorStructure.headings, [
+      "Retry cover letter impact",
+    ]);
+    assert.ok(
+      reloadedEditorStructure.bullets.some((item) =>
+        item.includes("Preserved the tailored introduction"),
+      ),
+      "reload should restore the replacement cover-letter bullet list",
+    );
+    assert.ok(
+      reloadedEditorStructure.bullets.some((item) =>
+        item.includes("Kept the specific achievement"),
+      ),
+      "reload should restore the nested cover-letter bullet structure",
+    );
+  } finally {
+    await client?.close();
+    await stopProcess(browser);
+    await stopProcess(appProcess);
+    await rm(browserProfile, {
+      recursive: true,
+      force: true,
+      maxRetries: 10,
+      retryDelay: 100,
+    });
+  }
+});
+
 test("covers generation, ATS recovery, local association, and reload restoration", async () => {
   const appPort = await getFreePort();
   const appProcess = spawn(
