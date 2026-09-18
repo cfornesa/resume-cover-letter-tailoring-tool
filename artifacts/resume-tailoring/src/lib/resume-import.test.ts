@@ -24,6 +24,7 @@ import {
   longFlattenedGeneratedResumeContent,
   nonParagraphStyleParagraphs,
   nonParagraphStyles,
+  repeatedBlankLinkFreePdf,
   repeatedBlankPdfContent,
   repeatedBlankParagraphContent,
   styledHeadingParagraphs,
@@ -775,6 +776,26 @@ test("distinguishes an authored blank paragraph from a PDF page join", async () 
     ).length,
     2,
   );
+});
+
+test("preserves repeated blank lines in link-free PDF imports", async () => {
+  const imported = await importResumeFile(
+    file(
+      "repeated-blank-lines.pdf",
+      repeatedBlankLinkFreePdf,
+      "application/pdf",
+    ),
+  );
+
+  assert.equal(imported.format, "pdf");
+  assert.equal(imported.richText, undefined);
+  assert.deepEqual(imported.rawText.split("\n").slice(1), [
+    "Before the intentional gaps",
+    "",
+    "Between the intentional gaps",
+    "",
+    "After the intentional gaps",
+  ]);
 });
 
 test("preserves consecutive empty paragraphs after saving and reloading an imported DOCX", async () => {

@@ -419,3 +419,13 @@ export const blankParagraphAtPdfPageBreak = multiPageFragmentedTextPdfFixture([
     links: [{ href: pageBreakLink, rect: [70, 717, 260, 735] }],
   },
 ]);
+
+export const repeatedBlankLinkFreePdf = fragmentedTextPdfFixture(
+  [
+    { text: "Tailored Resume", x: 54, y: 756 },
+    { text: "Before the intentional gaps", x: 54, y: 720 },
+    { text: "Between the intentional gaps", x: 54, y: 692 },
+    { text: "After the intentional gaps", x: 54, y: 664 },
+  ],
+  [],
+);
