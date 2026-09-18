@@ -320,3 +320,7 @@ export const longFlattenedGeneratedResumeContent = serializeRichDocument(
     )
     .replace(/(<\/(?:p|ul)>)(?=\s*<h2>)/g, "$1<p></p>"),
 );
+
+export const repeatedBlankParagraphContent = serializeRichDocument(
+  "<p>Before the intentional gap</p><p></p><p></p><p>After the intentional gap</p>",
+);

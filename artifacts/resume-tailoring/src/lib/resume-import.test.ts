@@ -9,6 +9,7 @@ import {
 import { createExportFile } from "./export";
 import {
   isImportedRichDocument,
+  richDocumentToBlocks,
   normalizeGeneratedContent,
   richDocumentToPlainText,
   serializeRichDocument,
@@ -21,6 +22,7 @@ import {
   longFlattenedGeneratedResumeContent,
   nonParagraphStyleParagraphs,
   nonParagraphStyles,
+  repeatedBlankParagraphContent,
   styledHeadingParagraphs,
   unknownStyleParagraphs,
 } from "./resume-import.fixtures";
@@ -697,6 +699,24 @@ test("preserves long flattened generated resume content after a second DOCX save
       .split("\n"),
     richDocumentToPlainText(firstRichText).split("\n"),
   );
+});
+
+test("preserves consecutive intentional empty paragraphs after a DOCX round trip", async () => {
+  const imported = await importExportedResume(
+    "docx",
+    repeatedBlankParagraphContent,
+  );
+  const paragraphText = richDocumentToBlocks(imported.richText ?? "")?.map(
+    (block) => block.text.map((run) => run.text).join(""),
+  );
+
+  assert.equal(imported.format, "docx");
+  assert.deepEqual(paragraphText?.slice(1), [
+    "Before the intentional gap",
+    "",
+    "",
+    "After the intentional gap",
+  ]);
 });
 
 test("preserves generated line boundaries across a multi-page PDF round trip", async () => {

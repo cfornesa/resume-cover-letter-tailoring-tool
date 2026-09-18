@@ -16,6 +16,7 @@ import {
 import {
   flattenedGeneratedResumeContent,
   longFlattenedGeneratedResumeContent,
+  repeatedBlankParagraphContent,
 } from './resume-import.fixtures';
 
 const nestedListContent = serializeRichDocument(
@@ -578,6 +579,23 @@ test('keeps authored rich hard breaks as line breaks in DOCX downloads', async (
     );
     assert.ok(documentXml.includes('<w:p><w:r><w:t>Next paragraph</w:t>'));
   }
+});
+
+test('keeps consecutive intentional empty paragraphs in DOCX downloads', async () => {
+  const file = createExportFile(
+    'resume',
+    'docx',
+    repeatedBlankParagraphContent,
+  );
+  const text = new TextDecoder().decode(await file.blob.arrayBuffer());
+  const documentXmlStart = text.indexOf('<w:document ');
+  const documentXmlEnd = text.indexOf('</w:document>', documentXmlStart);
+  const documentXml = text.slice(documentXmlStart, documentXmlEnd);
+
+  assert.match(
+    documentXml,
+    /Before the intentional gap<\/w:t><\/w:r><\/w:p><w:p><w:r><w:t><\/w:t><\/w:r><\/w:p><w:p><w:r><w:t><\/w:t><\/w:r><\/w:p><w:p><w:r><w:t>After the intentional gap/,
+  );
 });
 
 test('keeps legacy line-oriented text block structure in every download format', async () => {
