@@ -1,4 +1,7 @@
-import { normalizeGeneratedContent } from "./rich-document";
+import {
+  normalizeGeneratedContent,
+  serializeRichDocument,
+} from "./rich-document";
 
 type FixtureFile = {
   name: string;
@@ -304,7 +307,16 @@ export const longFlattenedGeneratedResume = [
   "Kubernetes Administrator Certificate – 2023",
 ].join("\n");
 
-export const longFlattenedGeneratedResumeContent = normalizeGeneratedContent(
+const normalizedLongFlattenedGeneratedResumeContent = normalizeGeneratedContent(
   longFlattenedGeneratedResume,
   { type: "resume" },
+);
+
+export const longFlattenedGeneratedResumeContent = serializeRichDocument(
+  normalizedLongFlattenedGeneratedResumeContent
+    .replace(
+      /^<!-- draftline-rich-document:v1 -->\s*<!-- draftline-rich-document:provenance=authored -->\s*/,
+      "",
+    )
+    .replace(/(<\/(?:p|ul)>)(?=\s*<h2>)/g, "$1<p></p>"),
 );

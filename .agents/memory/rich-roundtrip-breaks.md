@@ -28,3 +28,15 @@ prepending it again changes the saved document on every subsequent export.
 
 **How to apply:** Repeated DOCX round-trip tests should export the imported rich
 document itself and compare both visible source order and rich-document text.
+
+Generated Markdown section spacing does not create empty DOCX paragraphs; fixtures
+that need to verify authored blank-line preservation must include explicit empty
+rich paragraphs at the intended boundaries.
+
+**Why:** Markdown block separation is structural, so a round-trip assertion that
+only adds blank source lines can still pass while Word empty paragraphs are never
+exercised.
+
+**How to apply:** Add explicit empty paragraphs to long DOCX fixtures and compare
+line arrays without filtering empty entries, while separately checking the
+generated title spacer is not treated as authored content.

@@ -613,12 +613,15 @@ test("preserves long flattened generated resume order after DOCX re-import", asy
   const expected = [
     "Tailored Resume",
     "Jordan Candidate | Austin, Texas | jordan@example.com",
+    "",
     "Professional Summary",
     "Results-driven engineer with a focus on reliable systems and measurable customer outcomes.",
+    "",
     "Technical Skills",
     "- Programming Languages: TypeScript, Python, SQL",
     "- Frameworks: React, Node.js, Express",
     "- Infrastructure: AWS, Docker, Kubernetes",
+    "",
     "Professional Experience",
     "Acme – Austin, Texas (Hybrid)",
     "Senior Engineer | January 2024 – Present",
@@ -638,6 +641,7 @@ test("preserves long flattened generated resume order after DOCX re-import", asy
     "- Replaced manual release steps with a documented deployment pipeline.",
     "- Partnered with support to remove the most common onboarding failures.",
     "- Presented reliability improvements at the annual engineering summit.",
+    "",
     "Projects",
     "Portfolio App | March 2023 – December 2023",
     "- Shipped an accessible product experience for independent creators.",
@@ -646,25 +650,27 @@ test("preserves long flattened generated resume order after DOCX re-import", asy
     "Open Source Toolkit | January 2022 – August 2022",
     "- Maintained a validation toolkit adopted by 30 community projects.",
     "- Reviewed contributions and documented the release process.",
+    "",
     "Education",
     "State University",
     "M.S. in Computer Science | Graduated: May 2023",
     "Westlake College",
     "B.S. in Software Engineering | Graduated: May 2018",
+    "",
     "Certifications",
     "- Cloud Developer Certificate – 2024",
     "- Kubernetes Administrator Certificate – 2023",
   ];
-  const importedLines = imported.rawText.split(/\n+/).filter(Boolean);
+  const importedLines = imported.rawText.split("\n");
   const importedRichLines = richDocumentToPlainText(
     imported.richText ?? imported.rawText,
   )
-    .split(/\n+/)
-    .filter(Boolean);
+    .split("\n");
 
   assert.equal(imported.format, "docx");
   assert.deepEqual(importedLines, expected);
   assert.deepEqual(importedRichLines, expected);
+  assert.notEqual(importedLines[1], "");
 });
 
 test("preserves long flattened generated resume content after a second DOCX save", async () => {
@@ -683,14 +689,13 @@ test("preserves long flattened generated resume content after a second DOCX save
 
   assert.equal(secondImport.format, "docx");
   assert.deepEqual(
-    secondImport.rawText.split(/\n+/).filter(Boolean),
-    firstImport.rawText.split(/\n+/).filter(Boolean),
+    secondImport.rawText.split("\n"),
+    firstImport.rawText.split("\n"),
   );
   assert.deepEqual(
     richDocumentToPlainText(secondImport.richText ?? secondImport.rawText)
-      .split(/\n+/)
-      .filter(Boolean),
-    richDocumentToPlainText(firstRichText).split(/\n+/).filter(Boolean),
+      .split("\n"),
+    richDocumentToPlainText(firstRichText).split("\n"),
   );
 });
 

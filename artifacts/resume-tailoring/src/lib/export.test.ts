@@ -495,6 +495,10 @@ test('keeps long flattened generated resume order in DOCX downloads', async () =
   const documentXml = text.slice(documentXmlStart, documentXmlEnd);
 
   assert.equal((documentXml.match(/<w:numPr>/g) ?? []).length, 22);
+  assert.equal(
+    (documentXml.match(/<w:p><w:r><w:t><\/w:t><\/w:r><\/w:p>/g) ?? []).length,
+    6,
+  );
   assertTextInOrder(documentXml, [
     'Jordan Candidate | Austin, Texas | jordan@example.com',
     'Professional Summary',
