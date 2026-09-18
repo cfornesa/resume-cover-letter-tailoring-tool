@@ -5525,6 +5525,131 @@ test("keeps formatted import confirmations and HTML blank paragraphs in the brow
       "",
       "After the intentional gap",
     ]);
+
+    await clickTestId(client, sessionId, "link-library");
+    await waitForTestId(client, sessionId, "library-tab-resumes");
+    const savedResumeId = await evaluate(
+      client,
+      sessionId,
+      `import("/src/lib/indexed-db.ts").then(async ({ createLocalStore }) => {
+        const resumes = await createLocalStore().listResumes();
+        const resume = resumes.find((candidate) =>
+          candidate.rawText.includes("Before the intentional gap"),
+        );
+        if (!resume) throw new Error("The imported HTML resume was not saved.");
+        return resume.id;
+      })`,
+    );
+    await clickTestId(client, sessionId, "library-tab-resumes");
+    await waitForTestId(client, sessionId, `button-edit-resume-${savedResumeId}`);
+    await clickTestId(
+      client,
+      sessionId,
+      `button-edit-resume-${savedResumeId}`,
+    );
+    await waitForTestId(
+      client,
+      sessionId,
+      `rich-editor-edit-resume-${savedResumeId}`,
+    );
+
+    const libraryEditorState = await evaluate(
+      client,
+      sessionId,
+      `(() => {
+        const editor = document.querySelector(
+          '[data-testid="rich-editor-edit-resume-${savedResumeId}"] .ProseMirror',
+        );
+        if (!(editor instanceof HTMLElement)) {
+          throw new Error("The saved resume editor was not mounted.");
+        }
+        return [...editor.querySelectorAll(":scope > p")].map(
+          (paragraph) => paragraph.textContent,
+        );
+      })()`,
+    );
+    assert.deepEqual(libraryEditorState, [
+      "Before the intentional gap",
+      "",
+      "",
+      "After the intentional gap",
+    ]);
+
+    await evaluate(
+      client,
+      sessionId,
+      `(() => {
+        const editor = document.querySelector(
+          '[data-testid="rich-editor-edit-resume-${savedResumeId}"] .ProseMirror',
+        );
+        if (!(editor instanceof HTMLElement)) {
+          throw new Error("The saved resume editor was not mounted.");
+        }
+        const paragraph = editor.querySelectorAll(":scope > p")[3];
+        if (!paragraph) throw new Error("The final saved resume paragraph was not found.");
+        const range = document.createRange();
+        range.selectNodeContents(paragraph);
+        range.collapse(false);
+        const selection = window.getSelection();
+        selection?.removeAllRanges();
+        selection?.addRange(range);
+        editor.focus();
+        return true;
+      })()`,
+    );
+    await client.send("Input.insertText", { text: "!" }, sessionId);
+    await client.send(
+      "Input.dispatchKeyEvent",
+      { type: "keyDown", key: "Backspace", code: "Backspace", windowsVirtualKeyCode: 8 },
+      sessionId,
+    );
+    await client.send(
+      "Input.dispatchKeyEvent",
+      { type: "keyUp", key: "Backspace", code: "Backspace", windowsVirtualKeyCode: 8 },
+      sessionId,
+    );
+    await clickTestId(
+      client,
+      sessionId,
+      `button-save-resume-${savedResumeId}`,
+    );
+    await waitForMissingTestId(client, sessionId, "library-dialog");
+
+    await reloadBrowserPage(client, sessionId);
+    await waitForTestId(client, sessionId, "library-tab-resumes");
+    await clickTestId(client, sessionId, "library-tab-resumes");
+    await waitForTestId(client, sessionId, `button-edit-resume-${savedResumeId}`);
+    await clickTestId(
+      client,
+      sessionId,
+      `button-edit-resume-${savedResumeId}`,
+    );
+    await waitForTestId(
+      client,
+      sessionId,
+      `rich-editor-edit-resume-${savedResumeId}`,
+    );
+    const libraryReloadedState = await evaluate(
+      client,
+      sessionId,
+      `(() => {
+        const editor = document.querySelector(
+          '[data-testid="rich-editor-edit-resume-${savedResumeId}"] .ProseMirror',
+        );
+        if (!(editor instanceof HTMLElement)) {
+          throw new Error("The reloaded saved resume editor was not mounted.");
+        }
+        return [...editor.querySelectorAll(":scope > p")].map(
+          (paragraph) => paragraph.textContent,
+        );
+      })()`,
+    );
+    assert.deepEqual(libraryReloadedState, [
+      "Before the intentional gap",
+      "",
+      "",
+      "After the intentional gap",
+    ]);
   } finally {
     await client?.close();
     await stopProcess(browser);

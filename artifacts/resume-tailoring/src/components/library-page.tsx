@@ -667,7 +667,7 @@ function ResumeForm({
           content={form.richText || form.rawText}
           label="Resume source"
           testId={resume ? `rich-editor-edit-resume-${resume.id}` : 'rich-editor-new-resume'}
-          legacyImported={resume?.source === 'upload'}
+          legacyImported={form.source === 'upload'}
           onChange={(richText) =>
             setForm((current) => ({
               ...current,
