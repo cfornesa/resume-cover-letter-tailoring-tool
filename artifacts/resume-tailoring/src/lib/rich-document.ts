@@ -210,6 +210,18 @@ function renderSafeHtmlNode(
   if (node.tag === 'br') return '<br>';
 
   if (node.tag === 'p' && options.splitParagraphBreaks) {
+    const placeholderBreaks = node.children.filter(
+      (child) => typeof child !== 'string' && child.tag === 'br',
+    ).length;
+    const hasOnlyPlaceholderContent =
+      placeholderBreaks === 1 &&
+      node.children.every(
+        (child) =>
+          (typeof child === 'string' && !child.trim()) ||
+          (typeof child !== 'string' && child.tag === 'br'),
+      );
+    if (hasOnlyPlaceholderContent) return '<p></p>';
+
     const paragraphs: Array<Array<HtmlNode | string>> = [[]];
     for (const child of node.children) {
       if (typeof child !== 'string' && child.tag === 'br') {

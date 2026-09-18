@@ -5334,7 +5334,7 @@ test("preserves safe PDF links and falls back to text-only PDF imports", async (
   }
 });
 
-test("keeps formatted import confirmation messages in the browser", async () => {
+test("keeps formatted import confirmations and HTML blank paragraphs in the browser", async () => {
   const appPort = await getFreePort();
   const appProcess = spawn(
     "pnpm",
@@ -5409,7 +5409,7 @@ test("keeps formatted import confirmation messages in the browser", async () => 
         }
         const transfer = new DataTransfer();
         transfer.items.add(new File(
-          ["<h1>Formatted resume</h1><p>Frontend engineer</p>"],
+          ["<h1>Formatted resume</h1><p>Before the intentional gap</p><p><br></p><p><br></p><p>After the intentional gap</p>"],
           "formatted-resume.html",
           { type: "text/html" },
         ));
@@ -5424,6 +5424,91 @@ test("keeps formatted import confirmation messages in the browser", async () => 
       "resume-feedback",
       "Formatted HTML imported and saved locally.",
     );
+
+    const importedState = await evaluate(
+      client,
+      sessionId,
+      `(() => {
+        const editor = document.querySelector(
+          '[data-testid="rich-source-editor-resume"] .ProseMirror',
+        );
+        if (!(editor instanceof HTMLElement)) {
+          throw new Error("The rich source editor was not mounted.");
+        }
+        return [...editor.querySelectorAll(":scope > p")].map(
+          (paragraph) => paragraph.textContent,
+        );
+      })()`,
+    );
+    assert.deepEqual(importedState, [
+      "Before the intentional gap",
+      "",
+      "",
+      "After the intentional gap",
+    ]);
+
+    await evaluate(
+      client,
+      sessionId,
+      `(() => {
+        const editor = document.querySelector(
+          '[data-testid="rich-source-editor-resume"] .ProseMirror',
+        );
+        if (!(editor instanceof HTMLElement)) {
+          throw new Error("The rich source editor was not mounted.");
+        }
+        const paragraph = editor.querySelectorAll(":scope > p")[3];
+        if (!paragraph) throw new Error("The final imported paragraph was not found.");
+        const range = document.createRange();
+        range.selectNodeContents(paragraph);
+        range.collapse(false);
+        const selection = window.getSelection();
+        selection?.removeAllRanges();
+        selection?.addRange(range);
+        editor.focus();
+        return true;
+      })()`,
+    );
+    await client.send("Input.insertText", { text: "!" }, sessionId);
+    await client.send(
+      "Input.dispatchKeyEvent",
+      { type: "keyDown", key: "Backspace", code: "Backspace", windowsVirtualKeyCode: 8 },
+      sessionId,
+    );
+    await client.send(
+      "Input.dispatchKeyEvent",
+      { type: "keyUp", key: "Backspace", code: "Backspace", windowsVirtualKeyCode: 8 },
+      sessionId,
+    );
+    await evaluate(
+      client,
+      sessionId,
+      "new Promise((resolve) => setTimeout(resolve, 1200))",
+    );
+    await reloadBrowserPage(client, sessionId);
+    await waitForTestId(client, sessionId, "rich-source-editor-resume");
+
+    const reloadedState = await evaluate(
+      client,
+      sessionId,
+      `(() => {
+        const editor = document.querySelector(
+          '[data-testid="rich-source-editor-resume"] .ProseMirror',
+        );
+        if (!(editor instanceof HTMLElement)) {
+          throw new Error("The reloaded rich source editor was not mounted.");
+        }
+        return [...editor.querySelectorAll(":scope > p")].map(
+          (paragraph) => paragraph.textContent,
+        );
+      })()`,
+    );
+    assert.deepEqual(reloadedState, [
+      "Before the intentional gap",
+      "",
+      "",
+      "After the intentional gap",
+    ]);
   } finally {
     await client?.close();
     await stopProcess(browser);

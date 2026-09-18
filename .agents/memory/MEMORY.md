@@ -47,3 +47,4 @@
 - [Rich fullscreen continuity coverage](rich-fullscreen-continuity.md) — isolate source and generated editor fullscreen checks when rich source hydration can reset generated draft controls.
 - [Generated rich draft normalization](generated-rich-drafts.md) — normalize new provider Markdown at persistence while keeping legacy/source Markdown parsing opt-in.
 - [Markdown ordered-list starts](markdown-list-starts.md) — Markdown-it keeps custom starts at the root but treats non-1 nested markers as text.
+- [HTML empty paragraph placeholders](html-empty-paragraphs.md) — treat a lone `<br>` inside an imported paragraph as one empty paragraph before splitting visual lines.

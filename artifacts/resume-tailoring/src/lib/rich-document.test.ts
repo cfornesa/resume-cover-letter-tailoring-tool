@@ -201,6 +201,17 @@ describe('rich document conversion', () => {
     );
   });
 
+  test('keeps HTML empty paragraph placeholders as single imported paragraphs', () => {
+    const imported = serializeRichDocument(
+      '<p>Before</p><p><br></p><p><br></p><p>After</p>',
+      { provenance: 'imported' },
+    );
+    assert.equal(
+      richDocumentToEditorHtml(imported, { splitParagraphBreaks: true }),
+      '<p>Before</p><p></p><p></p><p>After</p>',
+    );
+  });
+
   test('migrates legacy marked uploads without splitting authored legacy documents by default', () => {
     const legacyImported = `${RICH_DOCUMENT_PREFIX}
 <p>Imported line one<br>Imported line two</p>`;
