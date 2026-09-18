@@ -19,6 +19,7 @@ import {
 import {
   parseGeneratedContent,
   parseStructured,
+  operationInstruction,
   type ProviderTransportOptions,
 } from "./provider-common";
 
@@ -58,13 +59,15 @@ export interface OpenCodeGoAdapterOptions extends OpenCodeGoTransportOptions {
   transport?: OpenCodeGoTransport;
 }
 
-function messages(operation: string, input: unknown): CompatibleMessage[] {
+function messages(
+  operation: string,
+  input: unknown,
+  generationType?: GenerateRequest["type"],
+): CompatibleMessage[] {
   return [
     {
       role: "system",
-      content:
-        `You are the ${operation} operation for a resume tailoring tool. ` +
-        "Return only a JSON object matching the requested schema. Do not include markdown.",
+      content: operationInstruction(operation, generationType),
     },
     { role: "user", content: JSON.stringify(input) },
   ];
@@ -120,7 +123,7 @@ export class OpenCodeGoAdapter implements ProviderAdapter {
         resumeText: request.resumeText,
         parsedJobDescription: request.parsedJD,
         options: request.options,
-      }),
+      }, request.type),
     });
     return parseGeneratedContent("opencode-go", request.type, content);
   }

@@ -7,6 +7,7 @@ import {
   isImportedRichDocument,
   markdownToEditorHtml,
   normalizeGeneratedContent,
+  normalizeGeneratedResumeMarkdown,
   plainTextToEditorHtml,
   richDocumentToEditorHtml,
   richDocumentProvenance,
@@ -49,6 +50,79 @@ describe('rich document conversion', () => {
     );
     assert.match(richDocumentToMarkdown(normalizeGeneratedContent(markdown)), /\*\*Professional Summary\*\*/);
     assert.doesNotMatch(normalizeGeneratedContent(markdown), /draftline-rich-document:v1[\s\S]*\*\*/);
+  });
+
+  test('organizes a clearly flattened generated resume without rewriting its content', () => {
+    const flattened = [
+      'Jordan Candidate | Austin, Texas | jordan@example.com',
+      '',
+      'Professional Summary Results-driven engineer with a focus on reliable systems.',
+      '',
+      'Technical Skills',
+      '',
+      'Programming Languages: TypeScript, Python',
+      '',
+      'Professional ExperienceAcme – Austin, Texas (Hybrid)Senior Engineer | January 2024 – Present',
+      '',
+      'Built resilient services for a high-volume platform.',
+      '',
+      'ProjectsPortfolio App | March 2023 – December 2023',
+      '',
+      'Shipped an accessible product experience.',
+      '',
+      'EducationState UniversityM.S. in Computer Science | Graduated: May 2023',
+      '',
+      'Certifications',
+      '',
+      'Cloud Developer Certificate – 2024',
+    ].join('\n');
+
+    const markdown = normalizeGeneratedResumeMarkdown(flattened);
+    assert.match(markdown, /## Professional Summary\n\nResults-driven engineer/);
+    assert.match(markdown, /## Professional Experience\n\n### Acme – Austin, Texas \(Hybrid\)/);
+    assert.match(markdown, /### Senior Engineer \| January 2024 – Present\n- Built resilient services/);
+    assert.match(markdown, /## Projects\n\n### Portfolio App \| March 2023 – December 2023/);
+    assert.match(markdown, /## Education\n\n### State University\nM\.S\. in Computer Science/);
+    assert.match(markdown, /## Certifications\n\n- Cloud Developer Certificate – 2024/);
+
+    const html = richDocumentToEditorHtml(
+      normalizeGeneratedContent(flattened, { type: 'resume' }),
+    );
+    assert.match(html, /<h2>Professional Experience<\/h2>/);
+    assert.match(html, /<ul>\n<li>Built resilient services/);
+    assert.match(html, /<h2>Education<\/h2>/);
+  });
+
+  test('does not apply resume section inference to cover letters', () => {
+    const coverLetter =
+      'Professional Experience has prepared me for this role.\n\n' +
+      'I would welcome the opportunity to discuss my background.';
+    const normalized = normalizeGeneratedContent(coverLetter, {
+      type: 'coverLetter',
+    });
+    assert.doesNotMatch(normalized, /<h2>Professional Experience<\/h2>/);
+    assert.match(normalized, /Professional Experience has prepared me/);
+  });
+
+  test('preserves already-marked-up resume content', () => {
+    const markdown = [
+      '**Professional Summary**',
+      '',
+      'A focused engineer.',
+      '',
+      '- Built reliable services',
+      '',
+      '**Projects**',
+      '',
+      '- Shipped an accessible product.',
+    ].join('\n');
+
+    assert.equal(
+      richDocumentToEditorHtml(
+        normalizeGeneratedContent(markdown, { type: 'resume' }),
+      ),
+      markdownToEditorHtml(markdown),
+    );
   });
 
   test('stores formatted HTML behind a backwards-compatible marker', () => {

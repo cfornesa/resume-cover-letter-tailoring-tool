@@ -17,6 +17,7 @@ import {
 } from "./index";
 import {
   MAX_PROVIDER_RETRIES,
+  operationInstruction,
   parseGeneratedContent,
   parseStructured,
 } from "./provider-common";
@@ -292,13 +293,12 @@ function extractContent(body: unknown): string {
 function operationMessages(
   operation: string,
   input: string,
+  generationType?: GenerateRequest["type"],
 ): OpenAIMessage[] {
   return [
     {
       role: "system",
-      content:
-        `You are the ${operation} operation for a resume tailoring tool. ` +
-        "Return only a JSON object matching the requested schema. Do not include markdown.",
+      content: operationInstruction(operation, generationType),
     },
     { role: "user", content: input },
   ];
@@ -364,6 +364,7 @@ export class OpenAIAdapter implements ProviderAdapter {
           parsedJobDescription: request.parsedJD,
           options: request.options,
         }),
+        request.type,
       ),
     });
     return parseGeneratedContent("openai", request.type, content);

@@ -1716,7 +1716,9 @@ function Home() {
       if (normalized.type !== type) {
         throw new Error('The provider returned a different draft type.');
       }
-      const normalizedContent = normalizeGeneratedContent(normalized.content);
+      const normalizedContent = normalizeGeneratedContent(normalized.content, {
+        type,
+      });
       const retryReplacement =
         generationRetryReplacementRef.current[type];
       const shouldReplaceRetry =

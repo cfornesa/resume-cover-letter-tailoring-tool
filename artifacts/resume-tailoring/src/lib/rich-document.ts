@@ -439,6 +439,155 @@ export function plainTextToEditorHtml(
     .join('');
 }
 
+const generatedResumeSectionPattern =
+  /Professional Summary|Technical Skills|Professional Experience|Projects|Education|Certifications/g;
+const generatedResumeSections = new Set([
+  'Professional Summary',
+  'Technical Skills',
+  'Professional Experience',
+  'Projects',
+  'Education',
+  'Certifications',
+]);
+
+function nonEmptyResumeLines(value: string): string[] {
+  return value
+    .split(/\n+/)
+    .map((line) => line.trim())
+    .filter(Boolean);
+}
+
+function splitFlattenedResumeLine(
+  line: string,
+  section: string,
+): string[] {
+  let value = line;
+  if (section === 'Professional Experience') {
+    value = value.replace(
+      /(\))(?=[A-Z][A-Za-z][^|]*\|[^|]*$)/g,
+      '$1\n',
+    );
+  }
+  if (section === 'Education') {
+    value = value.replace(
+      /(?<=[A-Za-z])(?=(?:M\.S\.|M\.A\.|B\.S\.|B\.A\.|A\.A\.)\s)/g,
+      '\n',
+    );
+  }
+  return nonEmptyResumeLines(value);
+}
+
+function stripResumeBullet(line: string): string {
+  return line.replace(/^(?:[-*+]|\d+[.)])\s+/, '').trim();
+}
+
+function isResumeEntryHeading(line: string): boolean {
+  return (
+    /\|\s*(?:[A-Z][a-z]+(?:\s+\d{4})?|Present|Currently)/.test(line) ||
+    /\s[–-]\s/.test(line)
+  );
+}
+
+function formatGeneratedResumeSection(
+  section: string,
+  source: string,
+): string {
+  if (section === 'Education') {
+    return nonEmptyResumeLines(source)
+      .map((line) => {
+        const parts = splitFlattenedResumeLine(line, section);
+        if (parts.length > 1) {
+          return `### ${parts[0]}\n${parts.slice(1).join(' ')}`;
+        }
+        const degreeIndex = line.search(
+          /(?:M\.S\.|M\.A\.|B\.S\.|B\.A\.|A\.A\.)\s/,
+        );
+        if (degreeIndex <= 0) return `### ${stripResumeBullet(line)}`;
+        return `### ${line.slice(0, degreeIndex).trim()}\n${line
+          .slice(degreeIndex)
+          .trim()}`;
+      })
+      .join('\n\n');
+  }
+
+  const lines = nonEmptyResumeLines(source).flatMap((line) =>
+    splitFlattenedResumeLine(line, section),
+  );
+  if (!lines.length) return '';
+
+  if (section === 'Professional Summary') {
+    return lines.join('\n\n');
+  }
+  if (section === 'Technical Skills') {
+    return lines
+      .map((line) => {
+        const match = line.match(/^([^:]{2,40}):\s*(.*)$/);
+        if (!match) return `- ${stripResumeBullet(line)}`;
+        return `- **${match[1].trim()}:** ${match[2].trim()}`;
+      })
+      .join('\n');
+  }
+  if (section === 'Certifications') {
+    return lines.map((line) => `- ${stripResumeBullet(line)}`).join('\n');
+  }
+  const entries: string[] = [];
+  let current: string[] = [];
+  const flush = () => {
+    if (current.length) entries.push(current.join('\n'));
+    current = [];
+  };
+  for (const line of lines) {
+    if (isResumeEntryHeading(line)) {
+      flush();
+      current.push(`### ${stripResumeBullet(line)}`);
+    } else {
+      current.push(`- ${stripResumeBullet(line)}`);
+    }
+  }
+  flush();
+  return entries.join('\n\n');
+}
+
+/**
+ * Provider responses occasionally contain a plain-text resume with recognizable
+ * section labels but no Markdown boundaries. Only normalize when at least two
+ * known resume sections are present; arbitrary prose remains untouched.
+ */
+export function normalizeGeneratedResumeMarkdown(value: string): string {
+  const normalized = value.replace(/\r\n?/g, '\n').trim();
+  if (!normalized || /^\s*#{1,6}\s/m.test(normalized)) return normalized;
+
+  const matches = [...normalized.matchAll(generatedResumeSectionPattern)];
+  const distinctSections = new Set(matches.map((match) => match[0]));
+  if (matches.length < 2 || distinctSections.size < 2) return normalized;
+  const hasConcatenatedSection = matches.some((match) => {
+    const next = normalized[(match.index ?? 0) + match[0].length];
+    return Boolean(next && /[A-Z0-9]/.test(next));
+  });
+  const hasExistingMarkdownMarkers =
+    /^\s*(?:[-*+]\s|\d+[.)]\s|\*\*[^*\n]+\*\*)/m.test(normalized);
+  if (!hasConcatenatedSection && hasExistingMarkdownMarkers) return normalized;
+
+  const blocks: string[] = [];
+  const firstMatch = matches[0];
+  const preamble = normalized.slice(0, firstMatch.index ?? 0).trim();
+  if (preamble) blocks.push(preamble);
+
+  matches.forEach((match, index) => {
+    const section = match[0];
+    if (!generatedResumeSections.has(section)) return;
+    const start = (match.index ?? 0) + section.length;
+    const end = matches[index + 1]?.index ?? normalized.length;
+    const content = formatGeneratedResumeSection(
+      section,
+      normalized.slice(start, end),
+    );
+    blocks.push(`## ${section}${content ? `\n\n${content}` : ''}`);
+  });
+
+  return blocks.join('\n\n').trim();
+}
+
 export function markdownToEditorHtml(
   value: string,
   options: { splitParagraphBreaks?: boolean } = {},
@@ -450,11 +599,18 @@ export function markdownToEditorHtml(
   });
 }
 
-export function normalizeGeneratedContent(value: string): string {
+export function normalizeGeneratedContent(
+  value: string,
+  options: { type?: 'resume' | 'coverLetter' } = {},
+): string {
   if (isRichDocument(value)) {
     return sanitizeRichDocument(value) ?? value;
   }
-  return serializeRichDocument(markdownToEditorHtml(value));
+  const markdown =
+    options.type === 'resume'
+      ? normalizeGeneratedResumeMarkdown(value)
+      : value;
+  return serializeRichDocument(markdownToEditorHtml(markdown));
 }
 
 export function richDocumentToEditorHtml(

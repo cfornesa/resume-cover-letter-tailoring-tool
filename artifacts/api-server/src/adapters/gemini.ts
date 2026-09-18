@@ -205,7 +205,7 @@ export class GeminiAdapter implements ProviderAdapter {
         resumeText: request.resumeText,
         parsedJobDescription: request.parsedJD,
         options: request.options,
-      }),
+      }, request.type),
     });
     return parseGeneratedContent("gemini", request.type, content);
   }

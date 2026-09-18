@@ -445,10 +445,45 @@ export function parseGeneratedContent(
   return parsed.data;
 }
 
-export function operationPrompt(operation: string, input: unknown): string {
-  return (
+export function operationInstruction(
+  operation: string,
+  generationType?: GenerationType,
+): string {
+  const prefix =
     `You are the ${operation} operation for a resume tailoring tool. ` +
-    "Return only a JSON object matching the requested schema. Do not include markdown.\n" +
+    "Return only a JSON object matching the requested schema.";
+
+  if (operation !== "tailored content generator") {
+    return `${prefix} Do not include markdown outside JSON string values.`;
+  }
+
+  if (generationType === "resume") {
+    return (
+      `${prefix} The content value must be a clean Markdown resume embedded ` +
+      "inside the JSON string. Use ## headings for major sections and ### " +
+      "headings for each experience, project, or education entry. Put one " +
+      "accomplishment per `-` bullet on its own line, separate every block " +
+      "with a blank line, and keep the contact header readable. Keep the " +
+      "candidate's facts and order; do not invent, delete, or reorder content. " +
+      "Do not use tables, HTML, or a Markdown code fence around the JSON or content."
+    );
+  }
+
+  return (
+    `${prefix} The content value must be a readable cover letter in Markdown ` +
+    "with distinct paragraphs separated by blank lines. Do not use resume " +
+    "section headings, tables, HTML, or a Markdown code fence around the JSON " +
+    "or content."
+  );
+}
+
+export function operationPrompt(
+  operation: string,
+  input: unknown,
+  generationType?: GenerationType,
+): string {
+  return (
+    `${operationInstruction(operation, generationType)}\n` +
     JSON.stringify(input)
   );
 }

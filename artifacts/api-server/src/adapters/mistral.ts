@@ -19,6 +19,7 @@ import {
 import {
   parseGeneratedContent,
   parseStructured,
+  operationInstruction,
   type ProviderTransportOptions,
 } from "./provider-common";
 
@@ -55,13 +56,15 @@ export interface MistralAdapterOptions extends MistralTransportOptions {
   transport?: MistralTransport;
 }
 
-function messages(operation: string, input: unknown): CompatibleMessage[] {
+function messages(
+  operation: string,
+  input: unknown,
+  generationType?: GenerateRequest["type"],
+): CompatibleMessage[] {
   return [
     {
       role: "system",
-      content:
-        `You are the ${operation} operation for a resume tailoring tool. ` +
-        "Return only a JSON object matching the requested schema. Do not include markdown.",
+      content: operationInstruction(operation, generationType),
     },
     { role: "user", content: JSON.stringify(input) },
   ];
@@ -113,7 +116,7 @@ export class MistralAdapter implements ProviderAdapter {
         resumeText: request.resumeText,
         parsedJobDescription: request.parsedJD,
         options: request.options,
-      }),
+      }, request.type),
     });
     return parseGeneratedContent("mistral", request.type, content);
   }

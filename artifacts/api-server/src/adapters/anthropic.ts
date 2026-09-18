@@ -15,6 +15,7 @@ import {
   configuredNumber,
   endpointFor,
   MAX_PROVIDER_RETRIES,
+  operationInstruction,
   parseGeneratedContent,
   parseStructured,
   requestJson,
@@ -150,11 +151,10 @@ export class AnthropicTransport {
 function parseOperation(
   operation: string,
   input: unknown,
+  generationType?: GenerateRequest["type"],
 ): { system: string; messages: AnthropicMessage[] } {
   return {
-    system:
-      `You are the ${operation} operation for a resume tailoring tool. ` +
-      "Return only a JSON object matching the requested schema. Do not include markdown.",
+    system: operationInstruction(operation, generationType),
     messages: [{ role: "user", content: JSON.stringify(input) }],
   };
 }
@@ -213,7 +213,7 @@ export class AnthropicAdapter implements ProviderAdapter {
         resumeText: request.resumeText,
         parsedJobDescription: request.parsedJD,
         options: request.options,
-      }),
+      }, request.type),
     });
     return parseGeneratedContent("anthropic", request.type, content);
   }
