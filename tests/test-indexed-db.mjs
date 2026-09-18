@@ -13,7 +13,10 @@ import {
 } from "../artifacts/resume-tailoring/src/lib/indexed-db.ts";
 import { createExportFile } from "../artifacts/resume-tailoring/src/lib/export.ts";
 import { importResumeFile } from "../artifacts/resume-tailoring/src/lib/resume-import.ts";
-import { docxFixture } from "../artifacts/resume-tailoring/src/lib/resume-import.fixtures.ts";
+import {
+  docxFixture,
+  repeatedBlankLinkFreePdf,
+} from "../artifacts/resume-tailoring/src/lib/resume-import.fixtures.ts";
 import {
   richDocumentToBlocks,
   richDocumentToEditorHtml,
@@ -1080,6 +1083,58 @@ test("preserves blank-line boundaries through workspace reload and DOCX export",
     ).length;
   assert.equal(emptyParagraphs(reloadedDraft?.resumeRichText ?? ""), 2);
   assert.equal(emptyParagraphs(reimported.richText ?? ""), 2);
+});
+
+test("preserves link-free PDF blank-line positions through workspace reload", async () => {
+  const sourceFile = repeatedBlankLinkFreePdf;
+  const imported = await importResumeFile({
+    name: "repeated-blank-lines.pdf",
+    type: "application/pdf",
+    size: sourceFile.byteLength,
+    arrayBuffer: async () => sourceFile.buffer,
+  });
+  const expectedAuthoredLines = [
+    "Before the intentional gaps",
+    "",
+    "Between the intentional gaps",
+    "",
+    "After the intentional gaps",
+  ];
+
+  assert.equal(imported.format, "pdf");
+  assert.equal(imported.richText, undefined);
+  assert.equal(imported.rawText.split("\n")[0], "Tailored Resume");
+  assert.deepEqual(imported.rawText.split("\n").slice(1), expectedAuthoredLines);
+
+  const indexedDB = new FakeIndexedDB();
+  const storeOptions = {
+    indexedDB,
+    databaseName: "link-free-pdf-blank-lines-reload-test",
+    idFactory: () => "record-1",
+  };
+  const store = createLocalStore(storeOptions);
+  const resume = await store.createResume({
+    rawText: imported.rawText,
+    source: imported.source,
+  });
+  await store.saveWorkspaceDraft({
+    resumeId: resume.id,
+    resumeText: imported.rawText,
+  });
+
+  const reopenedStore = createLocalStore(storeOptions);
+  const reloadedResume = await reopenedStore.getResume(resume.id);
+  const reloadedDraft = await reopenedStore.getWorkspaceDraft();
+
+  assert.equal(reloadedResume?.rawText.split("\n")[0], "Tailored Resume");
+  assert.deepEqual(
+    reloadedResume?.rawText.split("\n").slice(1),
+    expectedAuthoredLines,
+  );
+  assert.deepEqual(
+    reloadedDraft?.resumeText.split("\n").slice(1),
+    expectedAuthoredLines,
+  );
 });
 
 test("keeps unfinished drafts local without accepting provider credentials", async () => {
