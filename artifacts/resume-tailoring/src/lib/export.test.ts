@@ -483,6 +483,67 @@ test('keeps flattened generated resume structure in DOCX downloads', async () =>
   ]);
 });
 
+test('keeps long flattened generated resume order in DOCX downloads', async () => {
+  const file = createExportFile(
+    'resume',
+    'docx',
+    longFlattenedGeneratedResumeContent,
+  );
+  const text = new TextDecoder().decode(await file.blob.arrayBuffer());
+  const documentXmlStart = text.indexOf('<w:document ');
+  const documentXmlEnd = text.indexOf('</w:document>', documentXmlStart);
+  const documentXml = text.slice(documentXmlStart, documentXmlEnd);
+
+  assert.equal((documentXml.match(/<w:numPr>/g) ?? []).length, 22);
+  assertTextInOrder(documentXml, [
+    'Jordan Candidate | Austin, Texas | jordan@example.com',
+    'Professional Summary',
+    'Results-driven engineer with a focus on reliable systems and measurable customer outcomes.',
+    'Technical Skills',
+    'Programming Languages:',
+    'TypeScript, Python, SQL',
+    'Frameworks:',
+    'React, Node.js, Express',
+    'Infrastructure:',
+    'AWS, Docker, Kubernetes',
+    'Professional Experience',
+    'Acme – Austin, Texas (Hybrid)',
+    'Senior Engineer | January 2024 – Present',
+    'Built resilient services for a high-volume platform.',
+    'Reduced processing time by 42% through targeted caching.',
+    'Mentored four engineers through their first production launches.',
+    'Improved observability with actionable service-level dashboards.',
+    'Globex – Denver, Colorado (Remote)',
+    'Staff Engineer | March 2021 – December 2023',
+    'Led the migration from a monolith to independently deployable services.',
+    'Established contract tests that prevented breaking API changes.',
+    'Coordinated incident response across three engineering teams.',
+    'Delivered a zero-downtime database migration for customer records.',
+    'Northwind – Chicago, Illinois (Hybrid)',
+    'Software Engineer | June 2018 – February 2021',
+    'Launched a self-service analytics workspace used by 12,000 customers.',
+    'Replaced manual release steps with a documented deployment pipeline.',
+    'Partnered with support to remove the most common onboarding failures.',
+    'Presented reliability improvements at the annual engineering summit.',
+    'Projects',
+    'Portfolio App | March 2023 – December 2023',
+    'Shipped an accessible product experience for independent creators.',
+    'Added offline support so users could continue drafting without a connection.',
+    'Published a reusable component library for future product teams.',
+    'Open Source Toolkit | January 2022 – August 2022',
+    'Maintained a validation toolkit adopted by 30 community projects.',
+    'Reviewed contributions and documented the release process.',
+    'Education',
+    'State University',
+    'M.S. in Computer Science | Graduated: May 2023',
+    'Westlake College',
+    'B.S. in Software Engineering | Graduated: May 2018',
+    'Certifications',
+    'Cloud Developer Certificate – 2024',
+    'Kubernetes Administrator Certificate – 2023',
+  ]);
+});
+
 test('keeps generated Markdown content across multiple PDF pages', async () => {
   const file = createExportFile(
     'resume',
