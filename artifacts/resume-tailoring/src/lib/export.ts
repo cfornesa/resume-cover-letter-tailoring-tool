@@ -1,8 +1,11 @@
 import type { GenerationType } from '@workspace/api-zod';
 import {
+  isImportedRichDocument,
   richDocumentToBlocks,
+  richDocumentToEditorHtml,
   richDocumentToMarkdown,
   richDocumentToPlainText,
+  serializeRichDocument,
   type RichDocumentBlock,
   type RichTextRun,
 } from '@/lib/rich-document';
@@ -101,7 +104,7 @@ export function createExportFile(
     case 'pdf': {
       const mimeType = 'application/pdf';
       return {
-        blob: createPdfBlob(title, content),
+        blob: createPdfBlob(title, prepareRichExportContent(content)),
         filename: `${sanitizeFilename(title)}.pdf`,
         mimeType,
       };
@@ -110,12 +113,21 @@ export function createExportFile(
       const mimeType =
         'application/vnd.openxmlformats-officedocument.wordprocessingml.document';
       return {
-        blob: createDocxBlob(title, content),
+        blob: createDocxBlob(title, prepareRichExportContent(content)),
         filename: `${sanitizeFilename(title)}.docx`,
         mimeType,
       };
     }
   }
+}
+
+function prepareRichExportContent(content: string): string {
+  return isImportedRichDocument(content)
+    ? serializeRichDocument(
+        richDocumentToEditorHtml(content, { splitParagraphBreaks: true }),
+        { provenance: 'imported' },
+      )
+    : content;
 }
 
 export async function downloadBlob(blob: Blob, filename: string): Promise<void> {

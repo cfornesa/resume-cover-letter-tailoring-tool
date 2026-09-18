@@ -434,6 +434,42 @@ test("imports supported HTML with safe rich content and visible text", async () 
   assert.doesNotMatch(imported.richText ?? "", /script|alert/);
 });
 
+test("preserves imported HTML blank paragraphs through PDF and DOCX downloads", async () => {
+  const html = new TextEncoder().encode(
+    '<p>Before the imported gap</p><p><br></p><p><br></p><p>After the imported gap with <a href="https://example.com/after">a link</a></p>',
+  );
+  const imported = await importResumeFile(
+    file("resume.html", html, "text/html"),
+  );
+
+  assert.equal(imported.format, "html");
+  for (const format of ["pdf", "docx"] as const) {
+    const exported = createExportFile(
+      "resume",
+      format,
+      imported.richText ?? imported.rawText,
+    );
+    const reimported = await importResumeFile({
+      name: exported.filename,
+      type: exported.mimeType,
+      size: exported.blob.size,
+      arrayBuffer: () => exported.blob.arrayBuffer(),
+    });
+    const paragraphText = richDocumentToBlocks(
+      reimported.richText ?? "",
+    )?.map((block) => block.text.map((run) => run.text).join(""));
+
+    assert.equal(reimported.format, format);
+    assert.deepEqual(paragraphText, [
+      "Tailored Resume",
+      "Before the imported gap",
+      "",
+      "",
+      "After the imported gap with a link",
+    ]);
+  }
+});
+
 test("imports editable DOCX with supported formatting, lists, and safe links", async () => {
   const source = serializeRichDocument(
     '<h2>Experience</h2><p><strong>Built</strong> <em>reliable</em> products with <a href="https://example.com">measurable results</a>.</p><ul><li>Improved delivery</li></ul><ol><li>Reduced incidents</li></ol>',

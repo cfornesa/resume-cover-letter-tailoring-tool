@@ -47,6 +47,10 @@ const repeatedLinkContent = serializeRichDocument(
 const richHardBreakContent = serializeRichDocument(
   '<p><strong>First line</strong><br><em>Second line</em><br><br><a href="https://example.com/third">Third line</a></p><p>Next paragraph</p>',
 );
+const importedHtmlBlankParagraphContent = serializeRichDocument(
+  '<p>Before the imported gap</p><p><br></p><p><br></p><p>After the imported gap with <a href="https://example.com/after">a link</a></p>',
+  { provenance: 'imported' },
+);
 const generatedMarkdownContent = normalizeGeneratedContent(
   [
     '## Selected impact',
@@ -611,6 +615,32 @@ test('keeps consecutive intentional empty paragraphs in PDF downloads', async ()
     text,
     /F2 16 Tf 1 0 0 1 54\.0 756\.0 Tm \(Tailored Resume\) Tj\nF1 10 Tf 1 0 0 1 54\.0 720\.0 Tm \(Before the intentional gap\) Tj\nF1 10 Tf 1 0 0 1 54\.0 678\.0 Tm \(After the intentional gap with \) Tj/,
   );
+});
+
+test('keeps imported HTML empty paragraphs in PDF and DOCX downloads', async () => {
+  for (const format of ['pdf', 'docx'] as const) {
+    const file = createExportFile(
+      'resume',
+      format,
+      importedHtmlBlankParagraphContent,
+    );
+    const text = new TextDecoder().decode(await file.blob.arrayBuffer());
+
+    if (format === 'docx') {
+      const documentXmlStart = text.indexOf('<w:document ');
+      const documentXmlEnd = text.indexOf('</w:document>', documentXmlStart);
+      const documentXml = text.slice(documentXmlStart, documentXmlEnd);
+      assert.match(
+        documentXml,
+        /Before the imported gap<\/w:t><\/w:r><\/w:p><w:p><w:r><w:t><\/w:t><\/w:r><\/w:p><w:p><w:r><w:t><\/w:t><\/w:r><\/w:p><w:p><w:r><w:t(?: xml:space="preserve")?>After the imported gap/,
+      );
+    } else {
+      assert.match(
+        text,
+        /Before the imported gap\) Tj\nF1 10 Tf 1 0 0 1 54\.0 678\.0 Tm \(After the imported gap with \) Tj/,
+      );
+    }
+  }
 });
 
 test('keeps legacy line-oriented text block structure in every download format', async () => {
