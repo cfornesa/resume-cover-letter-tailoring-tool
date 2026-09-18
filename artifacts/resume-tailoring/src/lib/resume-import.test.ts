@@ -17,6 +17,7 @@ import {
 } from "./rich-document";
 import {
   docxFixture,
+  blankParagraphAtPdfPageBreak,
   fragmentedTextPdfFixture,
   inheritedHeadingStyles,
   flattenedGeneratedResumeContent,
@@ -739,6 +740,39 @@ test("preserves consecutive intentional empty paragraphs after a PDF round trip"
   ]);
   assert.equal(
     paragraphText?.slice(1).filter((text) => text === "").length,
+    2,
+  );
+});
+
+test("distinguishes an authored blank paragraph from a PDF page join", async () => {
+  const imported = await importResumeFile(
+    file(
+      "blank-at-page-break.pdf",
+      blankParagraphAtPdfPageBreak,
+      "application/pdf",
+    ),
+  );
+  const paragraphText = richDocumentToBlocks(imported.richText ?? "")?.map(
+    (block) => block.text.map((run) => run.text).join(""),
+  );
+
+  assert.equal(imported.format, "pdf");
+  assert.deepEqual(paragraphText, [
+    "Before the authored gap",
+    "Page one context",
+    "",
+    "After the authored gap",
+    "",
+    "After the PDF page break",
+  ]);
+  assert.equal(
+    paragraphText?.filter((text) => text === "").length,
+    2,
+  );
+  assert.equal(
+    richDocumentToPlainText(imported.richText ?? "").split("\n").filter(
+      (text) => text === "",
+    ).length,
     2,
   );
 });

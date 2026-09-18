@@ -200,6 +200,76 @@ export function fragmentedTextPdfFixture(
   return new TextEncoder().encode(pdf);
 }
 
+export type TextPdfPage = {
+  fragments: TextPdfFragment[];
+  links: TextPdfLink[];
+};
+
+export function multiPageFragmentedTextPdfFixture(
+  pages: TextPdfPage[],
+): Uint8Array {
+  const encoder = new TextEncoder();
+  const streams = pages.map(({ fragments }) => {
+    return [
+      "BT",
+      "/F1 12 Tf",
+      ...fragments.map(
+        ({ text, x, y }) =>
+          `1 0 0 1 ${x} ${y} Tm (${escapePdfString(text)}) Tj`,
+      ),
+      "ET",
+    ].join("\n");
+  });
+  const pageObjectStart = 4;
+  const annotationObjectStart = pageObjectStart + pages.length * 2;
+  const pageRefs = pages.map(
+    (_, index) => `${pageObjectStart + index * 2} 0 R`,
+  );
+  const objects = [
+    "<< /Type /Catalog /Pages 2 0 R >>",
+    `<< /Type /Pages /Kids [${pageRefs.join(" ")}] /Count ${pages.length} >>`,
+    "<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>",
+    ...pages.flatMap((page, index) => {
+      const annotationRefs = page.links.map(
+        (_, linkIndex) =>
+          `${annotationObjectStart + pages
+            .slice(0, index)
+            .reduce((count, previous) => count + previous.links.length, 0) + linkIndex} 0 R`,
+      );
+      const annotations = annotationRefs.length
+        ? ` /Annots [${annotationRefs.join(" ")}]`
+        : "";
+      return [
+        `<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Resources << /Font << /F1 3 0 R >> >> /Contents ${pageObjectStart + index * 2 + 1} 0 R${annotations} >>`,
+        `<< /Length ${encoder.encode(streams[index]).length} >>\nstream\n${streams[index]}\nendstream`,
+      ];
+    }),
+    ...pages.flatMap((page) =>
+      page.links.map(
+        ({ href, rect, quadPoints }) =>
+          `<< /Type /Annot /Subtype /Link /Rect [${rect.join(" ")}]${
+            quadPoints ? ` /QuadPoints [${quadPoints.join(" ")}]` : ""
+          } /A << /S /URI /URI (${escapePdfString(href)}) >> >>`,
+      ),
+    ),
+  ];
+  let pdf = "%PDF-1.4\n";
+  const offsets = [0];
+  for (let index = 0; index < objects.length; index += 1) {
+    offsets.push(pdf.length);
+    pdf += `${index + 1} 0 obj\n${objects[index]}\nendobj\n`;
+  }
+  const xrefOffset = pdf.length;
+  pdf += `xref\n0 ${objects.length + 1}\n0000000000 65535 f \n`;
+  for (const offset of offsets.slice(1)) {
+    pdf += `${String(offset).padStart(10, "0")} 00000 n \n`;
+  }
+  pdf += `trailer\n<< /Size ${
+    objects.length + 1
+  } /Root 1 0 R >>\nstartxref\n${xrefOffset}\n%%EOF`;
+  return encoder.encode(pdf);
+}
+
 export const styledHeadingParagraphs = [
   '<w:p><w:pPr><w:pStyle w:val="ResumeSection"/></w:pPr><w:r><w:t>Experience</w:t></w:r></w:p>',
   '<w:p><w:pPr><w:pStyle w:val="ResumeSubsection"/></w:pPr><w:r><w:t>Selected work</w:t></w:r></w:p>',
@@ -328,3 +398,24 @@ export const repeatedBlankParagraphContent = serializeRichDocument(
 export const repeatedBlankPdfContent = serializeRichDocument(
   '<p>Before the intentional gap</p><p></p><p></p><p>After the intentional gap with <a href="https://example.com/gap">a link</a></p>',
 );
+
+const pageBreakLink = "https://example.com/page-break";
+
+export const blankParagraphAtPdfPageBreak = multiPageFragmentedTextPdfFixture([
+  {
+    fragments: [
+      { text: "Before the authored gap", x: 72, y: 720 },
+      { text: "Page one context", x: 72, y: 706 },
+      { text: "After the authored gap", x: 72, y: 678 },
+    ],
+    links: [
+      { href: pageBreakLink, rect: [70, 717, 240, 735] },
+      { href: pageBreakLink, rect: [70, 703, 220, 721] },
+      { href: pageBreakLink, rect: [70, 675, 240, 693] },
+    ],
+  },
+  {
+    fragments: [{ text: "After the PDF page break", x: 72, y: 720 }],
+    links: [{ href: pageBreakLink, rect: [70, 717, 260, 735] }],
+  },
+]);
