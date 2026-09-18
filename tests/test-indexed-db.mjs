@@ -11,6 +11,13 @@ import {
   GenerationSourceMissingError,
   WorkspaceBackupValidationError,
 } from "../artifacts/resume-tailoring/src/lib/indexed-db.ts";
+import { createExportFile } from "../artifacts/resume-tailoring/src/lib/export.ts";
+import { importResumeFile } from "../artifacts/resume-tailoring/src/lib/resume-import.ts";
+import { docxFixture } from "../artifacts/resume-tailoring/src/lib/resume-import.fixtures.ts";
+import {
+  richDocumentToBlocks,
+  richDocumentToEditorHtml,
+} from "../artifacts/resume-tailoring/src/lib/rich-document.ts";
 import { ResumePasteInputSchema } from "../lib/api-zod/src/domain.ts";
 
 function clone(value) {
@@ -997,6 +1004,82 @@ test("restores data through a new store instance and cascades parent deletes", a
     await reopenedStore.getGeneration(secondGeneration.id),
     undefined,
   );
+});
+
+test("preserves blank-line boundaries through workspace reload and DOCX export", async () => {
+  const sourceFile = docxFixture(
+    [
+      "<w:p><w:r><w:t>First authored section</w:t></w:r></w:p>",
+      "<w:p/>",
+      "<w:p><w:r><w:t></w:t></w:r></w:p>",
+      "<w:p><w:r><w:t>Second authored section</w:t></w:r></w:p>",
+    ].join(""),
+  );
+  const imported = await importResumeFile({
+    name: "blank-line-resume.docx",
+    type: "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+    size: sourceFile.byteLength,
+    arrayBuffer: async () => sourceFile.buffer,
+  });
+  const importedRichText = imported.richText;
+  assert.ok(importedRichText);
+
+  const importedEditorHtml = richDocumentToEditorHtml(importedRichText, {
+    splitParagraphBreaks: true,
+  });
+  assert.equal(
+    importedEditorHtml,
+    "<p>First authored section</p><p></p><p></p><p>Second authored section</p>",
+  );
+
+  const indexedDB = new FakeIndexedDB();
+  let nextId = 0;
+  const storeOptions = {
+    indexedDB,
+    databaseName: "blank-line-reload-test",
+    idFactory: () => `record-${++nextId}`,
+  };
+  const store = createLocalStore(storeOptions);
+  const resume = await store.createResume({
+    rawText: imported.rawText,
+    richText: importedRichText,
+    source: imported.source,
+  });
+  await store.saveWorkspaceDraft({
+    resumeId: resume.id,
+    resumeText: imported.rawText,
+    resumeRichText: importedRichText,
+  });
+
+  const reopenedStore = createLocalStore(storeOptions);
+  const reloadedResume = await reopenedStore.getResume(resume.id);
+  const reloadedDraft = await reopenedStore.getWorkspaceDraft();
+  assert.equal(reloadedResume?.richText, importedRichText);
+  assert.equal(reloadedDraft?.resumeRichText, importedRichText);
+  assert.equal(
+    richDocumentToEditorHtml(reloadedDraft?.resumeRichText ?? "", {
+      splitParagraphBreaks: true,
+    }),
+    importedEditorHtml,
+  );
+
+  const exported = createExportFile(
+    "resume",
+    "docx",
+    reloadedDraft?.resumeRichText ?? "",
+  );
+  const reimported = await importResumeFile({
+    name: exported.filename,
+    type: exported.mimeType,
+    size: exported.blob.size,
+    arrayBuffer: () => exported.blob.arrayBuffer(),
+  });
+  const emptyParagraphs = (content) =>
+    (richDocumentToBlocks(content) ?? []).filter(
+      (block) => block.kind === "paragraph" && block.text.length === 0,
+    ).length;
+  assert.equal(emptyParagraphs(reloadedDraft?.resumeRichText ?? ""), 2);
+  assert.equal(emptyParagraphs(reimported.richText ?? ""), 2);
 });
 
 test("keeps unfinished drafts local without accepting provider credentials", async () => {
