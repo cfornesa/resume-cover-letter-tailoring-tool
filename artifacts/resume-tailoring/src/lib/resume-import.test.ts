@@ -17,6 +17,7 @@ import {
   docxFixture,
   fragmentedTextPdfFixture,
   inheritedHeadingStyles,
+  flattenedGeneratedResumeContent,
   nonParagraphStyleParagraphs,
   nonParagraphStyles,
   styledHeadingParagraphs,
@@ -498,6 +499,46 @@ test("preserves generated Markdown formatting and list levels through PDF and DO
   assert.match(pdf.rawText, /Coordinated release/);
   assert.match(pdf.rawText, /Mentored team/);
   assert.doesNotMatch(pdf.richText ?? "", /(?:\*\*|\*reliable\*|\[[^\]]+\]\()/);
+});
+
+test("preserves flattened generated resume structure through PDF and DOCX round trips", async () => {
+  for (const format of ["pdf", "docx"] as const) {
+    const bullet = format === "pdf" ? "•" : "-";
+    const expected = [
+      "Tailored Resume",
+      "Jordan Candidate | Austin, Texas | jordan@example.com",
+      "Professional Summary",
+      "Results-driven engineer with a focus on reliable systems.",
+      "Technical Skills",
+      `${bullet} Programming Languages: TypeScript, Python`,
+      "Professional Experience",
+      "Acme – Austin, Texas (Hybrid)",
+      "Senior Engineer | January 2024 – Present",
+      `${bullet} Built resilient services for a high-volume platform.`,
+      "Projects",
+      "Portfolio App | March 2023 – December 2023",
+      `${bullet} Shipped an accessible product experience.`,
+      "Education",
+      "State University",
+      "M.S. in Computer Science | Graduated: May 2023",
+      "Certifications",
+      `${bullet} Cloud Developer Certificate – 2024`,
+    ];
+    const imported = await importExportedResume(
+      format,
+      flattenedGeneratedResumeContent,
+    );
+    const visibleLines = imported.rawText.split(/\n+/).filter(Boolean);
+
+    assert.equal(imported.format, format);
+    assert.deepEqual(visibleLines, expected);
+    assert.deepEqual(
+      richDocumentToPlainText(imported.richText ?? imported.rawText)
+        .split(/\n+/)
+        .filter(Boolean),
+      expected,
+    );
+  }
 });
 
 test("preserves generated line boundaries across a multi-page PDF round trip", async () => {

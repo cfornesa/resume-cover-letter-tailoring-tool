@@ -1,3 +1,5 @@
+import { normalizeGeneratedContent } from "./rich-document";
+
 type FixtureFile = {
   name: string;
   data: string;
@@ -219,3 +221,32 @@ export const nonParagraphStyles = [
   '<w:style w:type="table" w:styleId="ResumeTable"><w:basedOn w:val="Heading2"/></w:style>',
   '<w:style w:type="numbering" w:styleId="ResumeNumbering"><w:basedOn w:val="Heading2"/></w:style>',
 ].join("");
+
+export const flattenedGeneratedResume = [
+  "Jordan Candidate | Austin, Texas | jordan@example.com",
+  "",
+  "Professional Summary Results-driven engineer with a focus on reliable systems.",
+  "",
+  "Technical Skills",
+  "",
+  "Programming Languages: TypeScript, Python",
+  "",
+  "Professional ExperienceAcme – Austin, Texas (Hybrid)Senior Engineer | January 2024 – Present",
+  "",
+  "Built resilient services for a high-volume platform.",
+  "",
+  "ProjectsPortfolio App | March 2023 – December 2023",
+  "",
+  "Shipped an accessible product experience.",
+  "",
+  "EducationState UniversityM.S. in Computer Science | Graduated: May 2023",
+  "",
+  "Certifications",
+  "",
+  "Cloud Developer Certificate – 2024",
+].join("\n");
+
+export const flattenedGeneratedResumeContent = normalizeGeneratedContent(
+  flattenedGeneratedResume,
+  { type: "resume" },
+);

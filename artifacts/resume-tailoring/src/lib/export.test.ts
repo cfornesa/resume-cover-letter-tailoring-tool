@@ -13,6 +13,7 @@ import {
   normalizeGeneratedContent,
   serializeRichDocument,
 } from './rich-document';
+import { flattenedGeneratedResumeContent } from './resume-import.fixtures';
 
 const nestedListContent = serializeRichDocument(
   '<ul><li>Primary bullet<ul><li>Nested bullet</li></ul></li></ul><ol><li>Primary number<ol><li>Nested number</li></ol></li></ol>',
@@ -74,35 +75,6 @@ const multiPageGeneratedMarkdownContent = normalizeGeneratedContent(
     '',
     '[case study](https://example.com/case-study)',
   ].join('\n'),
-);
-
-const flattenedGeneratedResume = [
-  'Jordan Candidate | Austin, Texas | jordan@example.com',
-  '',
-  'Professional Summary Results-driven engineer with a focus on reliable systems.',
-  '',
-  'Technical Skills',
-  '',
-  'Programming Languages: TypeScript, Python',
-  '',
-  'Professional ExperienceAcme – Austin, Texas (Hybrid)Senior Engineer | January 2024 – Present',
-  '',
-  'Built resilient services for a high-volume platform.',
-  '',
-  'ProjectsPortfolio App | March 2023 – December 2023',
-  '',
-  'Shipped an accessible product experience.',
-  '',
-  'EducationState UniversityM.S. in Computer Science | Graduated: May 2023',
-  '',
-  'Certifications',
-  '',
-  'Cloud Developer Certificate – 2024',
-].join('\n');
-
-const flattenedGeneratedResumeContent = normalizeGeneratedContent(
-  flattenedGeneratedResume,
-  { type: 'resume' },
 );
 
 function assertTextInOrder(text: string, expected: string[]): void {
