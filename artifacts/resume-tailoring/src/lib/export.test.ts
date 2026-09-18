@@ -13,7 +13,10 @@ import {
   normalizeGeneratedContent,
   serializeRichDocument,
 } from './rich-document';
-import { flattenedGeneratedResumeContent } from './resume-import.fixtures';
+import {
+  flattenedGeneratedResumeContent,
+  longFlattenedGeneratedResumeContent,
+} from './resume-import.fixtures';
 
 const nestedListContent = serializeRichDocument(
   '<ul><li>Primary bullet<ul><li>Nested bullet</li></ul></li></ul><ol><li>Primary number<ol><li>Nested number</li></ol></li></ol>',
@@ -388,6 +391,48 @@ test('keeps flattened generated resume structure in PDF downloads', async () => 
     'M.S. in Computer Science',
     'Certifications',
     'Cloud Developer Certificate ',
+  ]);
+});
+
+test('keeps long flattened generated resume order across PDF pages', async () => {
+  const file = createExportFile(
+    'resume',
+    'pdf',
+    longFlattenedGeneratedResumeContent,
+  );
+  const text = new TextDecoder().decode(await file.blob.arrayBuffer());
+
+  assert.ok((text.match(/\/Type \/Page\b/g) ?? []).length >= 2);
+  assert.ok((text.match(/\(\\225 /g) ?? []).length >= 20);
+  assertTextInOrder(text, [
+    'Jordan Candidate | Austin, Texas | jordan@example.com',
+    'Professional Summary',
+    'Results-driven engineer with a focus on reliable systems',
+    'Technical Skills',
+    'Programming Languages:',
+    'Professional Experience',
+    'Acme ',
+    'Senior Engineer | January 2024 ',
+    'Built resilient services',
+    'Globex ',
+    'Staff Engineer | March 2021 ',
+    'Led the migration from a monolith',
+    'Northwind ',
+    'Software Engineer | June 2018 ',
+    'Launched a self-service analytics workspace',
+    'Projects',
+    'Portfolio App | March 2023 ',
+    'Shipped an accessible product experience',
+    'Open Source Toolkit | January 2022 ',
+    'Maintained a validation toolkit',
+    'Education',
+    'State University',
+    'M.S. in Computer Science | Graduated: May 2023',
+    'Westlake College',
+    'B.S. in Software Engineering | Graduated: May 2018',
+    'Certifications',
+    'Cloud Developer Certificate ',
+    'Kubernetes Administrator Certificate ',
   ]);
 });
 
