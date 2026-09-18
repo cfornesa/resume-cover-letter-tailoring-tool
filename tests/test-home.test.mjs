@@ -28943,6 +28943,346 @@ test("downloads generated Markdown styling through PDF and DOCX in the browser",
   }
 });
 
+test("keeps structured generated resumes through retry and reload", async () => {
+  const appPort = await getFreePort();
+  const appProcess = spawn(
+    "pnpm",
+    ["--filter", "@workspace/resume-tailoring", "run", "dev"],
+    {
+      env: {
+        ...process.env,
+        BASE_PATH: "/",
+        PORT: String(appPort),
+        NODE_ENV: "test",
+      },
+      detached: true,
+      stdio: "ignore",
+    },
+  );
+  const browserProfile = await mkdtemp(
+    join(tmpdir(), "structured-generation-retry-browser-"),
+  );
+  let browser;
+  let client;
+  let sessionId;
+
+  const initialStructuredResume = [
+    "## Initial resume impact",
+    "",
+    "**Built** reliable systems.",
+    "",
+    "- Improved delivery",
+    "  - Reduced cycle time",
+    "- Automated quality checks",
+  ].join("\n");
+  const retryStructuredResume = [
+    "## Retry resume impact",
+    "",
+    "**Replaced** the earlier draft.",
+    "",
+    "- Preserved heading structure",
+    "  - Kept the nested bullet",
+    "- Passed ATS checks",
+  ].join("\n");
+  const retryPlainText = [
+    "Retry resume impact",
+    "Replaced the earlier draft.",
+    "- Preserved heading structure",
+    "- Kept the nested bullet",
+    "- Passed ATS checks",
+  ].join("\n");
+  const readRichEditorStructure = () =>
+    evaluate(
+      client,
+      sessionId,
+      `(() => {
+        const editor = document.querySelector(
+          '[data-testid="rich-editor-resume"] .ProseMirror',
+        );
+        if (!(editor instanceof HTMLElement)) {
+          throw new Error("The generated resume rich editor was not mounted.");
+        }
+        return {
+          headings: [...editor.querySelectorAll("h1, h2, h3")].map(
+            (heading) => heading.textContent ?? "",
+          ),
+          bullets: [...editor.querySelectorAll("ul li")].map(
+            (item) => item.textContent?.replace(/\\s+/g, " ").trim() ?? "",
+          ),
+        };
+      })()`,
+    );
+  const closeRichEditor = async () => {
+    await clickTestId(client, sessionId, "button-close-rich-editor-resume");
+    if (
+      await evaluate(
+        client,
+        sessionId,
+        `Boolean(document.querySelector('[data-testid="rich-editor-close-dialog-resume"]'))`,
+      )
+    ) {
+      await clickTestId(client, sessionId, "button-discard-rich-editor-resume");
+    }
+    await waitForMissingTestId(client, sessionId, "rich-editor-resume");
+  };
+
+  try {
+    const appUrl = `http://127.0.0.1:${appPort}/`;
+    await waitForHttp(appUrl);
+    ({ browser, client, sessionId } = await launchBrowser(
+      appUrl,
+      browserProfile,
+    ));
+
+    const sourceRecords = await seedSourceRecords(client, sessionId);
+    await reloadPage(client, sessionId);
+    await waitForTestId(client, sessionId, "select-active-profile");
+    await installProviderMock(client, sessionId);
+
+    await evaluate(
+      client,
+      sessionId,
+      `import("/src/lib/provider-settings.ts").then(({ providerSettingsStore }) => {
+        providerSettingsStore.save({
+          provider: "openai",
+          apiKey: ${JSON.stringify(TEST_API_KEY)},
+        });
+        return true;
+      })`,
+    );
+    await waitForMissingTestId(client, sessionId, "provider-setup-notice");
+
+    const jobDescription =
+      "Senior frontend engineer building reliable TypeScript and React products.";
+    await setTextarea(
+      client,
+      sessionId,
+      "textarea-job-description",
+      jobDescription,
+    );
+    await clickTestId(client, sessionId, "button-parse-job-description");
+    await waitForTestId(client, sessionId, "parsed-job-description");
+    await waitForTestIdText(
+      client,
+      sessionId,
+      "job-description-feedback",
+      "parsed and saved",
+    );
+
+    await setProviderMockModes(client, sessionId, {
+      generateContents: [initialStructuredResume, retryStructuredResume],
+    });
+    await clickTestId(client, sessionId, "button-generate-resume");
+    await waitForTestId(client, sessionId, "textarea-generated-resume");
+    await waitForTestIdText(
+      client,
+      sessionId,
+      "generation-feedback-resume",
+      "saved in this browser",
+    );
+
+    assert.equal(
+      await readGeneratedValue(client, sessionId, "resume"),
+      [
+        "Initial resume impact",
+        "Built reliable systems.",
+        "- Improved delivery",
+        "- Reduced cycle time",
+        "- Automated quality checks",
+      ].join("\n"),
+      "initial generated content should be exposed as ATS-safe text",
+    );
+    await clickTestId(client, sessionId, "button-open-editor-resume");
+    await waitForTestId(client, sessionId, "rich-editor-resume");
+    const initialEditorStructure = await readRichEditorStructure();
+    assert.deepEqual(initialEditorStructure.headings, ["Initial resume impact"]);
+    assert.ok(
+      initialEditorStructure.bullets.some((item) =>
+        item.includes("Improved delivery"),
+      ),
+      "initial rich editor should render the bullet list",
+    );
+    assert.ok(
+      initialEditorStructure.bullets.some((item) =>
+        item.includes("Reduced cycle time"),
+      ),
+      "initial rich editor should render the nested bullet",
+    );
+    await closeRichEditor();
+
+    const initialGeneration = await evaluate(
+      client,
+      sessionId,
+      `import("/src/lib/indexed-db.ts").then(async ({ createLocalStore }) =>
+        (await createLocalStore().listGenerations()).find(
+          ({ type, profileId }) =>
+            type === "resume" &&
+            profileId === ${JSON.stringify(sourceRecords.profileId)}
+        )
+      )`,
+    );
+    assert.ok(initialGeneration?.id, "the first structured generation should save");
+
+    await clickTestId(client, sessionId, "button-reset-generated-resume");
+    await waitForMissingTestId(client, sessionId, "textarea-generated-resume");
+    await waitForTestId(client, sessionId, "button-generate-resume");
+    await setProviderMockModes(client, sessionId, { generateMode: "failure" });
+    await clickTestId(client, sessionId, "button-generate-resume");
+    await waitForTestIdText(
+      client,
+      sessionId,
+      "generation-feedback-resume",
+      "This draft could not be generated. Your source inputs are still here to retry.",
+    );
+    assert.equal(
+      await evaluate(
+        client,
+        sessionId,
+        `Boolean(document.querySelector('[data-testid="textarea-generated-resume"]'))`,
+      ),
+      false,
+      "a failed replacement should leave the cleared result ready to retry",
+    );
+
+    await setProviderMockModes(client, sessionId, { generateMode: "success" });
+    await waitForTestIdText(
+      client,
+      sessionId,
+      "button-generate-resume",
+      "Retry resume",
+    );
+    await clickTestId(client, sessionId, "button-generate-resume");
+    await waitForTestIdText(
+      client,
+      sessionId,
+      "generation-feedback-resume",
+      "saved in this browser",
+    );
+    assert.equal(
+      await readGeneratedValue(client, sessionId, "resume"),
+      retryPlainText,
+      "a successful retry should replace the draft with ATS-safe text",
+    );
+
+    const retriedGeneration = await evaluate(
+      client,
+      sessionId,
+      `Promise.all([
+        import("/src/lib/indexed-db.ts"),
+        import("/src/lib/rich-document.ts"),
+      ]).then(async ([{ createLocalStore }, { isRichDocument, richDocumentToPlainText }]) => {
+        const records = (await createLocalStore().listGenerations()).filter(
+          ({ type, profileId }) =>
+            type === "resume" &&
+            profileId === ${JSON.stringify(sourceRecords.profileId)}
+        );
+        const record = records[0];
+        return {
+          count: records.length,
+          id: record?.id,
+          content: record?.content,
+          isRichDocument: record ? isRichDocument(record.content) : false,
+          plainText: record ? richDocumentToPlainText(record.content) : "",
+        };
+      })`,
+    );
+    assert.equal(
+      retriedGeneration.count,
+      1,
+      "retry replacement should keep one saved resume result",
+    );
+    assert.equal(
+      retriedGeneration.id,
+      initialGeneration.id,
+      "retry should replace the existing saved result rather than create a duplicate",
+    );
+    assert.equal(retriedGeneration.isRichDocument, true);
+    assert.equal(retriedGeneration.plainText, retryPlainText);
+    assert.match(retriedGeneration.content, /<h2>Retry resume impact<\/h2>/);
+    assert.match(retriedGeneration.content, /<ul>/);
+
+    await clickTestId(client, sessionId, "button-open-editor-resume");
+    await waitForTestId(client, sessionId, "rich-editor-resume");
+    const retriedEditorStructure = await readRichEditorStructure();
+    assert.deepEqual(retriedEditorStructure.headings, ["Retry resume impact"]);
+    assert.ok(
+      retriedEditorStructure.bullets.some((item) =>
+        item.includes("Preserved heading structure"),
+      ),
+      "retry should keep the replacement heading's bullet list",
+    );
+    assert.ok(
+      retriedEditorStructure.bullets.some((item) =>
+        item.includes("Kept the nested bullet"),
+      ),
+      "retry should keep nested bullet structure",
+    );
+    await closeRichEditor();
+
+    await reloadPage(client, sessionId, {
+      resumeText: "Alex Candidate\nFrontend Engineer\nTypeScript and React",
+      jobDescriptionText: jobDescription,
+    });
+    await waitForTestId(client, sessionId, "textarea-generated-resume");
+    assert.equal(
+      await readGeneratedValue(client, sessionId, "resume"),
+      retryPlainText,
+      "reload should preserve the same ATS-safe generated text",
+    );
+    const reloadedGeneration = await evaluate(
+      client,
+      sessionId,
+      `Promise.all([
+        import("/src/lib/indexed-db.ts"),
+        import("/src/lib/rich-document.ts"),
+      ]).then(async ([{ createLocalStore }, { richDocumentToPlainText }]) => {
+        const record = (await createLocalStore().listGenerations()).find(
+          ({ type, profileId }) =>
+            type === "resume" &&
+            profileId === ${JSON.stringify(sourceRecords.profileId)}
+        );
+        return {
+          content: record?.content,
+          plainText: record ? richDocumentToPlainText(record.content) : "",
+        };
+      })`,
+    );
+    assert.equal(
+      reloadedGeneration.content,
+      retriedGeneration.content,
+      "reload should restore the same normalized rich document",
+    );
+    assert.equal(reloadedGeneration.plainText, retryPlainText);
+
+    await clickTestId(client, sessionId, "button-open-editor-resume");
+    await waitForTestId(client, sessionId, "rich-editor-resume");
+    const reloadedEditorStructure = await readRichEditorStructure();
+    assert.deepEqual(reloadedEditorStructure.headings, ["Retry resume impact"]);
+    assert.ok(
+      reloadedEditorStructure.bullets.some((item) =>
+        item.includes("Preserved heading structure"),
+      ),
+      "reload should restore the replacement bullet list",
+    );
+    assert.ok(
+      reloadedEditorStructure.bullets.some((item) =>
+        item.includes("Kept the nested bullet"),
+      ),
+      "reload should restore the nested bullet structure",
+    );
+  } finally {
+    await client?.close();
+    await stopProcess(browser);
+    await stopProcess(appProcess);
+    await rm(browserProfile, {
+      recursive: true,
+      force: true,
+      maxRetries: 10,
+      retryDelay: 100,
+    });
+  }
+});
+
 test("covers generation, ATS recovery, local association, and reload restoration", async () => {
   const appPort = await getFreePort();
   const appProcess = spawn(
