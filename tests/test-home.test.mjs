@@ -14141,7 +14141,7 @@ test("restores rich resume titles and blank paragraphs from a workspace backup",
           { provenance: "imported" },
         );
         const authoredRichText = serializeRichDocument(
-          "<p>Authored line one<br>Authored line two</p>",
+          "<p>Authored line one<br>Authored line two</p><p></p><p></p><p>Closing authored line</p>",
           { provenance: "authored" },
         );
         const importedResume = await store.updateResume(
@@ -14174,11 +14174,13 @@ test("restores rich resume titles and blank paragraphs from a workspace backup",
         const backup = await exportWorkspaceBackup();
         await store.importWorkspaceBackup(backup);
         const restoredResume = await store.getResume(importedResume.id);
+         const restoredJobDescription = await store.getJobDescription(job.id);
         const restoredDraft = await store.getWorkspaceDraft();
         return {
           importedRichText,
           authoredRichText,
           restoredResumeRichText: restoredResume?.richText,
+           restoredJobDescriptionRichText: restoredJobDescription?.richText,
           restoredDraftResumeRichText: restoredDraft?.resumeRichText,
           restoredDraftJobDescriptionRichText:
             restoredDraft?.jobDescriptionRichText,
@@ -14195,6 +14197,11 @@ test("restores rich resume titles and blank paragraphs from a workspace backup",
       restoredValues.restoredDraftResumeRichText,
       restoredValues.importedRichText,
       "backup restore must keep imported provenance in the active draft",
+    );
+    assert.equal(
+      restoredValues.restoredJobDescriptionRichText,
+      restoredValues.authoredRichText,
+      "backup restore must keep authored rich content in the saved job description",
     );
     assert.equal(
       restoredValues.restoredDraftJobDescriptionRichText,
@@ -14248,11 +14255,14 @@ test("restores rich resume titles and blank paragraphs from a workspace backup",
     );
     assert.deepEqual(editorState.jobParagraphs, [
       "Authored line oneAuthored line two",
+      "",
+      "",
+      "Closing authored line",
     ]);
     assert.equal(
       editorState.jobBreakCount,
-      1,
-      "authored hard breaks should remain inline after restore",
+      3,
+      "the authored hard break and two empty paragraphs should retain their editor breaks after restore",
     );
   } finally {
     await client?.close();
