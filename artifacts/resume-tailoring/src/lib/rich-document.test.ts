@@ -91,6 +91,30 @@ describe('rich document conversion', () => {
     assert.match(html, /<h2>Professional Experience<\/h2>/);
     assert.match(html, /<ul>\n<li>Built resilient services/);
     assert.match(html, /<h2>Education<\/h2>/);
+    assert.equal(
+      richDocumentToPlainText(
+        normalizeGeneratedContent(flattened, { type: 'resume' }),
+      ),
+      [
+        'Jordan Candidate | Austin, Texas | jordan@example.com',
+        'Professional Summary',
+        'Results-driven engineer with a focus on reliable systems.',
+        'Technical Skills',
+        '- Programming Languages: TypeScript, Python',
+        'Professional Experience',
+        'Acme – Austin, Texas (Hybrid)',
+        'Senior Engineer | January 2024 – Present',
+        '- Built resilient services for a high-volume platform.',
+        'Projects',
+        'Portfolio App | March 2023 – December 2023',
+        '- Shipped an accessible product experience.',
+        'Education',
+        'State University',
+        'M.S. in Computer Science | Graduated: May 2023',
+        'Certifications',
+        '- Cloud Developer Certificate – 2024',
+      ].join('\n'),
+    );
   });
 
   test('does not apply resume section inference to cover letters', () => {

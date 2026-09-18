@@ -76,6 +76,44 @@ const multiPageGeneratedMarkdownContent = normalizeGeneratedContent(
   ].join('\n'),
 );
 
+const flattenedGeneratedResume = [
+  'Jordan Candidate | Austin, Texas | jordan@example.com',
+  '',
+  'Professional Summary Results-driven engineer with a focus on reliable systems.',
+  '',
+  'Technical Skills',
+  '',
+  'Programming Languages: TypeScript, Python',
+  '',
+  'Professional ExperienceAcme – Austin, Texas (Hybrid)Senior Engineer | January 2024 – Present',
+  '',
+  'Built resilient services for a high-volume platform.',
+  '',
+  'ProjectsPortfolio App | March 2023 – December 2023',
+  '',
+  'Shipped an accessible product experience.',
+  '',
+  'EducationState UniversityM.S. in Computer Science | Graduated: May 2023',
+  '',
+  'Certifications',
+  '',
+  'Cloud Developer Certificate – 2024',
+].join('\n');
+
+const flattenedGeneratedResumeContent = normalizeGeneratedContent(
+  flattenedGeneratedResume,
+  { type: 'resume' },
+);
+
+function assertTextInOrder(text: string, expected: string[]): void {
+  let previousIndex = -1;
+  for (const value of expected) {
+    const index = text.indexOf(value);
+    assert.ok(index > previousIndex, `expected "${value}" after prior content`);
+    previousIndex = index;
+  }
+}
+
 test('sanitizes unsafe names deterministically', () => {
   assert.equal(
     sanitizeFilename('  Résumé: Senior/Staff? 2026  '),
@@ -338,6 +376,94 @@ test('keeps generated Markdown styling in DOCX downloads', async () => {
     assert.doesNotMatch(text, /- Improved delivery/);
     assert.doesNotMatch(text, /1\. Led launch/);
   }
+});
+
+test('keeps flattened generated resume structure in PDF downloads', async () => {
+  const file = createExportFile(
+    'resume',
+    'pdf',
+    flattenedGeneratedResumeContent,
+  );
+  const text = new TextDecoder().decode(await file.blob.arrayBuffer());
+
+  assert.match(
+    text,
+    /F2 16 Tf 1 0 0 1 54\.0 [\d.]+ Tm \(Professional Summary\) Tj/,
+  );
+  assert.match(
+    text,
+    /F2 14 Tf 1 0 0 1 54\.0 [\d.]+ Tm \(Acme /,
+  );
+  assert.match(
+    text,
+    /F2 14 Tf 1 0 0 1 54\.0 [\d.]+ Tm \(Senior Engineer \| January 2024 /,
+  );
+  assert.match(text, /F2 10 Tf 1 0 0 1 70\.0 [\d.]+ Tm \(\\225 /);
+  assertTextInOrder(text, [
+    'Professional Summary',
+    'Results-driven engineer',
+    'Technical Skills',
+    'Programming Languages:',
+    'Professional Experience',
+    'Acme ',
+    'Senior Engineer | January 2024 ',
+    'Built resilient services',
+    'Projects',
+    'Portfolio App | March 2023 ',
+    'Shipped an accessible product',
+    'Education',
+    'State University',
+    'M.S. in Computer Science',
+    'Certifications',
+    'Cloud Developer Certificate ',
+  ]);
+});
+
+test('keeps flattened generated resume structure in DOCX downloads', async () => {
+  const file = createExportFile(
+    'resume',
+    'docx',
+    flattenedGeneratedResumeContent,
+  );
+  const text = new TextDecoder().decode(await file.blob.arrayBuffer());
+  const documentXmlStart = text.indexOf('<w:document ');
+  const documentXmlEnd = text.indexOf('</w:document>', documentXmlStart);
+  const documentXml = text.slice(documentXmlStart, documentXmlEnd);
+
+  assert.match(
+    documentXml,
+    /<w:p><w:pPr><w:pStyle w:val="Heading2"\/><\/w:pPr>[\s\S]*?Professional Summary/,
+  );
+  assert.match(
+    documentXml,
+    /<w:p><w:pPr><w:pStyle w:val="Heading3"\/><\/w:pPr>[\s\S]*?Acme – Austin, Texas \(Hybrid\)/,
+  );
+  assert.match(
+    documentXml,
+    /<w:p><w:pPr><w:pStyle w:val="Heading3"\/><\/w:pPr>[\s\S]*?Senior Engineer \| January 2024 – Present/,
+  );
+  assert.match(
+    documentXml,
+    /<w:p><w:pPr><w:numPr><w:ilvl w:val="0"\/><w:numId w:val="\d+"\/><\/w:numPr><\/w:pPr>[\s\S]*?Built resilient services/,
+  );
+  assertTextInOrder(documentXml, [
+    'Professional Summary',
+    'Results-driven engineer',
+    'Technical Skills',
+    'Programming Languages:',
+    'Professional Experience',
+    'Acme – Austin, Texas (Hybrid)',
+    'Senior Engineer | January 2024 – Present',
+    'Built resilient services',
+    'Projects',
+    'Portfolio App | March 2023 – December 2023',
+    'Shipped an accessible product',
+    'Education',
+    'State University',
+    'M.S. in Computer Science',
+    'Certifications',
+    'Cloud Developer Certificate – 2024',
+  ]);
 });
 
 test('keeps generated Markdown content across multiple PDF pages', async () => {
