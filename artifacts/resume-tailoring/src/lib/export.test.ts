@@ -16,6 +16,7 @@ import {
 import {
   flattenedGeneratedResumeContent,
   longFlattenedGeneratedResumeContent,
+  repeatedBlankPdfContent,
   repeatedBlankParagraphContent,
 } from './resume-import.fixtures';
 
@@ -595,6 +596,20 @@ test('keeps consecutive intentional empty paragraphs in DOCX downloads', async (
   assert.match(
     documentXml,
     /Before the intentional gap<\/w:t><\/w:r><\/w:p><w:p><w:r><w:t><\/w:t><\/w:r><\/w:p><w:p><w:r><w:t><\/w:t><\/w:r><\/w:p><w:p><w:r><w:t>After the intentional gap/,
+  );
+});
+
+test('keeps consecutive intentional empty paragraphs in PDF downloads', async () => {
+  const file = createExportFile(
+    'resume',
+    'pdf',
+    repeatedBlankPdfContent,
+  );
+  const text = new TextDecoder().decode(await file.blob.arrayBuffer());
+
+  assert.match(
+    text,
+    /F2 16 Tf 1 0 0 1 54\.0 756\.0 Tm \(Tailored Resume\) Tj\nF1 10 Tf 1 0 0 1 54\.0 720\.0 Tm \(Before the intentional gap\) Tj\nF1 10 Tf 1 0 0 1 54\.0 678\.0 Tm \(After the intentional gap with \) Tj/,
   );
 });
 

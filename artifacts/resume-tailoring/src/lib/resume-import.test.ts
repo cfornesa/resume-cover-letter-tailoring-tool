@@ -23,6 +23,7 @@ import {
   longFlattenedGeneratedResumeContent,
   nonParagraphStyleParagraphs,
   nonParagraphStyles,
+  repeatedBlankPdfContent,
   repeatedBlankParagraphContent,
   styledHeadingParagraphs,
   unknownStyleParagraphs,
@@ -718,6 +719,28 @@ test("preserves consecutive intentional empty paragraphs after a DOCX round trip
     "",
     "After the intentional gap",
   ]);
+});
+
+test("preserves consecutive intentional empty paragraphs after a PDF round trip", async () => {
+  const imported = await importExportedResume(
+    "pdf",
+    repeatedBlankPdfContent,
+  );
+  const paragraphText = richDocumentToBlocks(imported.richText ?? "")?.map(
+    (block) => block.text.map((run) => run.text).join(""),
+  );
+
+  assert.equal(imported.format, "pdf");
+  assert.deepEqual(paragraphText?.slice(1), [
+    "Before the intentional gap",
+    "",
+    "",
+    "After the intentional gap with a link",
+  ]);
+  assert.equal(
+    paragraphText?.slice(1).filter((text) => text === "").length,
+    2,
+  );
 });
 
 test("preserves consecutive empty paragraphs after saving and reloading an imported DOCX", async () => {

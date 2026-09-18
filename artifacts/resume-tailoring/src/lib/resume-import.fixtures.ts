@@ -324,3 +324,7 @@ export const longFlattenedGeneratedResumeContent = serializeRichDocument(
 export const repeatedBlankParagraphContent = serializeRichDocument(
   "<p>Before the intentional gap</p><p></p><p></p><p>After the intentional gap</p>",
 );
+
+export const repeatedBlankPdfContent = serializeRichDocument(
+  '<p>Before the intentional gap</p><p></p><p></p><p>After the intentional gap with <a href="https://example.com/gap">a link</a></p>',
+);
