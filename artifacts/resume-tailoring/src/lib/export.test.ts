@@ -14,6 +14,7 @@ import {
   serializeRichDocument,
 } from './rich-document';
 import {
+  exportedResumeBlankParagraphAtPdfPageBoundary,
   flattenedGeneratedResumeContent,
   longFlattenedGeneratedResumeContent,
   repeatedBlankPdfContent,
@@ -615,6 +616,19 @@ test('keeps consecutive intentional empty paragraphs in PDF downloads', async ()
     text,
     /F2 16 Tf 1 0 0 1 54\.0 756\.0 Tm \(Tailored Resume\) Tj\nF1 10 Tf 1 0 0 1 54\.0 720\.0 Tm \(Before the intentional gap\) Tj\nF1 10 Tf 1 0 0 1 54\.0 678\.0 Tm \(After the intentional gap with \) Tj/,
   );
+});
+
+test('exports an authored blank paragraph at a real PDF page boundary', async () => {
+  const file = createExportFile(
+    'resume',
+    'pdf',
+    exportedResumeBlankParagraphAtPdfPageBoundary,
+  );
+  const text = new TextDecoder().decode(await file.blob.arrayBuffer());
+
+  assert.equal((text.match(/\/Type \/Page\b/g) ?? []).length, 2);
+  assert.match(text, /Boundary achievement/);
+  assert.match(text, /After the page boundary/);
 });
 
 test('keeps imported HTML empty paragraphs in PDF and DOCX downloads', async () => {

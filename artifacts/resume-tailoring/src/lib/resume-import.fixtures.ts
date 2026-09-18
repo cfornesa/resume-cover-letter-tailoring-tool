@@ -399,6 +399,20 @@ export const repeatedBlankPdfContent = serializeRichDocument(
   '<p>Before the intentional gap</p><p></p><p></p><p>After the intentional gap with <a href="https://example.com/gap">a link</a></p>',
 );
 
+export const exportedResumeBlankParagraphAtPdfPageBoundary =
+  serializeRichDocument(
+    [
+      ...Array.from(
+        { length: 45 },
+        (_, index) =>
+          `<p>Resume achievement ${index + 1}: delivered measurable outcomes for the team.</p>`,
+      ),
+      "<p></p>",
+      '<p><a href="https://example.com/boundary">Boundary achievement</a></p>',
+      '<p><a href="https://example.com/after-boundary">After the page boundary</a></p>',
+    ].join(""),
+  );
+
 const pageBreakLink = "https://example.com/page-break";
 
 export const blankParagraphAtPdfPageBreak = multiPageFragmentedTextPdfFixture([

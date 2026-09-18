@@ -18,6 +18,7 @@ import {
 import {
   docxFixture,
   blankParagraphAtPdfPageBreak,
+  exportedResumeBlankParagraphAtPdfPageBoundary,
   fragmentedTextPdfFixture,
   inheritedHeadingStyles,
   flattenedGeneratedResumeContent,
@@ -811,6 +812,48 @@ test("distinguishes an authored blank paragraph from a PDF page join", async () 
       (text) => text === "",
     ).length,
     2,
+  );
+});
+
+test("preserves an authored blank paragraph at a generated PDF page boundary", async () => {
+  const imported = await importExportedResume(
+    "pdf",
+    exportedResumeBlankParagraphAtPdfPageBoundary,
+  );
+  const paragraphText = richDocumentToBlocks(imported.richText ?? "")?.map(
+    (block) => block.text.map((run) => run.text).join(""),
+  );
+  const expectedBlocks = [
+    "Tailored Resume",
+    ...Array.from(
+      { length: 45 },
+      (_, index) =>
+        `Resume achievement ${index + 1}: delivered measurable outcomes for the team.`,
+    ),
+    "",
+    "Boundary achievement",
+    "",
+    "After the page boundary",
+  ];
+  const expectedPlainText = expectedBlocks.map((text) => {
+    if (text === "Boundary achievement") {
+      return "Boundary achievement (https://example.com/boundary)";
+    }
+    if (text === "After the page boundary") {
+      return "After the page boundary (https://example.com/after-boundary)";
+    }
+    return text;
+  });
+
+  assert.equal(imported.format, "pdf");
+  assert.deepEqual(paragraphText, expectedBlocks);
+  assert.equal(
+    paragraphText?.filter((text) => text === "").length,
+    2,
+  );
+  assert.deepEqual(
+    richDocumentToPlainText(imported.richText ?? "").split("\n"),
+    expectedPlainText,
   );
 });
 
