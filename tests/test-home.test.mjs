@@ -14234,6 +14234,164 @@ test("importing a workspace clears omitted autosave metadata in the same tab", a
   }
 });
 
+test("rejects invalid workspace backups without replacing existing data", async () => {
+  const appPort = await getFreePort();
+  const appProcess = spawn(
+    "pnpm",
+    ["--filter", "@workspace/resume-tailoring", "run", "dev"],
+    {
+      env: {
+        ...process.env,
+        BASE_PATH: "/",
+        PORT: String(appPort),
+        NODE_ENV: "test",
+      },
+      detached: true,
+      stdio: "ignore",
+    },
+  );
+  const browserProfile = await mkdtemp(
+    join(tmpdir(), "workspace-invalid-backup-browser-"),
+  );
+  let browser;
+  let client;
+  let sessionId;
+
+  try {
+    const appUrl = `http://127.0.0.1:${appPort}/`;
+    await waitForHttp(appUrl);
+    ({ browser, client, sessionId } = await launchBrowser(
+      appUrl,
+      browserProfile,
+    ));
+
+    const seeded = await seedSourceRecords(client, sessionId);
+    await reloadBrowserPage(client, sessionId);
+    await waitForTextareas(client, sessionId, {
+      resume: "Alex Candidate\nFrontend Engineer\nTypeScript and React",
+      jobDescription: "",
+    });
+    await clickTestId(client, sessionId, "link-settings");
+    await waitForTestId(client, sessionId, "input-import-workspace-backup");
+
+    const readWorkspace = () =>
+      evaluate(
+        client,
+        sessionId,
+        `import("/src/lib/indexed-db.ts").then(async ({ createLocalStore }) => {
+          const store = createLocalStore();
+          return {
+            profiles: await store.listProfiles(),
+            resumes: await store.listResumes(),
+            draft: await store.getWorkspaceDraft(),
+          };
+        })`,
+      );
+    const uploadBackup = async (contents, filename) => {
+      await evaluate(
+        client,
+        sessionId,
+        `(() => {
+          const input = document.querySelector(
+            '[data-testid="input-import-workspace-backup"]',
+          );
+          if (!(input instanceof HTMLInputElement)) {
+            throw new Error("The workspace backup input was not mounted.");
+          }
+          const transfer = new DataTransfer();
+          transfer.items.add(
+            new File(
+              [${JSON.stringify(contents)}],
+              ${JSON.stringify(filename)},
+              { type: "application/json" },
+            ),
+          );
+          input.files = transfer.files;
+          input.dispatchEvent(new Event("change", { bubbles: true }));
+          return true;
+        })()`,
+      );
+    };
+    const readFeedback = () =>
+      evaluate(
+        client,
+        sessionId,
+        `document.querySelector(
+          '[data-testid="workspace-backup-section"] [role="status"]',
+        )?.textContent?.trim() ?? ""`,
+      );
+
+    await uploadBackup('{"format":"draftline-workspace-backup"', "truncated.json");
+    await waitForPageText(
+      client,
+      sessionId,
+      "The workspace backup could not be restored. Choose a valid Draftline backup and try again.",
+    );
+    assert.equal(
+      await readFeedback(),
+      "The workspace backup could not be restored. Choose a valid Draftline backup and try again.",
+      "malformed JSON should produce safe restore guidance",
+    );
+    assert.doesNotMatch(
+      await readFeedback(),
+      /Unexpected token|JSON\.parse|position \d+|SyntaxError/,
+      "malformed JSON details must not be exposed in the browser",
+    );
+
+    let workspace = await readWorkspace();
+    assert.equal(workspace.profiles[0]?.id, seeded.profileId);
+    assert.equal(workspace.resumes[0]?.id, seeded.resumeId);
+    assert.equal(
+      workspace.draft?.resumeText,
+      "Alex Candidate\nFrontend Engineer\nTypeScript and React",
+      "existing workspace text must survive a malformed restore",
+    );
+
+    await uploadBackup(
+      JSON.stringify({
+        format: "draftline-workspace-backup",
+        version: 1,
+        exportedAt: "2026-09-18T12:00:00.000Z",
+      }),
+      "incomplete.json",
+    );
+    await waitForPageText(
+      client,
+      sessionId,
+      "The workspace backup is invalid or incomplete.",
+    );
+    assert.equal(
+      await readFeedback(),
+      "The workspace backup is invalid or incomplete.",
+      "structurally incomplete backups should produce safe restore guidance",
+    );
+    assert.doesNotMatch(
+      await readFeedback(),
+      /required|expected|path|Zod|schema/i,
+      "backup parser details must not be exposed in the browser",
+    );
+
+    workspace = await readWorkspace();
+    assert.equal(workspace.profiles[0]?.id, seeded.profileId);
+    assert.equal(workspace.resumes[0]?.id, seeded.resumeId);
+    assert.equal(
+      workspace.draft?.resumeText,
+      "Alex Candidate\nFrontend Engineer\nTypeScript and React",
+      "existing workspace text must survive an incomplete restore",
+    );
+  } finally {
+    await client?.close();
+    await stopProcess(browser);
+    await stopProcess(appProcess);
+    await rm(browserProfile, {
+      recursive: true,
+      force: true,
+      maxRetries: 10,
+      retryDelay: 100,
+    });
+  }
+});
+
 test("restores rich resume titles and blank paragraphs from a workspace backup", async () => {
   const appPort = await getFreePort();
   const appProcess = spawn(
