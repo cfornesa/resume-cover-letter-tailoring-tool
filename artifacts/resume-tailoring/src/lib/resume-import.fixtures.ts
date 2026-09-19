@@ -427,6 +427,17 @@ export const exportedCoverLetterBlankParagraphAtPdfPageBoundary =
     ].join(""),
   );
 
+export const exportedCoverLetterWrappedParagraph = serializeRichDocument(
+  [
+    "<p>Dear Hiring Committee,</p>",
+    "<p>In my current role, I lead cross-functional initiatives that turn complex customer needs into accessible, reliable products while mentoring teammates and improving delivery practices across the organization. Please consider my experience building thoughtful solutions with measurable results for the people who depend on them.</p>",
+    "<p></p>",
+    "<p>Thank you for your consideration. I would welcome the opportunity to discuss how my experience can support your team with <a href=\"https://example.com/portfolio\">my portfolio</a>.</p>",
+    "<p></p>",
+    "<p>Sincerely,</p>",
+  ].join(""),
+);
+
 const pageBreakLink = "https://example.com/page-break";
 
 export const blankParagraphAtPdfPageBreak = multiPageFragmentedTextPdfFixture([

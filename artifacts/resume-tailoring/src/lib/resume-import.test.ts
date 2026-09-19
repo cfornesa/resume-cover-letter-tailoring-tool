@@ -20,6 +20,7 @@ import {
   blankParagraphAtPdfPageBreak,
   blankParagraphsAcrossPdfPageJoins,
   exportedCoverLetterBlankParagraphAtPdfPageBoundary,
+  exportedCoverLetterWrappedParagraph,
   exportedResumeBlankParagraphAtPdfPageBoundary,
   fragmentedTextPdfFixture,
   inheritedHeadingStyles,
@@ -1023,6 +1024,45 @@ test("preserves a cover letter blank paragraph at a generated PDF page boundary"
     richDocumentToPlainText(imported.richText ?? "")
       .split("\n")
       .filter((text) => text === "").length,
+    2,
+  );
+});
+
+test("keeps wrapped cover letter prose in one rich paragraph after PDF import", async () => {
+  const exported = createExportFile(
+    "coverLetter",
+    "pdf",
+    exportedCoverLetterWrappedParagraph,
+  );
+  const imported = await importResumeFile({
+    name: exported.filename,
+    type: exported.mimeType,
+    size: exported.blob.size,
+    arrayBuffer: () => exported.blob.arrayBuffer(),
+  });
+  const paragraphText = richDocumentToBlocks(imported.richText ?? "")?.map(
+    (block) => block.text.map((run) => run.text).join(""),
+  );
+  const wrappedParagraph =
+    "In my current role, I lead cross-functional initiatives that turn complex customer needs into accessible, reliable products while mentoring teammates and improving delivery practices across the organization. Please consider my experience building thoughtful solutions with measurable results for the people who depend on them.";
+
+  assert.ok(wrappedParagraph.length > 94);
+  assert.equal(imported.format, "pdf");
+  assert.deepEqual(paragraphText, [
+    "Cover Letter",
+    "Dear Hiring Committee,",
+    wrappedParagraph,
+    "",
+    "Thank you for your consideration. I would welcome the opportunity to discuss how my experience can support your team with my portfolio .",
+    "",
+    "Sincerely,",
+  ]);
+  assert.equal(paragraphText?.filter((text) => text === wrappedParagraph).length, 1);
+  assert.equal(paragraphText?.filter((text) => text === "").length, 2);
+  assert.equal(
+    richDocumentToPlainText(imported.richText ?? "").split("\n").filter(
+      (text) => text === "",
+    ).length,
     2,
   );
 });

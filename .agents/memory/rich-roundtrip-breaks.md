@@ -60,3 +60,14 @@ fixture paragraphs can obscure the exact authored block boundaries under test.
 **How to apply:** Use short repeated paragraphs to create document height, then
 assert the explicit empty paragraph separately from the importer-created page-join
 gap.
+
+PDF text extraction does not carry authored paragraph semantics; visual wrapping
+and authored block boundaries must be distinguished through stable exporter
+geometry and tested together with intentional blank paragraphs.
+
+**Why:** Treating every extracted line as a paragraph breaks wrapped prose, while
+merging every adjacent line breaks existing hard-break and short-paragraph imports.
+
+**How to apply:** Keep wrapped cover-letter coverage on the production export path,
+assert the wrapped text is one rich block, and retain separate blank-line
+assertions for nearby authored blocks.

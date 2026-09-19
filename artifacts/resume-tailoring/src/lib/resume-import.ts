@@ -1169,6 +1169,9 @@ function pageRichText(
   annotations: unknown[],
 ): string | undefined {
   const placements = pdfTextPlacements(items);
+  const reconstructWrappedCoverLetterParagraph =
+    placements[0]?.text === "Cover Letter" &&
+    placements.some((placement) => placement.text.length >= 80);
   const hrefCandidatesByItem = new Map<number, Set<string>>();
 
   for (const value of annotations) {
@@ -1208,20 +1211,32 @@ function pageRichText(
 
   const lines: string[] = [];
   let currentLine: Array<{ text: string; href?: string }> = [];
+  let currentParagraph: Array<Array<{ text: string; href?: string }>> = [];
   let currentY: number | undefined;
   let currentLineEndsAtEol = false;
+  const renderLine = (line: Array<{ text: string; href?: string }>) =>
+    line
+      .map(({ text, href }) =>
+        href
+          ? `<a href="${escapePdfHtml(href)}">${escapePdfHtml(text)}</a>`
+          : escapePdfHtml(text),
+      )
+      .join("");
   const flushLine = () => {
     if (!currentLine.length) return;
-    lines.push(
-      `<p>${currentLine
-        .map(({ text, href }) =>
-          href
-            ? `<a href="${escapePdfHtml(href)}">${escapePdfHtml(text)}</a>`
-            : escapePdfHtml(text),
-        )
-        .join("")}</p>`,
-    );
+    if (reconstructWrappedCoverLetterParagraph) {
+      currentParagraph.push(currentLine);
+    } else {
+      lines.push(`<p>${renderLine(currentLine)}</p>`);
+    }
     currentLine = [];
+  };
+  const flushParagraph = () => {
+    if (!currentParagraph.length) return;
+    lines.push(
+      `<p>${currentParagraph.map((line) => renderLine(line)).join(" ")}</p>`,
+    );
+    currentParagraph = [];
   };
 
   for (const placement of placements) {
@@ -1232,7 +1247,25 @@ function pageRichText(
         currentLineEndsAtEol);
     if (startsNewLine) {
       flushLine();
-      if (lines.length > 1) {
+      const previousVisualLine =
+        currentParagraph[currentParagraph.length - 1];
+      const previousVisualLineLength =
+        previousVisualLine?.reduce((length, part) => length + part.text.length, 0) ??
+        0;
+      const paragraphBoundary =
+        reconstructWrappedCoverLetterParagraph &&
+        typeof currentY === "number" &&
+        (Math.abs(placement.y - currentY) > 15 ||
+          (currentParagraph.length > 0 &&
+            previousVisualLineLength < 80 &&
+            placement.text.length >= 80));
+      if (paragraphBoundary) {
+        flushParagraph();
+      }
+      if (
+        lines.length > 1 &&
+        (!reconstructWrappedCoverLetterParagraph || paragraphBoundary)
+      ) {
         for (
           let blankLine = skippedPdfLines(currentY, placement.y);
           blankLine > 0;
@@ -1257,6 +1290,7 @@ function pageRichText(
     currentY = placement.y;
   }
   flushLine();
+  flushParagraph();
   return serializeRichDocument(lines.join(""), { provenance: "imported" });
 }
 
