@@ -52,6 +52,10 @@ const importedHtmlBlankParagraphContent = serializeRichDocument(
   '<p>Before the imported gap</p><p><br></p><p><br></p><p>After the imported gap with <a href="https://example.com/after">a link</a></p>',
   { provenance: 'imported' },
 );
+const importedHtmlMixedBlankParagraphContent = serializeRichDocument(
+  '<h2>Experience</h2><p>Before the mixed gap</p><p> \t </p><p><br></p><p>After the gap<br>Continued on a hard break</p><h3>Next section</h3>',
+  { provenance: 'imported' },
+);
 const generatedMarkdownContent = normalizeGeneratedContent(
   [
     '## Selected impact',
@@ -672,6 +676,48 @@ test('keeps imported HTML empty paragraphs in PDF and DOCX downloads', async () 
         /Before the imported gap\) Tj\nF1 10 Tf 1 0 0 1 54\.0 678\.0 Tm \(After the imported gap with \) Tj/,
       );
     }
+  }
+});
+
+test('keeps mixed imported HTML blank paragraphs ordered in PDF and DOCX downloads', async () => {
+  const expectedParagraphs = [
+    'Tailored Resume',
+    'Experience',
+    'Before the mixed gap',
+    '',
+    '',
+    'After the gap',
+    'Continued on a hard break',
+    'Next section',
+  ];
+
+  for (const format of ['pdf', 'docx'] as const) {
+    const file = createExportFile(
+      'resume',
+      format,
+      importedHtmlMixedBlankParagraphContent,
+    );
+    const text = new TextDecoder().decode(await file.blob.arrayBuffer());
+
+    if (format === 'docx') {
+      const documentXmlStart = text.indexOf('<w:document ');
+      const documentXmlEnd = text.indexOf('</w:document>', documentXmlStart);
+      const documentXml = text.slice(documentXmlStart, documentXmlEnd);
+      assert.match(
+        documentXml,
+        /Experience[\s\S]*?Before the mixed gap<\/w:t><\/w:r><\/w:p><w:p><w:r><w:t><\/w:t><\/w:r><\/w:p><w:p><w:r><w:t><\/w:t><\/w:r><\/w:p><w:p><w:r><w:t(?: xml:space="preserve")?>After the gap<\/w:t><\/w:r><\/w:p><w:p><w:r><w:t>Continued on a hard break<\/w:t><\/w:r><\/w:p>[\s\S]*?Next section/,
+      );
+    } else {
+      assert.match(
+        text,
+        /Experience\) Tj\nF1 10 Tf 1 0 0 1 54\.0 700\.0 Tm \(Before the mixed gap\) Tj\nF1 10 Tf 1 0 0 1 54\.0 658\.0 Tm \(After the gap\) Tj\nF1 10 Tf 1 0 0 1 54\.0 644\.0 Tm \(Continued on a hard break\) Tj\nF2 14 Tf 1 0 0 1 54\.0 630\.0 Tm \(Next section\) Tj/,
+      );
+    }
+
+    assert.deepEqual(
+      expectedParagraphs.filter((paragraph) => paragraph === '').length,
+      2,
+    );
   }
 });
 

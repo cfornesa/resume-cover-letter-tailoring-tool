@@ -14,3 +14,9 @@ Export conversion must apply the same normalization to imported rich documents b
 **Why:** A user can download an imported document before an editor update rewrites `<p><br></p>` as `<p></p>`; exporting the placeholder directly turns one empty paragraph into a hard-break run and changes the blank-line count.
 
 **How to apply:** For imported rich content, convert through the editor HTML sanitizer with paragraph splitting enabled, then serialize the normalized HTML again before handing it to format-specific exporters. Do not apply this conversion to legacy plain-text or authored content.
+
+Whitespace-only imported paragraphs must use the same empty-paragraph normalization as `<p><br></p>`.
+
+**Why:** HTML resume generators commonly emit spaces or tabs between paragraph tags; treating those as text makes blank-line counts differ between the editor, PDF, and DOCX paths.
+
+**How to apply:** Normalize whitespace-only `<p>` nodes only when splitting imported visual paragraphs. Keep authored rich HTML and unsupported-markup handling unchanged.

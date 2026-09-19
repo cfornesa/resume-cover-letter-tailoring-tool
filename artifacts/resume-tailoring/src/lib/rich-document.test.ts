@@ -212,6 +212,31 @@ describe('rich document conversion', () => {
     );
   });
 
+  test('keeps mixed imported blank paragraphs, headings, and hard breaks ordered', () => {
+    const imported = serializeRichDocument(
+      '<h2>Experience</h2><p>Before the mixed gap</p><p> \t </p><p><br></p><p>After the gap<br>Continued on a hard break</p><h3>Next section</h3>',
+      { provenance: 'imported' },
+    );
+
+    assert.equal(
+      richDocumentToEditorHtml(imported, { splitParagraphBreaks: true }),
+      '<h2>Experience</h2><p>Before the mixed gap</p><p></p><p></p><p>After the gap</p><p>Continued on a hard break</p><h3>Next section</h3>',
+    );
+    const normalized = serializeRichDocument(
+      richDocumentToEditorHtml(imported, { splitParagraphBreaks: true }),
+      { provenance: 'imported' },
+    );
+    assert.deepEqual(richDocumentToPlainText(normalized).split('\n'), [
+      'Experience',
+      'Before the mixed gap',
+      '',
+      '',
+      'After the gap',
+      'Continued on a hard break',
+      'Next section',
+    ]);
+  });
+
   test('migrates legacy marked uploads without splitting authored legacy documents by default', () => {
     const legacyImported = `${RICH_DOCUMENT_PREFIX}
 <p>Imported line one<br>Imported line two</p>`;

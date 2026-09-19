@@ -6,6 +6,7 @@ import {
 } from "@workspace/api-zod";
 import {
   richDocumentToPlainText,
+  richDocumentToEditorHtml,
   serializeRichDocument,
 } from "@/lib/rich-document";
 
@@ -163,7 +164,12 @@ async function readTextFile(file: ResumeImportFile): Promise<string> {
 async function readHtmlFile(file: ResumeImportFile): Promise<string> {
   const html = await readTextFile(file);
   const richText = serializeRichDocument(html, { provenance: "imported" });
-  const visibleText = richDocumentToPlainText(richText);
+  const visibleText = richDocumentToPlainText(
+    serializeRichDocument(
+      richDocumentToEditorHtml(richText, { splitParagraphBreaks: true }),
+      { provenance: "imported" },
+    ),
+  );
   if (!visibleText) {
     throw new ResumeImportError(
       "empty",

@@ -472,6 +472,70 @@ test("preserves imported HTML blank paragraphs through PDF and DOCX downloads", 
   }
 });
 
+test("preserves mixed imported HTML blank paragraphs through PDF and DOCX downloads", async () => {
+  const html = new TextEncoder().encode(
+    '<h2>Experience</h2><p>Before the mixed gap</p><p> \t </p><p><br></p><p><a href="https://example.com/after">After the gap</a><br>Continued on a hard break</p><h3>Next section</h3>',
+  );
+  const imported = await importResumeFile(
+    file("mixed-resume.html", html, "text/html"),
+  );
+
+  assert.equal(imported.format, "html");
+  const normalizedRichText = serializeRichDocument(
+    richDocumentToEditorHtml(imported.richText ?? "", {
+      splitParagraphBreaks: true,
+    }),
+    { provenance: "imported" },
+  );
+  assert.deepEqual(
+    richDocumentToBlocks(normalizedRichText)?.map((block) =>
+      block.text.map((run) => run.text).join(""),
+    ),
+    [
+    "Experience",
+    "Before the mixed gap",
+    "",
+    "",
+    "After the gap",
+    "Continued on a hard break",
+    "Next section",
+    ],
+  );
+
+  for (const format of ["pdf", "docx"] as const) {
+    const exported = createExportFile(
+      "resume",
+      format,
+      imported.richText ?? imported.rawText,
+    );
+    const reimported = await importResumeFile({
+      name: exported.filename,
+      type: exported.mimeType,
+      size: exported.blob.size,
+      arrayBuffer: () => exported.blob.arrayBuffer(),
+    });
+    const paragraphText = richDocumentToBlocks(
+      reimported.richText ?? "",
+    )?.map((block) => block.text.map((run) => run.text).join(""));
+
+    assert.equal(reimported.format, format);
+    assert.deepEqual(paragraphText, [
+      "Tailored Resume",
+      "Experience",
+      "Before the mixed gap",
+      "",
+      "",
+      "After the gap",
+      "Continued on a hard break",
+      "Next section",
+    ]);
+    assert.equal(
+      paragraphText?.filter((paragraph) => paragraph === "").length,
+      2,
+    );
+  }
+});
+
 test("imports editable DOCX with supported formatting, lists, and safe links", async () => {
   const source = serializeRichDocument(
     '<h2>Experience</h2><p><strong>Built</strong> <em>reliable</em> products with <a href="https://example.com">measurable results</a>.</p><ul><li>Improved delivery</li></ul><ol><li>Reduced incidents</li></ol>',

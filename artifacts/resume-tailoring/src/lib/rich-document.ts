@@ -221,6 +221,12 @@ function renderSafeHtmlNode(
           (typeof child !== 'string' && child.tag === 'br'),
       );
     if (hasOnlyPlaceholderContent) return '<p></p>';
+    const hasOnlyWhitespaceContent =
+      placeholderBreaks === 0 &&
+      node.children.every(
+        (child) => typeof child === 'string' && !child.trim(),
+      );
+    if (hasOnlyWhitespaceContent) return '<p></p>';
 
     const paragraphs: Array<Array<HtmlNode | string>> = [[]];
     for (const child of node.children) {
