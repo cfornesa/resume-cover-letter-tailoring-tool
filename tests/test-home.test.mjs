@@ -14666,6 +14666,21 @@ test("restores a downloaded rich workspace backup after browser storage is clear
 
     await reloadBrowserPage(client, sessionId);
     await waitForTestId(client, sessionId, "textarea-resume");
+    await evaluate(
+      client,
+      sessionId,
+      `import("/src/lib/provider-settings.ts").then(({ providerSettingsStore }) => {
+        const settings = providerSettingsStore.save({
+          provider: "openai",
+          name: "Backup credential fixture",
+          apiKey: ${JSON.stringify(TEST_API_KEY)},
+        });
+        if (!settings.hasApiKey) {
+          throw new Error("The provider credential fixture was not configured.");
+        }
+        return true;
+      })`,
+    );
     await clickTestId(client, sessionId, "link-settings");
     await waitForTestId(client, sessionId, "workspace-backup-section");
 
@@ -14682,9 +14697,33 @@ test("restores a downloaded rich workspace backup after browser storage is clear
       /^draftline-workspace-\d{4}-\d{2}-\d{2}\.json$/,
       "the settings action must create a dated workspace backup file",
     );
-    const downloadedBackup = JSON.parse(
-      await readFile(join(downloadDirectory, downloadedFilename), "utf8"),
+    const downloadedBytes = await readFile(
+      join(downloadDirectory, downloadedFilename),
     );
+    assert.ok(downloadedBytes.length > 0, "the downloaded backup must not be empty");
+    const downloadedText = downloadedBytes.toString("utf8");
+    const credentialMarkers = [
+      TEST_API_KEY,
+      "draftline-provider-settings",
+      "draftline-provider-settings:keys",
+      "provider-credentials",
+      "providerCredentials",
+      "apiKey",
+      "hasApiKey",
+      "credential",
+      "secret",
+      "ciphertext",
+      "encryptionStatus",
+      "encryptionVersion",
+    ];
+    for (const marker of credentialMarkers) {
+      assert.equal(
+        downloadedBytes.includes(Buffer.from(marker, "utf8")),
+        false,
+        `the downloaded backup bytes must not contain the provider credential marker ${marker}`,
+      );
+    }
+    const downloadedBackup = JSON.parse(downloadedText);
     assert.equal(downloadedBackup.format, "draftline-workspace-backup");
     assert.equal(downloadedBackup.version, 1);
     assert.equal(
