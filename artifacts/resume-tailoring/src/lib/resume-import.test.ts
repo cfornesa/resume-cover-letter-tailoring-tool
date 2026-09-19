@@ -20,6 +20,7 @@ import {
   blankParagraphAtPdfPageBreak,
   blankParagraphsAcrossPdfPageJoins,
   exportedCoverLetterBlankParagraphAtPdfPageBoundary,
+  exportedCoverLetterParagraphAcrossPdfPageBreak,
   exportedCoverLetterRepeatedBlankParagraphsAcrossPdfPageJoins,
   exportedCoverLetterWrappedParagraph,
   exportedResumeBlankParagraphAtPdfPageBoundary,
@@ -1117,6 +1118,42 @@ test("keeps wrapped cover letter prose in one rich paragraph after PDF import", 
     ).length,
     2,
   );
+});
+
+test("preserves a cover letter paragraph across a generated PDF page break", async () => {
+  const exported = createExportFile(
+    "coverLetter",
+    "pdf",
+    exportedCoverLetterParagraphAcrossPdfPageBreak,
+  );
+  const imported = await importResumeFile({
+    name: exported.filename,
+    type: exported.mimeType,
+    size: exported.blob.size,
+    arrayBuffer: () => exported.blob.arrayBuffer(),
+  });
+  const paragraphText = richDocumentToBlocks(imported.richText ?? "")?.map(
+    (block) => block.text.map((run) => run.text).join(""),
+  );
+  const expectedProse = [
+    "In project cycle 1, I partnered with customers and teammates through a representative delivery effort that established the approach for the work ahead.",
+    ...Array.from(
+      { length: 70 },
+      (_, index) =>
+        `In project cycle ${index + 1}, I partnered with customers and teammates to turn complex requirements into accessible, reliable products while measuring outcomes and improving the delivery process.`,
+    ),
+  ].join(" ");
+
+  assert.equal(imported.format, "pdf");
+  assert.deepEqual(paragraphText, [
+    "Cover Letter",
+    "",
+    expectedProse,
+    "",
+    "Thank you for your consideration and for reviewing my application.",
+  ]);
+  assert.equal(paragraphText?.filter((text) => text === expectedProse).length, 1);
+  assert.equal(paragraphText?.filter((text) => text === "").length, 2);
 });
 
 test("preserves repeated blank lines in link-free PDF imports", async () => {

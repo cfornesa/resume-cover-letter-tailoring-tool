@@ -83,3 +83,14 @@ merging every adjacent line breaks existing hard-break and short-paragraph impor
 **How to apply:** Keep wrapped cover-letter coverage on the production export path,
 assert the wrapped text is one rich block, and retain separate blank-line
 assertions for nearby authored blocks.
+
+Cover-letter PDF imports must carry wrapped-paragraph state across page results,
+strip rich-document markers before joining page HTML, and restore a word separator
+at the page seam.
+
+**Why:** PDF extraction resets line coordinates at each page and page-local rich
+serialization otherwise turns one paragraph into separate blocks or joins words.
+
+**How to apply:** Merge only when the prior page ends and the next page starts
+with a confidently wrapped cover-letter line; retain normal page separators for
+other pages and keep authored blank-line assertions around the merge.

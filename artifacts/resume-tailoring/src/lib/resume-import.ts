@@ -963,6 +963,12 @@ type PdfPageImport = {
   richText?: string;
 };
 
+type PdfRichPageImport = {
+  richText: string;
+  startsWithWrappedParagraph: boolean;
+  endsWithWrappedParagraph: boolean;
+};
+
 function pageText(items: unknown[]): string {
   const lines: string[] = [];
   let currentLine = "";
@@ -1266,11 +1272,13 @@ function pdfLinkHref(annotation: {
 function pageRichText(
   items: unknown[],
   annotations: unknown[],
-): string | undefined {
+  options: { reconstructWrappedCoverLetterParagraph?: boolean } = {},
+): PdfRichPageImport | undefined {
   const placements = pdfTextPlacements(items);
   const reconstructWrappedCoverLetterParagraph =
-    placements[0]?.text === "Cover Letter" &&
-    placements.some((placement) => placement.text.length >= 80);
+    options.reconstructWrappedCoverLetterParagraph ??
+    (placements[0]?.text === "Cover Letter" &&
+      placements.some((placement) => placement.text.length >= 80));
   const linkRegions: PdfLinkRegion[] = [];
 
   for (const value of annotations) {
@@ -1298,11 +1306,15 @@ function pageRichText(
     linkRegions.push({ href, areas });
   }
 
-  if (!linkRegions.length) return undefined;
   const linkedPlacements = placements.flatMap((placement) =>
     splitPdfTextPlacement(placement, linkRegions),
   );
-  if (!linkedPlacements.some((placement) => placement.href)) return undefined;
+  if (
+    !reconstructWrappedCoverLetterParagraph &&
+    (!linkRegions.length || !linkedPlacements.some((placement) => placement.href))
+  ) {
+    return undefined;
+  }
 
   const lines: string[] = [];
   let currentLine: Array<{ text: string; href?: string }> = [];
@@ -1347,6 +1359,11 @@ function pageRichText(
       const previousVisualLineLength =
         previousVisualLine?.reduce((length, part) => length + part.text.length, 0) ??
         0;
+      const isSyntheticTitleTransition =
+        reconstructWrappedCoverLetterParagraph &&
+        lines.length === 0 &&
+        currentParagraph.length === 1 &&
+        currentParagraph[0].map((part) => part.text).join("") === "Cover Letter";
       const paragraphBoundary =
         reconstructWrappedCoverLetterParagraph &&
         typeof currentY === "number" &&
@@ -1358,11 +1375,16 @@ function pageRichText(
         flushParagraph();
       }
       if (
-        lines.length > 1 &&
-        (!reconstructWrappedCoverLetterParagraph || paragraphBoundary)
+        (!reconstructWrappedCoverLetterParagraph && lines.length > 1) ||
+        (reconstructWrappedCoverLetterParagraph && paragraphBoundary)
       ) {
+        const syntheticTitleSpacingLines = isSyntheticTitleTransition ? 2 : 0;
         for (
-          let blankLine = skippedPdfLines(currentY, placement.y);
+          let blankLine = Math.max(
+            0,
+            skippedPdfLines(currentY, placement.y) -
+              syntheticTitleSpacingLines,
+          );
           blankLine > 0;
           blankLine -= 1
         ) {
@@ -1386,8 +1408,16 @@ function pageRichText(
     currentY = placement.y;
   }
   flushLine();
+  const endsWithWrappedParagraph =
+    reconstructWrappedCoverLetterParagraph && currentParagraph.length > 0;
   flushParagraph();
-  return serializeRichDocument(lines.join(""), { provenance: "imported" });
+  return {
+    richText: serializeRichDocument(lines.join(""), { provenance: "imported" }),
+    startsWithWrappedParagraph:
+      reconstructWrappedCoverLetterParagraph &&
+      linkedPlacements[0]?.text.length >= 90,
+    endsWithWrappedParagraph,
+  };
 }
 
 async function readPdfFile(file: ResumeImportFile): Promise<PdfPageImport> {
@@ -1419,38 +1449,89 @@ async function readPdfFile(file: ResumeImportFile): Promise<PdfPageImport> {
         );
       }
 
+      const pageInputs: Array<{
+        text: string;
+        items: unknown[];
+        annotations: unknown[];
+      }> = [];
       const pages: string[] = [];
-      const richPages: string[] = [];
+      const richPages: PdfRichPageImport[] = [];
       let hasRichPages = false;
       for (let pageNumber = 1; pageNumber <= pdf.numPages; pageNumber += 1) {
         const page = await pdf.getPage(pageNumber);
         const content = await page.getTextContent();
         const annotations = await page.getAnnotations({ intent: "display" });
         const text = pageText(content.items);
+        pageInputs.push({
+          text,
+          items: content.items,
+          annotations,
+        });
         if (text) pages.push(text);
-        const richText = pageRichText(content.items, annotations);
-        if (richText) {
+      }
+
+      const isCoverLetterPdf =
+        pdfTextPlacements(pageInputs[0]?.items ?? [])[0]?.text ===
+        "Cover Letter";
+      for (const [pageIndex, pageInput] of pageInputs.entries()) {
+        const shouldReconstructWrappedParagraph =
+          isCoverLetterPdf &&
+          pageIndex > 0 &&
+          pdfTextPlacements(pageInput.items)[0]?.text.length >= 90;
+        const richPage = pageRichText(
+          pageInput.items,
+          pageInput.annotations,
+          shouldReconstructWrappedParagraph
+            ? { reconstructWrappedCoverLetterParagraph: true }
+            : undefined,
+        );
+        if (richPage) {
           hasRichPages = true;
-          richPages.push(richText);
-        } else if (text) {
-          richPages.push(
-            serializeRichDocument(`<p>${escapePdfHtml(text)}</p>`, {
-              provenance: "imported",
-            }),
-          );
+          richPages.push(richPage);
+        } else if (pageInput.text) {
+          richPages.push({
+            richText: serializeRichDocument(
+              `<p>${escapePdfHtml(pageInput.text)}</p>`,
+              {
+                provenance: "imported",
+              },
+            ),
+            startsWithWrappedParagraph: false,
+            endsWithWrappedParagraph: false,
+          });
         }
       }
       return {
         text: pages.join("\n\n"),
         richText: hasRichPages
           ? serializeRichDocument(
-              richPages
-                .map((page) =>
-                  page
-                    .replace(/^<!-- draftline-rich-document:v1 -->\s*/, "")
-                    .trim(),
-                )
-                .join("<p></p>"),
+              richPages.reduce((joined, page, index) => {
+                const pageText = page.richText
+                  .replace(/^<!-- draftline-rich-document:v1 -->\s*/, "")
+                  .replace(
+                    /^<!-- draftline-rich-document:provenance=imported -->\s*/,
+                    "",
+                  )
+                  .trim();
+                if (index === 0) return pageText;
+                const previousPage = richPages[index - 1];
+                if (
+                  previousPage.endsWithWrappedParagraph &&
+                  page.startsWithWrappedParagraph
+                ) {
+                  const firstParagraphEnd = pageText.indexOf("</p>");
+                  if (firstParagraphEnd > 0) {
+                    return `${joined.replace(
+                      /<\/p>\s*$/,
+                      "",
+                    )} ${pageText.slice(0, firstParagraphEnd).replace(
+                      /^<p>/,
+                      "",
+                    )}${pageText.slice(firstParagraphEnd)}`;
+                  }
+                }
+                return `${joined}<p></p>${pageText}`;
+              }, ""),
               { provenance: "imported" },
             )
           : undefined,

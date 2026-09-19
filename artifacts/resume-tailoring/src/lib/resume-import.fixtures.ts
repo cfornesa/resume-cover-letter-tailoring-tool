@@ -448,6 +448,22 @@ export const exportedCoverLetterWrappedParagraph = serializeRichDocument(
   ].join(""),
 );
 
+const pageSpanningCoverLetterParagraph = Array.from(
+  { length: 70 },
+  (_, index) =>
+    `In project cycle ${index + 1}, I partnered with customers and teammates to turn complex requirements into accessible, reliable products while measuring outcomes and improving the delivery process.`,
+).join(" ");
+
+export const exportedCoverLetterParagraphAcrossPdfPageBreak =
+  serializeRichDocument(
+    [
+      "<p></p>",
+      `<p>In project cycle 1, I partnered with customers and teammates through a representative delivery effort that established the approach for the work ahead. ${pageSpanningCoverLetterParagraph}</p>`,
+      "<p></p>",
+      "<p>Thank you for your consideration and for reviewing my application.</p>",
+    ].join(""),
+  );
+
 const pageBreakLink = "https://example.com/page-break";
 
 export const blankParagraphAtPdfPageBreak = multiPageFragmentedTextPdfFixture([
