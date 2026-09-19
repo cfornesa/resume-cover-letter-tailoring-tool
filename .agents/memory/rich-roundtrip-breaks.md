@@ -50,3 +50,13 @@ paragraphs even when the sanitized HTML still contains them.
 
 **How to apply:** Keep rich round-trip assertions on the rich blocks or rich
 plain-text projection, separately from normalized legacy `rawText` fallbacks.
+
+PDF page-boundary fixtures must keep each authored paragraph below the renderer's
+wrapping threshold when the test is about page joins or blank paragraphs.
+
+**Why:** Wrapped PDF lines are intentionally recombined by the importer, so long
+fixture paragraphs can obscure the exact authored block boundaries under test.
+
+**How to apply:** Use short repeated paragraphs to create document height, then
+assert the explicit empty paragraph separately from the importer-created page-join
+gap.

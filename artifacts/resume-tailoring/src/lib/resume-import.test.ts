@@ -19,6 +19,7 @@ import {
   docxFixture,
   blankParagraphAtPdfPageBreak,
   blankParagraphsAcrossPdfPageJoins,
+  exportedCoverLetterBlankParagraphAtPdfPageBoundary,
   exportedResumeBlankParagraphAtPdfPageBoundary,
   fragmentedTextPdfFixture,
   inheritedHeadingStyles,
@@ -968,6 +969,61 @@ test("preserves an authored blank paragraph at a generated PDF page boundary", a
   assert.deepEqual(
     richDocumentToPlainText(imported.richText ?? "").split("\n"),
     expectedPlainText,
+  );
+});
+
+test("preserves a cover letter blank paragraph at a generated PDF page boundary", async () => {
+  const exported = createExportFile(
+    "coverLetter",
+    "pdf",
+    exportedCoverLetterBlankParagraphAtPdfPageBoundary,
+  );
+  const imported = await importResumeFile({
+    name: exported.filename,
+    type: exported.mimeType,
+    size: exported.blob.size,
+    arrayBuffer: () => exported.blob.arrayBuffer(),
+  });
+  const paragraphText = richDocumentToBlocks(imported.richText ?? "")?.map(
+    (block) => block.text.map((run) => run.text).join(""),
+  );
+  const expectedBlocks = [
+    "Cover Letter",
+    ...Array.from(
+      { length: 45 },
+      (_, index) =>
+        `Cover letter paragraph ${index + 1}: delivered impact through collaborative execution.`,
+    ),
+    "",
+    "Boundary paragraph",
+    "",
+    "After the page boundary",
+  ];
+  const expectedPlainText = expectedBlocks.map((text) => {
+    if (text === "Boundary paragraph") {
+      return "Boundary paragraph (https://example.com/cover-letter-boundary)";
+    }
+    if (text === "After the page boundary") {
+      return "After the page boundary (https://example.com/cover-letter-after-boundary)";
+    }
+    return text;
+  });
+
+  assert.equal(imported.format, "pdf");
+  assert.deepEqual(paragraphText, expectedBlocks);
+  assert.equal(
+    paragraphText?.filter((text) => text === "").length,
+    2,
+  );
+  assert.deepEqual(
+    richDocumentToPlainText(imported.richText ?? "").split("\n"),
+    expectedPlainText,
+  );
+  assert.equal(
+    richDocumentToPlainText(imported.richText ?? "")
+      .split("\n")
+      .filter((text) => text === "").length,
+    2,
   );
 });
 

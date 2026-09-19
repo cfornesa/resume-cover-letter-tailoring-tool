@@ -413,6 +413,20 @@ export const exportedResumeBlankParagraphAtPdfPageBoundary =
     ].join(""),
   );
 
+export const exportedCoverLetterBlankParagraphAtPdfPageBoundary =
+  serializeRichDocument(
+    [
+      ...Array.from(
+        { length: 45 },
+        (_, index) =>
+          `<p>Cover letter paragraph ${index + 1}: delivered impact through collaborative execution.</p>`,
+      ),
+      "<p></p>",
+      '<p><a href="https://example.com/cover-letter-boundary">Boundary paragraph</a></p>',
+      '<p><a href="https://example.com/cover-letter-after-boundary">After the page boundary</a></p>',
+    ].join(""),
+  );
+
 const pageBreakLink = "https://example.com/page-break";
 
 export const blankParagraphAtPdfPageBreak = multiPageFragmentedTextPdfFixture([

@@ -14,6 +14,7 @@ import {
   serializeRichDocument,
 } from './rich-document';
 import {
+  exportedCoverLetterBlankParagraphAtPdfPageBoundary,
   exportedResumeBlankParagraphAtPdfPageBoundary,
   flattenedGeneratedResumeContent,
   longFlattenedGeneratedResumeContent,
@@ -650,6 +651,19 @@ test('exports an authored blank paragraph at a real PDF page boundary', async ()
 
   assert.equal((text.match(/\/Type \/Page\b/g) ?? []).length, 2);
   assert.match(text, /Boundary achievement/);
+  assert.match(text, /After the page boundary/);
+});
+
+test('exports a cover letter blank paragraph at a real PDF page boundary', async () => {
+  const file = createExportFile(
+    'coverLetter',
+    'pdf',
+    exportedCoverLetterBlankParagraphAtPdfPageBoundary,
+  );
+  const text = new TextDecoder().decode(await file.blob.arrayBuffer());
+
+  assert.equal((text.match(/\/Type \/Page\b/g) ?? []).length, 2);
+  assert.match(text, /Boundary paragraph/);
   assert.match(text, /After the page boundary/);
 });
 
