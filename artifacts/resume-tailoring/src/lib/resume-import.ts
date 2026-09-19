@@ -954,6 +954,8 @@ type PdfTextPlacement = {
   y2: number;
   y: number;
   hasEOL: boolean;
+  href?: string;
+  continuation?: boolean;
 };
 
 type PdfPageImport = {
@@ -1128,6 +1130,103 @@ function pdfLinkAreas(annotation: {
   return Array.isArray(annotation.rect) ? [annotation.rect as number[]] : [];
 }
 
+type PdfLinkRegion = {
+  href: string;
+  areas: number[][];
+};
+
+function splitPdfTextPlacement(
+  placement: PdfTextPlacement,
+  regions: PdfLinkRegion[],
+): PdfTextPlacement[] {
+  const characters = Array.from(placement.text);
+  if (
+    characters.length < 2 ||
+    !regions.some((region) =>
+      region.areas.some((area) => rectanglesOverlap(placement, area)),
+    )
+  ) {
+    return [placement];
+  }
+
+  const width = placement.x2 - placement.x1;
+  const segments: PdfTextPlacement[] = [];
+  let segmentText = "";
+  let segmentHref: string | undefined;
+  let segmentStart = 0;
+
+  const flushSegment = (end: number) => {
+    if (!segmentText) return;
+    const startRatio = segmentStart / characters.length;
+    const endRatio = end / characters.length;
+    segments.push({
+      ...placement,
+      text: segmentText,
+      x1: placement.x1 + width * startRatio,
+      x2: placement.x1 + width * endRatio,
+      href: segmentHref,
+      hasEOL: end === characters.length && placement.hasEOL,
+      continuation: segments.length > 0,
+    });
+    segmentText = "";
+  };
+
+  const tokenRanges: Array<{
+    start: number;
+    end: number;
+    whitespace: boolean;
+  }> = [];
+  let tokenStart = 0;
+  let tokenWhitespace = /\s/.test(characters[0] ?? "");
+  for (let index = 1; index <= characters.length; index += 1) {
+    const whitespace =
+      index < characters.length && /\s/.test(characters[index] ?? "");
+    if (index === characters.length || whitespace !== tokenWhitespace) {
+      tokenRanges.push({
+        start: tokenStart,
+        end: index,
+        whitespace: tokenWhitespace,
+      });
+      tokenStart = index;
+      tokenWhitespace = whitespace;
+    }
+  }
+
+  for (const { start, end, whitespace } of tokenRanges) {
+    const tokenBox = {
+      ...placement,
+      x1: placement.x1 + (width * start) / characters.length,
+      x2: placement.x1 + (width * end) / characters.length,
+    };
+    const tokenWidth = tokenBox.x2 - tokenBox.x1;
+    const hrefs = new Set(
+      regions
+        .filter((region) =>
+          region.areas.some((area) => {
+            if (!rectanglesOverlap(tokenBox, area)) return false;
+            if (!whitespace) return true;
+            const overlapStart = Math.max(tokenBox.x1, Math.min(area[0], area[2]));
+            const overlapEnd = Math.min(tokenBox.x2, Math.max(area[0], area[2]));
+            return overlapEnd - overlapStart >= tokenWidth * 0.8;
+          }),
+        )
+        .map((region) => region.href),
+    );
+    const href = hrefs.size === 1 ? hrefs.values().next().value : undefined;
+    if (segmentText && href !== segmentHref) {
+      flushSegment(start);
+      segmentStart = start;
+    }
+    if (!segmentText) {
+      segmentHref = href;
+      segmentStart = start;
+    }
+    segmentText += characters.slice(start, end).join("");
+  }
+  flushSegment(characters.length);
+  return segments;
+}
+
 function pdfLinkHref(annotation: {
   url?: unknown;
   unsafeUrl?: unknown;
@@ -1172,7 +1271,7 @@ function pageRichText(
   const reconstructWrappedCoverLetterParagraph =
     placements[0]?.text === "Cover Letter" &&
     placements.some((placement) => placement.text.length >= 80);
-  const hrefCandidatesByItem = new Map<number, Set<string>>();
+  const linkRegions: PdfLinkRegion[] = [];
 
   for (const value of annotations) {
     if (!value || typeof value !== "object") continue;
@@ -1188,26 +1287,22 @@ function pageRichText(
     if (!href) continue;
     const areas = pdfLinkAreas(annotation);
     if (!areas.length) continue;
-    const matches = placements.filter(
-      (placement) =>
-        placement.text.trim() &&
-        areas.some((area) => rectanglesOverlap(placement, area)),
-    );
-    if (!matches.length) continue;
-    for (const match of matches) {
-      const candidates = hrefCandidatesByItem.get(match.index) ?? new Set();
-      candidates.add(href);
-      hrefCandidatesByItem.set(match.index, candidates);
-    }
+    if (
+      !placements.some(
+        (placement) =>
+          placement.text.trim() &&
+          areas.some((area) => rectanglesOverlap(placement, area)),
+      )
+    )
+      continue;
+    linkRegions.push({ href, areas });
   }
 
-  const hrefByItem = new Map<number, string>();
-  for (const [index, candidates] of hrefCandidatesByItem) {
-    if (candidates.size === 1) {
-      hrefByItem.set(index, candidates.values().next().value as string);
-    }
-  }
-  if (!hrefByItem.size) return undefined;
+  if (!linkRegions.length) return undefined;
+  const linkedPlacements = placements.flatMap((placement) =>
+    splitPdfTextPlacement(placement, linkRegions),
+  );
+  if (!linkedPlacements.some((placement) => placement.href)) return undefined;
 
   const lines: string[] = [];
   let currentLine: Array<{ text: string; href?: string }> = [];
@@ -1239,7 +1334,7 @@ function pageRichText(
     currentParagraph = [];
   };
 
-  for (const placement of placements) {
+  for (const placement of linkedPlacements) {
     const startsNewLine =
       currentLine.length > 0 &&
       ((typeof currentY === "number" &&
@@ -1278,13 +1373,14 @@ function pageRichText(
     }
     if (
       currentLine.length &&
-      !currentLine[currentLine.length - 1].text.endsWith(" ")
+      !currentLine[currentLine.length - 1].text.endsWith(" ") &&
+      !placement.continuation
     ) {
       currentLine.push({ text: " " });
     }
     currentLine.push({
       text: placement.text,
-      href: hrefByItem.get(placement.index),
+      href: placement.href,
     });
     currentLineEndsAtEol = placement.hasEOL;
     currentY = placement.y;

@@ -1102,6 +1102,14 @@ test("keeps wrapped cover letter prose in one rich paragraph after PDF import", 
     "Sincerely,",
   ]);
   assert.equal(paragraphText?.filter((text) => text === wrappedParagraph).length, 1);
+  const importedBlocks = richDocumentToBlocks(imported.richText ?? "");
+  const wrappedBlock = importedBlocks?.find(
+    (block) => block.text.map((run) => run.text).join("") === wrappedParagraph,
+  );
+  assert.deepEqual(
+    wrappedBlock?.text.filter((run) => run.href),
+    [{ text: "products", href: "https://example.com/products" }],
+  );
   assert.equal(paragraphText?.filter((text) => text === "").length, 2);
   assert.equal(
     richDocumentToPlainText(imported.richText ?? "").split("\n").filter(
