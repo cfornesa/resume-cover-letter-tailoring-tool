@@ -61,6 +61,18 @@ fixture paragraphs can obscure the exact authored block boundaries under test.
 assert the explicit empty paragraph separately from the importer-created page-join
 gap.
 
+Production rich cover-letter PDF joins add one imported blank block between pages;
+when a fixture contains authored gaps before multiple joins, the expected block
+order must account for both kinds of blank blocks.
+
+**Why:** A long export can have page joins in the middle of the authored
+content, so counting only authored empty paragraphs makes the regression
+assertion fail for the wrong reason or miss a stateful join bug.
+
+**How to apply:** Keep rich cover-letter fixture paragraphs short and linked on
+each page, then assert the full block sequence and subtract the known page-join
+separators when checking authored blank-line count.
+
 PDF text extraction does not carry authored paragraph semantics; visual wrapping
 and authored block boundaries must be distinguished through stable exporter
 geometry and tested together with intentional blank paragraphs.

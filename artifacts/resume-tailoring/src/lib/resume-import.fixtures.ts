@@ -427,6 +427,16 @@ export const exportedCoverLetterBlankParagraphAtPdfPageBoundary =
     ].join(""),
   );
 
+export const exportedCoverLetterRepeatedBlankParagraphsAcrossPdfPageJoins =
+  serializeRichDocument(
+    Array.from({ length: 120 }, (_, index) => {
+      const paragraph = `<p>Cover letter paragraph ${index + 1}: led teams through measurable product delivery with <a href="https://example.com/cover-letter-portfolio">portfolio.</a></p>`;
+      const authoredGap =
+        index === 34 || index === 74 ? "<p></p><p></p>" : "";
+      return `${paragraph}${authoredGap}`;
+    }).join(""),
+  );
+
 export const exportedCoverLetterWrappedParagraph = serializeRichDocument(
   [
     "<p>Dear Hiring Committee,</p>",

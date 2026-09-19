@@ -20,6 +20,7 @@ import {
   blankParagraphAtPdfPageBreak,
   blankParagraphsAcrossPdfPageJoins,
   exportedCoverLetterBlankParagraphAtPdfPageBoundary,
+  exportedCoverLetterRepeatedBlankParagraphsAcrossPdfPageJoins,
   exportedCoverLetterWrappedParagraph,
   exportedResumeBlankParagraphAtPdfPageBoundary,
   fragmentedTextPdfFixture,
@@ -1025,6 +1026,49 @@ test("preserves a cover letter blank paragraph at a generated PDF page boundary"
       .split("\n")
       .filter((text) => text === "").length,
     2,
+  );
+});
+
+test("preserves repeated cover letter blank paragraphs across generated PDF page joins", async () => {
+  const exported = createExportFile(
+    "coverLetter",
+    "pdf",
+    exportedCoverLetterRepeatedBlankParagraphsAcrossPdfPageJoins,
+  );
+  const imported = await importResumeFile({
+    name: exported.filename,
+    type: exported.mimeType,
+    size: exported.blob.size,
+    arrayBuffer: () => exported.blob.arrayBuffer(),
+  });
+  const paragraphText = richDocumentToBlocks(imported.richText ?? "")?.map(
+    (block) => block.text.map((run) => run.text).join(""),
+  );
+  const paragraphContent = Array.from(
+    { length: 120 },
+    (_, index) =>
+      `Cover letter paragraph ${index + 1}: led teams through measurable product delivery with portfolio.`,
+  );
+  const expectedBlocks = [
+    "Cover Letter",
+    ...paragraphContent.flatMap((text, index) =>
+      index === 34 || index === 74
+        ? [text, "", ""]
+        : index === 44 || index === 92
+          ? [text, ""]
+          : [text],
+    ),
+  ];
+
+  assert.equal(imported.format, "pdf");
+  assert.deepEqual(paragraphText, expectedBlocks);
+  assert.equal(
+    paragraphText?.filter((text) => text === "").length,
+    6,
+  );
+  assert.equal(
+    paragraphText?.filter((text) => text === "").length - 2,
+    4,
   );
 });
 
