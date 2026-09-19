@@ -140,6 +140,24 @@ test('keeps authored rich hard breaks in downloadable Markdown', () => {
   );
 });
 
+test('keeps imported HTML empty paragraphs in downloadable Markdown', () => {
+  const markdown = serializeMarkdown(
+    'resume',
+    importedHtmlBlankParagraphContent,
+  );
+  const body = markdown
+    .replace(/^# Tailored Resume\n\n/, '')
+    .trimEnd();
+
+  assert.deepEqual(body.split('\n'), [
+    'Before the imported gap',
+    '',
+    '',
+    '',
+    'After the imported gap with [a link](https://example.com/after)',
+  ]);
+});
+
 test('renders authored rich hard breaks as separate Markdown lines', () => {
   const rendered = new MarkdownIt().render(
     serializeMarkdown('resume', richHardBreakContent),

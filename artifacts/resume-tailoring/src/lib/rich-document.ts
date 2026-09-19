@@ -698,6 +698,9 @@ export function richDocumentToMarkdown(value: string): string {
   let previous: RichDocumentBlock | undefined;
 
   for (const block of blocks) {
+    const text = richRunsToMarkdown(block.text);
+    const emptyParagraph =
+      block.kind === 'paragraph' && text.length === 0;
     if (previous) {
       const previousWasList = previous.kind === 'list-item';
       const currentIsList = block.kind === 'list-item';
@@ -707,12 +710,14 @@ export function richDocumentToMarkdown(value: string): string {
         (block.level ?? 0) === 0 &&
         previous.listId !== block.listId;
 
-      if (!previousWasList || !currentIsList || separateRootLists) {
+      if (
+        !emptyParagraph &&
+        (!previousWasList || !currentIsList || separateRootLists)
+      ) {
         lines.push('');
       }
     }
 
-    const text = richRunsToMarkdown(block.text);
     if (block.kind === 'heading') {
       lines.push(`${'#'.repeat(block.level ?? 1)} ${text}`);
     } else if (block.kind === 'blockquote') {
