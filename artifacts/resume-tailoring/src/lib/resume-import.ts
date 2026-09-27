@@ -1070,6 +1070,26 @@ function pdfTextPlacements(items: unknown[]): PdfTextPlacement[] {
   return placements;
 }
 
+function firstPdfVisualLineLength(placements: PdfTextPlacement[]): number {
+  const firstPlacement = placements[0];
+  if (!firstPlacement) return 0;
+
+  let length = 0;
+  let previousPlacement: PdfTextPlacement | undefined;
+  for (const placement of placements) {
+    if (
+      previousPlacement &&
+      (Math.abs(placement.y - firstPlacement.y) > 2 ||
+        previousPlacement.hasEOL)
+    ) {
+      break;
+    }
+    length += placement.text.length;
+    previousPlacement = placement;
+  }
+  return length;
+}
+
 function rectanglesOverlap(
   left: Pick<PdfTextPlacement, "x1" | "y1" | "x2" | "y2">,
   right: number[],
@@ -1415,7 +1435,7 @@ function pageRichText(
     richText: serializeRichDocument(lines.join(""), { provenance: "imported" }),
     startsWithWrappedParagraph:
       reconstructWrappedCoverLetterParagraph &&
-      linkedPlacements[0]?.text.length >= 90,
+      firstPdfVisualLineLength(linkedPlacements) >= 90,
     endsWithWrappedParagraph,
   };
 }
@@ -1474,10 +1494,11 @@ async function readPdfFile(file: ResumeImportFile): Promise<PdfPageImport> {
         pdfTextPlacements(pageInputs[0]?.items ?? [])[0]?.text ===
         "Cover Letter";
       for (const [pageIndex, pageInput] of pageInputs.entries()) {
+        const placements = pdfTextPlacements(pageInput.items);
         const shouldReconstructWrappedParagraph =
           isCoverLetterPdf &&
           pageIndex > 0 &&
-          pdfTextPlacements(pageInput.items)[0]?.text.length >= 90;
+          firstPdfVisualLineLength(placements) >= 90;
         const richPage = pageRichText(
           pageInput.items,
           pageInput.annotations,

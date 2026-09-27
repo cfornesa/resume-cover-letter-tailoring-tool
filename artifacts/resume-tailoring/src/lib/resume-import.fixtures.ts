@@ -464,6 +464,23 @@ export const exportedCoverLetterParagraphAcrossPdfPageBreak =
     ].join(""),
   );
 
+const coverLetterPageBreakPrefix =
+  "I partnered with teams to build accessible products and improve results for customers.";
+
+export const exportedCoverLetterInlineLinkAcrossPdfPageBreak =
+  serializeRichDocument(
+    [
+      "<p></p>",
+      `<p>${Array.from(
+        { length: 45 },
+        (_, index) =>
+          `In project cycle ${index + 1}, I supported customers and teammates with reliable product delivery.`,
+      ).join("\n")}<br>${coverLetterPageBreakPrefix} <a href="https://example.com/cover-letter-portfolio">my portfolio</a><strong> continues with specific examples and measurable results that fit the organization goals.</strong></p>`,
+      "<p></p>",
+      "<p>Thank you for your consideration and for reviewing my application.</p>",
+    ].join(""),
+  );
+
 const pageBreakLink = "https://example.com/page-break";
 
 export const blankParagraphAtPdfPageBreak = multiPageFragmentedTextPdfFixture([

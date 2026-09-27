@@ -20,6 +20,7 @@ import {
   blankParagraphAtPdfPageBreak,
   blankParagraphsAcrossPdfPageJoins,
   exportedCoverLetterBlankParagraphAtPdfPageBoundary,
+  exportedCoverLetterInlineLinkAcrossPdfPageBreak,
   exportedCoverLetterParagraphAcrossPdfPageBreak,
   exportedCoverLetterRepeatedBlankParagraphsAcrossPdfPageJoins,
   exportedCoverLetterWrappedParagraph,
@@ -1154,6 +1155,57 @@ test("preserves a cover letter paragraph across a generated PDF page break", asy
   ]);
   assert.equal(paragraphText?.filter((text) => text === expectedProse).length, 1);
   assert.equal(paragraphText?.filter((text) => text === "").length, 2);
+});
+
+test("preserves an inline link and authored blank paragraphs in a page-spanning cover letter paragraph", async () => {
+  const exported = createExportFile(
+    "coverLetter",
+    "pdf",
+    exportedCoverLetterInlineLinkAcrossPdfPageBreak,
+  );
+  const imported = await importResumeFile({
+    name: exported.filename,
+    type: exported.mimeType,
+    size: exported.blob.size,
+    arrayBuffer: () => exported.blob.arrayBuffer(),
+  });
+  const blocks = richDocumentToBlocks(imported.richText ?? "");
+  const blockText = (block: NonNullable<typeof blocks>[number]) =>
+    block.text.map((run) => run.text).join("");
+  const targetBlockIndex =
+    blocks?.findIndex((block) =>
+      blockText(block).includes("In project cycle 1"),
+    ) ?? -1;
+  const targetBlock =
+    targetBlockIndex >= 0 ? blocks?.[targetBlockIndex] : undefined;
+  const expectedSourceParagraph = richDocumentToBlocks(
+    exportedCoverLetterInlineLinkAcrossPdfPageBreak,
+  )?.find((block) => blockText(block).includes("In project cycle 1"));
+  const normalizeWhitespace = (text: string) => text.replace(/\s+/g, " ").trim();
+  const linkRuns = targetBlock?.text.filter((run) => run.href) ?? [];
+
+  assert.equal(imported.format, "pdf");
+  assert.ok(targetBlock, "the wrapped source paragraph should be imported");
+  assert.equal(
+    blocks?.filter((block) => blockText(block).includes("In project cycle 1"))
+      .length,
+    1,
+  );
+  assert.equal(
+    normalizeWhitespace(blockText(targetBlock!)),
+    normalizeWhitespace(blockText(expectedSourceParagraph!)),
+  );
+  assert.equal(
+    linkRuns.map((run) => run.text).join(" "),
+    "my portfolio",
+  );
+  assert.ok(
+    linkRuns.every(
+      (run) => run.href === "https://example.com/cover-letter-portfolio",
+    ),
+  );
+  assert.equal(blockText(blocks![targetBlockIndex - 1]), "");
+  assert.equal(blockText(blocks![targetBlockIndex + 1]), "");
 });
 
 test("preserves repeated blank lines in link-free PDF imports", async () => {
