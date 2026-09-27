@@ -84,13 +84,14 @@ merging every adjacent line breaks existing hard-break and short-paragraph impor
 assert the wrapped text is one rich block, and retain separate blank-line
 assertions for nearby authored blocks.
 
-Cover-letter PDF imports must carry wrapped-paragraph state across page results,
-strip rich-document markers before joining page HTML, and restore a word separator
-at the page seam.
+Cover-letter PDF joins need confidence from both sides: a substantial final
+paragraph can justify checking a short first line on the next page, but short
+paragraph starts still need corroborating continuation text.
 
-**Why:** PDF extraction resets line coordinates at each page and page-local rich
-serialization otherwise turns one paragraph into separate blocks or joins words.
+**Why:** PDF extraction resets line coordinates at each page; relying only on the
+next page's first visual line rejects valid short continuations, while relying on
+the previous page alone can merge unrelated paragraphs.
 
-**How to apply:** Merge only when the prior page ends and the next page starts
-with a confidently wrapped cover-letter line; retain normal page separators for
-other pages and keep authored blank-line assertions around the merge.
+**How to apply:** Carry wrapped-paragraph confidence across cover-letter pages,
+strip rich-document markers before joining page HTML, and restore a word
+separator at the seam. Keep short-paragraph and authored-blank-line assertions.

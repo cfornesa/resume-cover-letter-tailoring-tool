@@ -1292,13 +1292,18 @@ function pdfLinkHref(annotation: {
 function pageRichText(
   items: unknown[],
   annotations: unknown[],
-  options: { reconstructWrappedCoverLetterParagraph?: boolean } = {},
+  options: {
+    reconstructWrappedCoverLetterParagraph?: boolean;
+    allowShortStartingWrappedParagraph?: boolean;
+  } = {},
 ): PdfRichPageImport | undefined {
   const placements = pdfTextPlacements(items);
   const reconstructWrappedCoverLetterParagraph =
     options.reconstructWrappedCoverLetterParagraph ??
     (placements[0]?.text === "Cover Letter" &&
       placements.some((placement) => placement.text.length >= 80));
+  const allowShortStartingWrappedParagraph =
+    options.allowShortStartingWrappedParagraph ?? false;
   const linkRegions: PdfLinkRegion[] = [];
 
   for (const value of annotations) {
@@ -1341,6 +1346,7 @@ function pageRichText(
   let currentParagraph: Array<Array<{ text: string; href?: string }>> = [];
   let currentY: number | undefined;
   let currentLineEndsAtEol = false;
+  let firstParagraphCharacterCount: number | undefined;
   const renderLine = (line: Array<{ text: string; href?: string }>) =>
     line
       .map(({ text, href }) =>
@@ -1360,6 +1366,17 @@ function pageRichText(
   };
   const flushParagraph = () => {
     if (!currentParagraph.length) return;
+    if (firstParagraphCharacterCount === undefined) {
+      firstParagraphCharacterCount = currentParagraph.reduce(
+        (total, line) =>
+          total +
+          line.reduce(
+            (lineLength, part) => lineLength + part.text.length,
+            0,
+          ),
+        0,
+      );
+    }
     lines.push(
       `<p>${currentParagraph.map((line) => renderLine(line)).join(" ")}</p>`,
     );
@@ -1379,6 +1396,10 @@ function pageRichText(
       const previousVisualLineLength =
         previousVisualLine?.reduce((length, part) => length + part.text.length, 0) ??
         0;
+      const isShortStartingContinuation =
+        allowShortStartingWrappedParagraph &&
+        lines.length === 0 &&
+        currentParagraph.length === 1;
       const isSyntheticTitleTransition =
         reconstructWrappedCoverLetterParagraph &&
         lines.length === 0 &&
@@ -1390,7 +1411,8 @@ function pageRichText(
         (Math.abs(placement.y - currentY) > 15 ||
           (currentParagraph.length > 0 &&
             previousVisualLineLength < 80 &&
-            placement.text.length >= 80));
+            placement.text.length >= 80 &&
+            !isShortStartingContinuation));
       if (paragraphBoundary) {
         flushParagraph();
       }
@@ -1428,14 +1450,26 @@ function pageRichText(
     currentY = placement.y;
   }
   flushLine();
+  const finalParagraphCharacterCount = currentParagraph.reduce(
+    (total, line) =>
+      total +
+      line.reduce(
+        (lineLength, part) => lineLength + part.text.length,
+        0,
+      ),
+    0,
+  );
   const endsWithWrappedParagraph =
-    reconstructWrappedCoverLetterParagraph && currentParagraph.length > 0;
+    reconstructWrappedCoverLetterParagraph &&
+    finalParagraphCharacterCount >= 90;
   flushParagraph();
   return {
     richText: serializeRichDocument(lines.join(""), { provenance: "imported" }),
     startsWithWrappedParagraph:
       reconstructWrappedCoverLetterParagraph &&
-      firstPdfVisualLineLength(linkedPlacements) >= 90,
+      (firstPdfVisualLineLength(linkedPlacements) >= 90 ||
+        (allowShortStartingWrappedParagraph &&
+          (firstParagraphCharacterCount ?? 0) >= 90)),
     endsWithWrappedParagraph,
   };
 }
@@ -1495,15 +1529,24 @@ async function readPdfFile(file: ResumeImportFile): Promise<PdfPageImport> {
         "Cover Letter";
       for (const [pageIndex, pageInput] of pageInputs.entries()) {
         const placements = pdfTextPlacements(pageInput.items);
+        const previousPage = richPages[richPages.length - 1];
+        const allowShortStartingWrappedParagraph =
+          isCoverLetterPdf &&
+          pageIndex > 0 &&
+          previousPage?.endsWithWrappedParagraph === true;
         const shouldReconstructWrappedParagraph =
           isCoverLetterPdf &&
           pageIndex > 0 &&
-          firstPdfVisualLineLength(placements) >= 90;
+          (firstPdfVisualLineLength(placements) >= 90 ||
+            allowShortStartingWrappedParagraph);
         const richPage = pageRichText(
           pageInput.items,
           pageInput.annotations,
           shouldReconstructWrappedParagraph
-            ? { reconstructWrappedCoverLetterParagraph: true }
+            ? {
+                reconstructWrappedCoverLetterParagraph: true,
+                allowShortStartingWrappedParagraph,
+              }
             : undefined,
         );
         if (richPage) {

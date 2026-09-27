@@ -23,6 +23,7 @@ import {
   exportedCoverLetterInlineLinkAcrossPdfPageBreak,
   exportedCoverLetterParagraphAcrossPdfPageBreak,
   exportedCoverLetterRepeatedBlankParagraphsAcrossPdfPageJoins,
+  exportedCoverLetterShortFinalLineAcrossPdfPageBreak,
   exportedCoverLetterWrappedParagraph,
   exportedResumeBlankParagraphAtPdfPageBoundary,
   fragmentedTextPdfFixture,
@@ -1155,6 +1156,82 @@ test("preserves a cover letter paragraph across a generated PDF page break", asy
   ]);
   assert.equal(paragraphText?.filter((text) => text === expectedProse).length, 1);
   assert.equal(paragraphText?.filter((text) => text === "").length, 2);
+});
+
+test("preserves a short final wrapped line across a cover letter PDF page break", async () => {
+  const exported = createExportFile(
+    "coverLetter",
+    "pdf",
+    exportedCoverLetterShortFinalLineAcrossPdfPageBreak,
+  );
+  const { getDocument } = await import("pdfjs-dist/legacy/build/pdf.mjs");
+  const pdf = await getDocument({
+    data: new Uint8Array(await exported.blob.arrayBuffer()),
+    isEvalSupported: false,
+    useSystemFonts: false,
+  }).promise;
+  try {
+    assert.equal(pdf.numPages, 2);
+    const firstPage = await pdf.getPage(1);
+    const firstPageText = (await firstPage.getTextContent()).items.filter(
+      (item): item is typeof item & { str: string; transform: number[] } =>
+        "str" in item && typeof item.str === "string",
+    );
+    const finalLineY = Math.min(
+      ...firstPageText.map((item) => item.transform[5]),
+    );
+    const finalPageOneLine = firstPageText
+      .filter((item) => Math.abs(item.transform[5] - finalLineY) < 2)
+      .map((item) => item.str)
+      .join("");
+    assert.equal(
+      finalPageOneLine,
+      "At the page boundary, I kept this paragraph going.",
+    );
+
+    const secondPage = await pdf.getPage(2);
+    const secondPageText = (await secondPage.getTextContent()).items.filter(
+      (item): item is typeof item & { str: string; transform: number[] } =>
+        "str" in item && typeof item.str === "string",
+    );
+    const firstPageTwoY = Math.max(
+      ...secondPageText.map((item) => item.transform[5]),
+    );
+    const firstPageTwoLine = secondPageText
+      .filter((item) => Math.abs(item.transform[5] - firstPageTwoY) < 2)
+      .map((item) => item.str)
+      .join("");
+    assert.equal(firstPageTwoLine, "The same thought continues here.");
+  } finally {
+    await pdf.destroy();
+  }
+
+  const imported = await importResumeFile({
+    name: exported.filename,
+    type: exported.mimeType,
+    size: exported.blob.size,
+    arrayBuffer: () => exported.blob.arrayBuffer(),
+  });
+  const paragraphText = richDocumentToBlocks(imported.richText ?? "")?.map(
+    (block) => block.text.map((run) => run.text).join(""),
+  );
+  const expectedParagraph = richDocumentToBlocks(
+    exportedCoverLetterShortFinalLineAcrossPdfPageBreak,
+  )?.[0]?.text.map((run) => run.text).join("");
+  const normalizeWhitespace = (text: string) =>
+    text.replace(/\s+/g, " ").trim();
+
+  assert.equal(imported.format, "pdf");
+  assert.deepEqual(
+    paragraphText?.map(normalizeWhitespace),
+    [
+      "Cover Letter",
+      normalizeWhitespace(expectedParagraph ?? ""),
+      "",
+      "Thank you for your consideration.",
+    ],
+  );
+  assert.equal(paragraphText?.filter((text) => text === "").length, 1);
 });
 
 test("preserves an inline link and authored blank paragraphs in a page-spanning cover letter paragraph", async () => {

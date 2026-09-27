@@ -464,6 +464,22 @@ export const exportedCoverLetterParagraphAcrossPdfPageBreak =
     ].join(""),
   );
 
+const shortFinalLineCoverLetterParagraph = [
+  ...Array.from(
+    { length: 46 },
+    (_, index) =>
+      `Cycle ${index + 1}: I built accessible products with customers and teammates and measured results.`,
+  ),
+  "At the page boundary, I kept this paragraph going.",
+  "The same thought continues here.",
+  "I kept building on that work, sharing concrete outcomes and responsibilities with the team.",
+].join("<br>");
+
+export const exportedCoverLetterShortFinalLineAcrossPdfPageBreak =
+  serializeRichDocument(
+    `<p>${shortFinalLineCoverLetterParagraph}</p><p></p><p>Thank you for your consideration.</p>`,
+  );
+
 const coverLetterPageBreakPrefix =
   "I partnered with teams to build accessible products and improve results for customers.";
 
