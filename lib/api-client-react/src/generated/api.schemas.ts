@@ -174,6 +174,10 @@ export interface Resume {
 }
 
 export interface ParsedJobDescription {
+  /** @maxLength 200 */
+  company?: string;
+  /** @maxLength 200 */
+  roleTitle?: string;
   /**
      * @maxItems 500
      * @items.minLength 1

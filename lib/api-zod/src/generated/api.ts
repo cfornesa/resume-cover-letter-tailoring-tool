@@ -168,6 +168,10 @@ export const ParseJobDescriptionBody = zod.object({
   "organization": zod.string().min(1).max(parseJobDescriptionBodyOrganizationMax).optional()
 })
 
+export const parseJobDescriptionResponseCompanyMax = 200;
+
+export const parseJobDescriptionResponseRoleTitleMax = 200;
+
 export const parseJobDescriptionResponseRequiredKeywordsItemMax = 200;
 
 export const parseJobDescriptionResponseRequiredKeywordsMax = 500;
@@ -183,6 +187,8 @@ export const parseJobDescriptionResponseSeniorityLevelMax = 100;
 
 
 export const ParseJobDescriptionResponse = zod.object({
+  "company": zod.string().max(parseJobDescriptionResponseCompanyMax).optional(),
+  "roleTitle": zod.string().max(parseJobDescriptionResponseRoleTitleMax).optional(),
   "requiredKeywords": zod.array(zod.string().min(1).max(parseJobDescriptionResponseRequiredKeywordsItemMax)).max(parseJobDescriptionResponseRequiredKeywordsMax),
   "preferredKeywords": zod.array(zod.string().min(1).max(parseJobDescriptionResponsePreferredKeywordsItemMax)).max(parseJobDescriptionResponsePreferredKeywordsMax),
   "industry": zod.string().min(1).max(parseJobDescriptionResponseIndustryMax),
@@ -236,6 +242,10 @@ export const generateContentBodyProfileEducationItemDetailsMax = 3000;
 export const generateContentBodyProfileEducationMax = 50;
 
 export const generateContentBodyResumeTextMax = 100000;
+
+export const generateContentBodyParsedJDCompanyMax = 200;
+
+export const generateContentBodyParsedJDRoleTitleMax = 200;
 
 export const generateContentBodyParsedJDRequiredKeywordsItemMax = 200;
 
@@ -292,6 +302,8 @@ export const GenerateContentBody = zod.object({
 }).nullish(),
   "resumeText": zod.string().min(1).max(generateContentBodyResumeTextMax),
   "parsedJD": zod.object({
+  "company": zod.string().max(generateContentBodyParsedJDCompanyMax).optional(),
+  "roleTitle": zod.string().max(generateContentBodyParsedJDRoleTitleMax).optional(),
   "requiredKeywords": zod.array(zod.string().min(1).max(generateContentBodyParsedJDRequiredKeywordsItemMax)).max(generateContentBodyParsedJDRequiredKeywordsMax),
   "preferredKeywords": zod.array(zod.string().min(1).max(generateContentBodyParsedJDPreferredKeywordsItemMax)).max(generateContentBodyParsedJDPreferredKeywordsMax),
   "industry": zod.string().min(1).max(generateContentBodyParsedJDIndustryMax),
@@ -323,6 +335,10 @@ export const GenerateContentResponse = zod.object({
  */
 export const checkAtsBodyGeneratedContentMax = 100000;
 
+export const checkAtsBodyParsedJDCompanyMax = 200;
+
+export const checkAtsBodyParsedJDRoleTitleMax = 200;
+
 export const checkAtsBodyParsedJDRequiredKeywordsItemMax = 200;
 
 export const checkAtsBodyParsedJDRequiredKeywordsMax = 500;
@@ -350,6 +366,8 @@ export const checkAtsBodyOrganizationMax = 200;
 export const CheckAtsBody = zod.object({
   "generatedContent": zod.string().min(1).max(checkAtsBodyGeneratedContentMax),
   "parsedJD": zod.object({
+  "company": zod.string().max(checkAtsBodyParsedJDCompanyMax).optional(),
+  "roleTitle": zod.string().max(checkAtsBodyParsedJDRoleTitleMax).optional(),
   "requiredKeywords": zod.array(zod.string().min(1).max(checkAtsBodyParsedJDRequiredKeywordsItemMax)).max(checkAtsBodyParsedJDRequiredKeywordsMax),
   "preferredKeywords": zod.array(zod.string().min(1).max(checkAtsBodyParsedJDPreferredKeywordsItemMax)).max(checkAtsBodyParsedJDPreferredKeywordsMax),
   "industry": zod.string().min(1).max(checkAtsBodyParsedJDIndustryMax),

@@ -374,6 +374,12 @@ components:
       type: object
       additionalProperties: false
       properties:
+        company:
+          type: string
+          maxLength: 200
+        roleTitle:
+          type: string
+          maxLength: 200
         requiredKeywords:
           type: array
           maxItems: 500

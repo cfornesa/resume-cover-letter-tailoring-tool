@@ -119,6 +119,8 @@ export type Resume = z.infer<typeof ResumeSchema>;
 
 export const ParsedJobDescriptionSchema = z
   .object({
+    company: z.string().max(200).optional(),
+    roleTitle: z.string().max(200).optional(),
     requiredKeywords: z.array(KeywordSchema).max(500),
     preferredKeywords: z.array(KeywordSchema).max(500),
     industry: NonEmptyTextSchema.max(200),
