@@ -1,0 +1,50 @@
+- [GitHub sync constraints](github-sync.md) — verify remote contents separately because Git HTTPS credentials and bulk Git-data writes may be unavailable.
+- [Shared contract generation](shared-contracts.md) — keep runtime domain schemas canonical; disable only the Zod generator barrel to avoid export collisions.
+- [Workspace validation setup](workspace-validation.md) — refresh generated library output and provide Vite env vars when local workspace links or builds are stale.
+- [Dependency-free browser tests](real-browser-tests.md) — Node’s WebSocket plus the bundled Chromium binary can exercise real IndexedDB without adding a browser-test package.
+- [Artifact dependency installation](artifact-dependency-install.md) — restore declared artifact packages before debugging missing preview imports.
+- [OpenAPI URI compatibility](openapi-zod-uri-compatibility.md) — use HTTP(S) patterns for generated operation URI fields while keeping runtime URL validation strict.
+- [Cross-tab draft safety](cross-tab-drafts.md) — local draft sync needs change notifications plus compare-and-swap writes to prevent stale tabs from overwriting newer text.
+- [Browser storage recovery](storage-recovery.md) — discard failed IndexedDB opens so a later retry can recover after browser policy changes.
+- [Parity CLI fixture tests](parity-cli-tests.md) — preserve a temporary repository cwd by invoking the scripts package's local tsx binary directly.
+- [Desktop viewer verification](desktop-viewer-verification.md) — temporary viewer installs update `.replit`; restore validated project config after manual export checks.
+- [Related-record restoration](related-record-restoration.md) — restore generated records only after validating required parent records in one transaction.
+- [Production guard privacy](production-guard-privacy.md) — CI fixture checks should expose only safe stage labels, never build, source, or provider output.
+- [Production guard process cleanup](production-guard-process-cleanup.md) — signal-terminated Node children can keep exitCode null; cleanup must also inspect signalCode.
+- [Production error marker](production-error-marker.md) — sanitize allowed errors in the production hook so the safe marker survives without leaking logger details.
+- [Mounted history smoke tests](mounted-history-smoke.md) — reload the mounted route after browser back/forward before asserting SPA content in headless Chromium.
+- [Mounted browser module imports](mounted-browser-module-paths.md) — browser smoke imports must include the Vite base prefix when seeding mounted IndexedDB state.
+- [Browser provider-error privacy](browser-provider-error-privacy.md) — assert sanitized error feedback separately from visible source editors that intentionally retain submitted text.
+- [Browser hydration readiness](browser-hydration-readiness.md) — DOM controls can exist before IndexedDB hydration or React handlers are ready; synchronize on restored values or a mounted state marker.
+- [Workflow validation resilience](workflow-validation-resilience.md) — parse workflow YAML before actionlint because malformed input can make the WASM linter throw instead of returning diagnostics.
+- [Task sync CLI paths](task-sync-cli-paths.md) — resolve repository-relative inventory and mapping files when pnpm changes the filtered script cwd.
+- [Provider reset browser coverage](provider-reset-browser-coverage.md) — provider access is transient while local drafts and generated records survive navigation and reload.
+- [Mounted provider envelope coverage](mounted-provider-envelope-coverage.md) — real-provider smoke fixtures must classify each operation and preserve each adapter’s wire envelope.
+- [Library switch browser coverage](library-switch-browser-coverage.md) — seed saved-job fixtures from the mounted library and assert ID, source text, and parsed fields after switching and reload.
+- [Production logger bindings](production-logger-bindings.md) — Pino child and setBindings context bypass call-field hooks and must be sanitized separately while preserving pino-http serializers.
+- [Express startup errors](express-startup-errors.md) — attach startup diagnostics to server events because Express can route listen errors through the callback.
+- [Browser provider fixtures](browser-provider-fixtures.md) — page-reload tests must reinstall page-memory provider mocks and transient settings before retrying provider-backed actions.
+- [In-flight generated results](in-flight-generated-results.md) — cross-tab deletion can clear a saved baseline before a late provider response returns; retain request ownership separately until completion.
+- [Browser AI profile storage](provider-profile-storage.md) — keep provider metadata in localStorage and keys in sessionStorage to survive refresh without sharing credentials across tabs.
+- [Workspace sync partial success](workspace-sync-partial-success.md) — confirm primary local saves separately from retryable active-workspace handoffs.
+- [Paginated filter fixtures](paginated-filter-fixtures.md) — use a token shared by every seeded record and derive expected page IDs from the same sorted archive.
+- [Browser test baseline comparison](browser-test-baseline-comparison.md) — compare a focused browser failure against HEAD when it stops before changed assertions.
+- [Persona-free generation snapshots](persona-free-generation-snapshots.md) — workspace hydration must load unassigned generations by job, not only through the Persona index.
+- [Configured provider matrices](configured-provider-matrices.md) — runtime registration and privacy fixtures should derive from one configured adapter factory.
+- [API test environment isolation](api-test-isolation.md) — tests that matrix provider retry environment variables must run in isolated test processes.
+- [Browser test loader](browser-test-loader.md) — run browser smoke tests through the workspace package's tsx loader so extensionless TypeScript imports resolve.
+- [Published provider smoke checks](published-provider-smoke.md) — production fixtures are unavailable; live generation requires an approved upstream credential, while health and privacy checks remain provider-independent.
+- [Database status side effects](database-status-side-effects.md) — database reachability checks may update root toolchain configuration; restore unrelated config before finishing verification.
+- [Credential rotation schema](provider-credential-rotation.md) — apply additive credential encryption columns before restarting code that selects them.
+- [TipTap package targeting](tiptap-package-targeting.md) — add editor dependencies to the frontend workspace package, not the monorepo root.
+- [Rich source persistence validation](rich-source-persistence.md) — parsed job saves must preserve optional rich source data while validating normalized visible text.
+- [Rich export/import line fidelity](rich-roundtrip-breaks.md) — PDF geometry and DOCX empty paragraphs both matter when round-tripping authored or legacy line breaks.
+- [Export link boundaries](export-link-boundaries.md) — keep adjacent same-target links distinct while allowing wrapped chunks from one link to merge.
+- [Safe PDF link import](pdf-import-links.md) — retain only validated, unambiguous web/email annotations; otherwise preserve visible text with the text-only fallback.
+- [PDF annotation quad points](pdf-annotation-quads.md) — prefer validated per-line quad areas over broad link rectangles when importing wrapped PDF labels.
+- [Rich editor line hydration](rich-editor-line-hydration.md) — legacy line-oriented text must hydrate into separate paragraphs so TipTap list input stays scoped to one line.
+- [TipTap browser selections](tiptap-browser-selections.md) — sync native DOM ranges with selectionchange and a frame before toolbar actions in browser smoke tests.
+- [Rich fullscreen continuity coverage](rich-fullscreen-continuity.md) — isolate source and generated editor fullscreen checks when rich source hydration can reset generated draft controls.
+- [Generated rich draft normalization](generated-rich-drafts.md) — normalize new provider Markdown at persistence while keeping legacy/source Markdown parsing opt-in.
+- [Markdown ordered-list starts](markdown-list-starts.md) — Markdown-it keeps custom starts at the root but treats non-1 nested markers as text.
+- [HTML empty paragraph placeholders](html-empty-paragraphs.md) — treat a lone `<br>` inside an imported paragraph as one empty paragraph before splitting visual lines.
