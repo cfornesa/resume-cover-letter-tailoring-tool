@@ -17,6 +17,30 @@ import {
 
 export const MAX_PROVIDER_RETRIES = 5;
 
+export type GeneratedResponseGuardReason =
+  | "unmatched_email"
+  | "unmatched_phone"
+  | "cover_letter_placeholder"
+  | "cover_letter_missing_company"
+  | "resume_missing_year"
+  | "resume_missing_email"
+  | "resume_missing_phone"
+  | "resume_missing_skill";
+
+type GuardLogTarget = {
+  warn(fields: ProviderFailureDiagnosticEvent, message: string): void;
+};
+
+export type GeneratedContentOptions = {
+  logger?: GuardLogTarget;
+};
+
+type GuardedGenerationRequest = {
+  type: GenerationType;
+  resumeText: string;
+  parsedJD: ParsedJobDescription;
+};
+
 export interface ProviderTransportOptions {
   baseUrl?: string;
   model?: string;
@@ -549,6 +573,7 @@ function guardGeneratedResponse(
   response: GenerateResponse,
   sourceResumeText: string,
   parsedJD: ParsedJobDescription,
+  target: GuardLogTarget,
 ): GenerateResponse {
   const sourceEmails = new Set(
     extractMatches(sourceResumeText, EMAIL_PATTERN).map((email) =>
@@ -583,10 +608,12 @@ function guardGeneratedResponse(
   const hasMissingResumeYear =
     type === "resume" &&
     [...sourceYears].some((year) => !generatedYears.has(year));
-  const hasMissingResumeContact =
+  const hasMissingResumeEmail =
     type === "resume" &&
-    ([...sourceEmails].some((email) => !generatedEmails.has(email)) ||
-      [...sourcePhones].some((phone) => !generatedPhones.has(phone)));
+    [...sourceEmails].some((email) => !generatedEmails.has(email));
+  const hasMissingResumePhone =
+    type === "resume" &&
+    [...sourcePhones].some((phone) => !generatedPhones.has(phone));
   const generatedText = normalizeWhitespace(response.content).toLowerCase();
   const hasMissingSkill =
     type === "resume" &&
@@ -602,16 +629,42 @@ function guardGeneratedResponse(
     type === "coverLetter" &&
     BRACKETED_PLACEHOLDER_PATTERN.test(response.content);
 
-  if (
-    hasUnmatchedEmail ||
-    hasUnmatchedPhone ||
-    hasMissingResumeYear ||
-    hasMissingResumeContact ||
-    hasMissingSkill ||
-    hasMissingCompany ||
-    hasCoverLetterPlaceholder
-  ) {
-    throw providerError(provider, "malformed_response", false);
+  const reason: GeneratedResponseGuardReason | undefined =
+    hasUnmatchedEmail
+      ? "unmatched_email"
+      : hasUnmatchedPhone
+        ? "unmatched_phone"
+        : hasCoverLetterPlaceholder
+          ? "cover_letter_placeholder"
+          : hasMissingCompany
+            ? "cover_letter_missing_company"
+            : hasMissingResumeYear
+              ? "resume_missing_year"
+              : hasMissingResumeEmail
+                ? "resume_missing_email"
+                : hasMissingResumePhone
+                  ? "resume_missing_phone"
+                  : hasMissingSkill
+                    ? "resume_missing_skill"
+                    : undefined;
+
+  if (reason) {
+    logProviderFailure(
+      {
+        warn(fields, message) {
+          target.warn(fields, `${message} ${JSON.stringify({ reason })}`);
+        },
+      },
+      {
+        operation: "generate",
+        classification: "malformed_response",
+        statusCode: 502,
+      },
+    );
+    throw {
+      ...providerError(provider, "malformed_response", false),
+      guardReason: reason,
+    };
   }
 
   return response;
@@ -630,7 +683,9 @@ export function parseGeneratedContent(
   content: string,
   sourceResumeText: string,
   parsedJD: ParsedJobDescription,
+  options: GeneratedContentOptions = {},
 ): GenerateResponse {
+  const target = options.logger ?? logger;
   const trimmed = content.trim();
   const structured = parseJsonCandidate(trimmed);
   if (structured.kind === "parsed") {
@@ -642,6 +697,7 @@ export function parseGeneratedContent(
         parsed.data,
         sourceResumeText,
         parsedJD,
+        target,
       );
     }
     const generatedText = generatedTextFromValue(structured.value, type);
@@ -652,6 +708,7 @@ export function parseGeneratedContent(
         { type, content: generatedText },
         sourceResumeText,
         parsedJD,
+        target,
       );
     }
     throw providerError(provider, "malformed_response", false);
@@ -668,6 +725,7 @@ export function parseGeneratedContent(
         parsed.data,
         sourceResumeText,
         parsedJD,
+        target,
       );
     }
     throw providerError(provider, "malformed_response", false);
@@ -693,12 +751,83 @@ export function parseGeneratedContent(
     parsed.data,
     sourceResumeText,
     parsedJD,
+    target,
   );
+}
+
+const GUARD_RETRY_FEEDBACK: Record<GeneratedResponseGuardReason, string> = {
+  unmatched_email:
+    "A previous draft was rejected because it included an email address that is not in the source resume. Use only contact details present in the source resume.",
+  unmatched_phone:
+    "A previous draft was rejected because it included a phone number that is not in the source resume. Use only contact details present in the source resume.",
+  cover_letter_placeholder:
+    "A previous cover letter was rejected because it contained a bracketed placeholder. Remove placeholders and use only information supported by the request.",
+  cover_letter_missing_company:
+    "A previous cover letter was rejected because it did not name the parsed hiring company. Name the parsed company as the application target.",
+  resume_missing_year:
+    "A previous resume was rejected because it omitted a year from the source resume. Include every source year exactly as written.",
+  resume_missing_email:
+    "A previous resume was rejected because it omitted the source email. Include the source email exactly as written.",
+  resume_missing_phone:
+    "A previous resume was rejected because it omitted the source phone number. Include the source phone number exactly as written.",
+  resume_missing_skill:
+    "A previous resume was rejected because it omitted a skill from the source resume. Include every source Skills item exactly as written.",
+};
+
+function guardReasonFromError(
+  error: unknown,
+  provider: Provider,
+): GeneratedResponseGuardReason | undefined {
+  const parsed = ProviderErrorSchema.safeParse(error);
+  if (
+    !parsed.success ||
+    parsed.data.provider !== provider ||
+    parsed.data.code !== "malformed_response" ||
+    typeof error !== "object" ||
+    error === null ||
+    !("guardReason" in error)
+  ) {
+    return undefined;
+  }
+
+  const reason = (error as { guardReason?: unknown }).guardReason;
+  return typeof reason === "string" &&
+    Object.hasOwn(GUARD_RETRY_FEEDBACK, reason)
+    ? (reason as GeneratedResponseGuardReason)
+    : undefined;
+}
+
+export async function generateWithGuardRetry(
+  provider: Provider,
+  request: GuardedGenerationRequest,
+  requestContent: (retryFeedback?: string) => Promise<string>,
+  options: GeneratedContentOptions = {},
+): Promise<GenerateResponse> {
+  const parse = (content: string) =>
+    parseGeneratedContent(
+      provider,
+      request.type,
+      content,
+      request.resumeText,
+      request.parsedJD,
+      options,
+    );
+  const initialContent = await requestContent();
+
+  try {
+    return parse(initialContent);
+  } catch (error: unknown) {
+    const reason = guardReasonFromError(error, provider);
+    if (!reason) throw error;
+    const retryContent = await requestContent(GUARD_RETRY_FEEDBACK[reason]);
+    return parse(retryContent);
+  }
 }
 
 export function operationInstruction(
   operation: string,
   generationType?: GenerationType,
+  retryFeedback?: string,
 ): string {
   const prefix =
     `You are the ${operation} operation for a resume tailoring tool. ` +
@@ -739,7 +868,8 @@ export function operationInstruction(
       "date is in the past is a former role: refer to it in the past tense, " +
       "never as the candidate's current role. Only a role the source marks as " +
       "Present or current may be described as current. " +
-      "Do not use tables, HTML, or a Markdown code fence around the JSON or content."
+      "Do not use tables, HTML, or a Markdown code fence around the JSON or content." +
+      (retryFeedback ? ` ${retryFeedback}` : "")
     );
   }
 
@@ -764,7 +894,7 @@ export function operationInstruction(
     "sentence without it. A role whose end date is in the past is a former " +
     "role: refer to it in the past tense, never as the candidate's current " +
     "role. Only a role the source marks as Present or current may be described " +
-    "as current."
+    `as current.${retryFeedback ? ` ${retryFeedback}` : ""}`
   );
 }
 
@@ -772,9 +902,10 @@ export function operationPrompt(
   operation: string,
   input: unknown,
   generationType?: GenerationType,
+  retryFeedback?: string,
 ): string {
   return (
-    `${operationInstruction(operation, generationType)}\n` +
+    `${operationInstruction(operation, generationType, retryFeedback)}\n` +
     JSON.stringify(input)
   );
 }
