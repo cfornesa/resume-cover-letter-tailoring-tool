@@ -1,5 +1,6 @@
 import {
   GenerateResponseSchema,
+  ParsedJobDescriptionSchema,
   ProviderErrorSchema,
   type Provider,
   type ProviderError,
@@ -8,6 +9,11 @@ import {
   type ParsedJobDescription,
 } from "@workspace/api-zod";
 import { providerError } from "./errors";
+import {
+  logProviderFailure,
+  logger,
+  type ProviderFailureDiagnosticEvent,
+} from "../lib/logger";
 
 export const MAX_PROVIDER_RETRIES = 5;
 
@@ -198,14 +204,75 @@ export async function requestJson(
   throw providerError(options.provider, "upstream_error", true);
 }
 
+export const ParsedJobDescriptionProviderResponseSchema = {
+  safeParse(value: unknown) {
+    if (typeof value !== "object" || value === null || Array.isArray(value)) {
+      return ParsedJobDescriptionSchema.safeParse(value);
+    }
+
+    const raw = value as Record<string, unknown>;
+    return ParsedJobDescriptionSchema.safeParse({
+      ...(raw.company == null ? {} : { company: raw.company }),
+      ...(raw.roleTitle == null ? {} : { roleTitle: raw.roleTitle }),
+      requiredKeywords: raw.requiredKeywords,
+      preferredKeywords: raw.preferredKeywords,
+      industry: raw.industry,
+      seniorityLevel: raw.seniorityLevel,
+    });
+  },
+};
+
+type StructuredParseLogger = {
+  warn(fields: ProviderFailureDiagnosticEvent, message: string): void;
+};
+
+type StructuredParseOptions = {
+  operation?: "parse-jd";
+  logger?: StructuredParseLogger;
+};
+
+function logStructuredParseIssues(
+  provider: Provider,
+  issues: Array<{ path: PropertyKey[]; message: string; code: string }>,
+  target: StructuredParseLogger,
+): void {
+  logProviderFailure(
+    {
+      warn(fields, message) {
+        target.warn(
+          fields,
+          `${message} ${JSON.stringify({ provider, validationIssues: issues })}`,
+        );
+      },
+    },
+    {
+      operation: "parse-jd",
+      classification: "malformed_response",
+      statusCode: 502,
+    },
+  );
+}
+
 export function parseStructured<T>(
   provider: Provider,
   content: string,
   schema: {
     safeParse(
       value: unknown,
-    ): { success: true; data: T } | { success: false };
+    ):
+      | { success: true; data: T }
+      | {
+          success: false;
+          error: {
+            issues: Array<{
+              path: PropertyKey[];
+              message: string;
+              code: string;
+            }>;
+          };
+        };
   },
+  options: StructuredParseOptions = {},
 ): T {
   let value: unknown;
   try {
@@ -215,6 +282,18 @@ export function parseStructured<T>(
   }
   const parsed = schema.safeParse(value);
   if (!parsed.success) {
+    if (options.operation === "parse-jd") {
+      const issues = parsed.error.issues.map(({ path, message, code }) => ({
+        path,
+        message,
+        code,
+      }));
+      logStructuredParseIssues(
+        provider,
+        issues,
+        options.logger ?? logger,
+      );
+    }
     throw providerError(provider, "malformed_response", false);
   }
   return parsed.data;

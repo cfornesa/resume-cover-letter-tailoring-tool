@@ -1,7 +1,6 @@
 import {
   AtsCheckResponseSchema,
   GenerateResponseSchema,
-  ParseJobDescriptionResponseSchema,
   type AtsCheckRequest,
   type AtsCheckResponse,
   type GenerateRequest,
@@ -16,6 +15,7 @@ import {
   MAX_PROVIDER_RETRIES,
   operationPrompt,
   parseGeneratedContent,
+  ParsedJobDescriptionProviderResponseSchema,
   parseStructured,
   requestJson,
   safePositiveInteger,
@@ -179,6 +179,8 @@ export class GeminiAdapter implements ProviderAdapter {
       prompt: operationPrompt("job description parser", {
         task: "Extract required and preferred keywords, industry, and seniority level.",
         schema: {
+          company: "string",
+          roleTitle: "string",
           requiredKeywords: "string[]",
           preferredKeywords: "string[]",
           industry: "string",
@@ -187,7 +189,12 @@ export class GeminiAdapter implements ProviderAdapter {
         jobDescription: request.jdText,
       }),
     });
-    return parseStructured("gemini", content, ParseJobDescriptionResponseSchema);
+    return parseStructured(
+      "gemini",
+      content,
+      ParsedJobDescriptionProviderResponseSchema,
+      { operation: "parse-jd" },
+    );
   }
 
   async generate(request: GenerateRequest): Promise<GenerateResponse> {

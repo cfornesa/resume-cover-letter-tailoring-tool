@@ -1,7 +1,6 @@
 import {
   AtsCheckResponseSchema,
   GenerateResponseSchema,
-  ParseJobDescriptionResponseSchema,
   type AtsCheckRequest,
   type AtsCheckResponse,
   type GenerateRequest,
@@ -17,6 +16,7 @@ import {
   MAX_PROVIDER_RETRIES,
   operationInstruction,
   parseGeneratedContent,
+  ParsedJobDescriptionProviderResponseSchema,
   parseStructured,
   requestJson,
   safePositiveInteger,
@@ -182,6 +182,8 @@ export class AnthropicAdapter implements ProviderAdapter {
       ...parseOperation("job description parser", {
         task: "Extract required and preferred keywords, industry, and seniority level.",
         schema: {
+          company: "string",
+          roleTitle: "string",
           requiredKeywords: "string[]",
           preferredKeywords: "string[]",
           industry: "string",
@@ -193,7 +195,8 @@ export class AnthropicAdapter implements ProviderAdapter {
     return parseStructured(
       "anthropic",
       content,
-      ParseJobDescriptionResponseSchema,
+      ParsedJobDescriptionProviderResponseSchema,
+      { operation: "parse-jd" },
     );
   }
 

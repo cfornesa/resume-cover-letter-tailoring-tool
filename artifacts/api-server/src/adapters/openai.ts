@@ -1,7 +1,6 @@
 import {
   AtsCheckResponseSchema,
   GenerateResponseSchema,
-  ParseJobDescriptionResponseSchema,
   type AtsCheckRequest,
   type AtsCheckResponse,
   type GenerateRequest,
@@ -19,6 +18,7 @@ import {
   MAX_PROVIDER_RETRIES,
   operationInstruction,
   parseGeneratedContent,
+  ParsedJobDescriptionProviderResponseSchema,
   parseStructured,
 } from "./provider-common";
 
@@ -329,6 +329,8 @@ export class OpenAIAdapter implements ProviderAdapter {
         JSON.stringify({
           task: "Extract required and preferred keywords, industry, and seniority level.",
           schema: {
+            company: "string",
+            roleTitle: "string",
             requiredKeywords: "string[]",
             preferredKeywords: "string[]",
             industry: "string",
@@ -341,7 +343,8 @@ export class OpenAIAdapter implements ProviderAdapter {
     return parseStructured(
       "openai",
       content,
-      ParseJobDescriptionResponseSchema,
+      ParsedJobDescriptionProviderResponseSchema,
+      { operation: "parse-jd" },
     );
   }
 

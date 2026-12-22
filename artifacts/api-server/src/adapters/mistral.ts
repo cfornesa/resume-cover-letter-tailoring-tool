@@ -1,7 +1,6 @@
 import {
   AtsCheckResponseSchema,
   GenerateResponseSchema,
-  ParseJobDescriptionResponseSchema,
   type AtsCheckRequest,
   type AtsCheckResponse,
   type GenerateRequest,
@@ -18,6 +17,7 @@ import {
 } from "./openai-compatible";
 import {
   parseGeneratedContent,
+  ParsedJobDescriptionProviderResponseSchema,
   parseStructured,
   operationInstruction,
   type ProviderTransportOptions,
@@ -89,6 +89,8 @@ export class MistralAdapter implements ProviderAdapter {
       messages: messages("job description parser", {
         task: "Extract required and preferred keywords, industry, and seniority level.",
         schema: {
+          company: "string",
+          roleTitle: "string",
           requiredKeywords: "string[]",
           preferredKeywords: "string[]",
           industry: "string",
@@ -97,7 +99,12 @@ export class MistralAdapter implements ProviderAdapter {
         jobDescription: request.jdText,
       }),
     });
-    return parseStructured("mistral", content, ParseJobDescriptionResponseSchema);
+    return parseStructured(
+      "mistral",
+      content,
+      ParsedJobDescriptionProviderResponseSchema,
+      { operation: "parse-jd" },
+    );
   }
 
   async generate(request: GenerateRequest): Promise<GenerateResponse> {

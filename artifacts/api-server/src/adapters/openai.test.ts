@@ -132,6 +132,24 @@ test("normalizes parse, generation, and ATS operations", async () => {
     }),
     parsedJD,
   );
+  const parseBody = JSON.parse(String(requests[0]?.body)) as {
+    messages: Array<{ content: string }>;
+  };
+  assert.deepEqual(
+    JSON.parse(parseBody.messages[1]?.content ?? "{}"),
+    {
+      task: "Extract required and preferred keywords, industry, and seniority level.",
+      schema: {
+        company: "string",
+        roleTitle: "string",
+        requiredKeywords: "string[]",
+        preferredKeywords: "string[]",
+        industry: "string",
+        seniorityLevel: "string",
+      },
+      jobDescription: "Build reliable systems.",
+    },
+  );
   assert.deepEqual(
     await adapter.generate({
       type: "resume",

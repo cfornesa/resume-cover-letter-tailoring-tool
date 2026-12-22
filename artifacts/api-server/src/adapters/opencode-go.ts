@@ -1,7 +1,6 @@
 import {
   AtsCheckResponseSchema,
   GenerateResponseSchema,
-  ParseJobDescriptionResponseSchema,
   type AtsCheckRequest,
   type AtsCheckResponse,
   type GenerateRequest,
@@ -18,6 +17,7 @@ import {
 } from "./openai-compatible";
 import {
   parseGeneratedContent,
+  ParsedJobDescriptionProviderResponseSchema,
   parseStructured,
   operationInstruction,
   type ProviderTransportOptions,
@@ -92,6 +92,8 @@ export class OpenCodeGoAdapter implements ProviderAdapter {
       messages: messages("job description parser", {
         task: "Extract required and preferred keywords, industry, and seniority level.",
         schema: {
+          company: "string",
+          roleTitle: "string",
           requiredKeywords: "string[]",
           preferredKeywords: "string[]",
           industry: "string",
@@ -103,7 +105,8 @@ export class OpenCodeGoAdapter implements ProviderAdapter {
     return parseStructured(
       "opencode-go",
       content,
-      ParseJobDescriptionResponseSchema,
+      ParsedJobDescriptionProviderResponseSchema,
+      { operation: "parse-jd" },
     );
   }
 

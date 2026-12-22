@@ -1,10 +1,16 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import type { ParsedJobDescription } from "@workspace/api-zod";
 import {
+  ParsedJobDescriptionSchema,
+  type ParsedJobDescription,
+} from "@workspace/api-zod";
+import type { ProviderFailureDiagnosticEvent } from "../lib/logger";
+import {
+  ParsedJobDescriptionProviderResponseSchema,
   operationInstruction,
   operationPrompt,
   parseGeneratedContent,
+  parseStructured,
 } from "./provider-common";
 
 const SOURCE_RESUME =
@@ -13,6 +19,12 @@ const SOURCE_PARSED_JD: ParsedJobDescription = {
   requiredKeywords: [],
   preferredKeywords: [],
   industry: "Technology",
+  seniorityLevel: "Mid-level",
+};
+const PARSE_SCHEMA_FIXTURE = {
+  requiredKeywords: ["SQL"],
+  preferredKeywords: [],
+  industry: "Healthcare",
   seniorityLevel: "Mid-level",
 };
 
@@ -38,6 +50,23 @@ function assertMalformedDraft(action: () => unknown) {
     assert.equal((error as { retryable?: unknown }).retryable, false);
     return true;
   });
+}
+
+function parseProviderJobDescription(
+  raw: unknown,
+  logger?: {
+    warn(fields: ProviderFailureDiagnosticEvent, message: string): void;
+  },
+) {
+  return parseStructured(
+    "mistral",
+    JSON.stringify(raw),
+    ParsedJobDescriptionProviderResponseSchema,
+    {
+      operation: "parse-jd",
+      ...(logger ? { logger } : {}),
+    },
+  );
 }
 
 test("generation instructions require structured Markdown resumes", () => {
@@ -136,6 +165,7 @@ test("generated drafts accept contact details found in the source resume", () =>
   assert.equal(result.type, "resume");
 });
 
+
 test("cover letters pass when they contain the parsed posting company", () => {
   const result = parseDraft(
     "coverLetter",
@@ -226,4 +256,140 @@ test("resumes without a Skills section skip skills retention", () => {
   );
 
   assert.equal(result.type, "resume");
+});
+
+test("parse boundary normalizes a null company to absent", () => {
+  const result = parseProviderJobDescription({
+    ...PARSE_SCHEMA_FIXTURE,
+    company: null,
+    roleTitle: "Data Analyst",
+  });
+
+  assert.deepEqual(result, {
+    ...PARSE_SCHEMA_FIXTURE,
+    roleTitle: "Data Analyst",
+  });
+  assert.equal("company" in result, false);
+});
+
+test("parse boundary normalizes a null roleTitle to absent", () => {
+  const result = parseProviderJobDescription({
+    ...PARSE_SCHEMA_FIXTURE,
+    company: "Northwind Health",
+    roleTitle: null,
+  });
+
+  assert.deepEqual(result, {
+    ...PARSE_SCHEMA_FIXTURE,
+    company: "Northwind Health",
+  });
+  assert.equal("roleTitle" in result, false);
+});
+
+test("parse boundary strips extra fields before returning the canonical shape", () => {
+  const result = parseProviderJobDescription({
+    ...PARSE_SCHEMA_FIXTURE,
+    company: "Northwind Health",
+    roleTitle: "Data Analyst",
+    unexpectedField: "RAW_PROVIDER_VALUE",
+  });
+
+  assert.deepEqual(result, {
+    ...PARSE_SCHEMA_FIXTURE,
+    company: "Northwind Health",
+    roleTitle: "Data Analyst",
+  });
+  assert.equal("unexpectedField" in result, false);
+});
+
+test("parse boundary still rejects a wrong-typed company", () => {
+  assert.throws(
+    () =>
+      parseProviderJobDescription({
+        ...PARSE_SCHEMA_FIXTURE,
+        company: 123,
+      }),
+    (error: unknown) => {
+      if (typeof error !== "object" || error === null) return false;
+      assert.equal((error as { code?: unknown }).code, "malformed_response");
+      assert.equal(
+        (error as { message?: unknown }).message,
+        "The provider returned an invalid response.",
+      );
+      assert.equal((error as { retryable?: unknown }).retryable, false);
+      return true;
+    },
+  );
+});
+
+test("canonical parsed-job schema remains strict", () => {
+  assert.equal(
+    ParsedJobDescriptionSchema.safeParse({
+      ...PARSE_SCHEMA_FIXTURE,
+      company: null,
+    }).success,
+    false,
+  );
+  assert.equal(
+    ParsedJobDescriptionSchema.safeParse({
+      ...PARSE_SCHEMA_FIXTURE,
+      extraField: "not allowed",
+    }).success,
+    false,
+  );
+});
+
+test("parse validation logging records issues without provider content", () => {
+  const logs: Array<{
+    fields: ProviderFailureDiagnosticEvent;
+    message: string;
+  }> = [];
+  const testLogger = {
+    warn(fields: ProviderFailureDiagnosticEvent, message: string) {
+      logs.push({ fields, message });
+    },
+  };
+  const raw = JSON.stringify({
+    ...PARSE_SCHEMA_FIXTURE,
+    company: 123,
+    privatePayload: "RAW_PROVIDER_PAYLOAD_MARKER",
+  });
+
+  assert.throws(() =>
+    parseStructured(
+      "mistral",
+      raw,
+      ParsedJobDescriptionProviderResponseSchema,
+      { operation: "parse-jd", logger: testLogger },
+    ),
+  );
+
+  assert.equal(logs.length, 1);
+  assert.deepEqual(logs[0]?.fields, {
+    event: "provider_failure",
+    operation: "parse-jd",
+    classification: "malformed_response",
+    statusCode: 502,
+  });
+  const diagnostic = JSON.parse(
+    logs[0]!.message.slice("Provider request failed ".length),
+  ) as {
+    provider: string;
+    validationIssues: Array<{
+      path: PropertyKey[];
+      message: string;
+      code: string;
+    }>;
+  };
+  assert.deepEqual(diagnostic, {
+    provider: "mistral",
+    validationIssues: [
+      {
+        path: ["company"],
+        message: "Expected string, received number",
+        code: "invalid_type",
+      },
+    ],
+  });
+  assert.doesNotMatch(logs[0]!.message, /RAW_PROVIDER_PAYLOAD_MARKER/);
 });

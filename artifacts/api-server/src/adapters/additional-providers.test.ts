@@ -462,6 +462,18 @@ for (const providerCase of cases) {
       await adapter.parseJobDescription(parseRequest(providerCase.provider)),
       parsedJD,
     );
+    assert.deepEqual(generationPrompt(providerCase.provider, requests[0]!), {
+      task: "Extract required and preferred keywords, industry, and seniority level.",
+      schema: {
+        company: "string",
+        roleTitle: "string",
+        requiredKeywords: "string[]",
+        preferredKeywords: "string[]",
+        industry: "string",
+        seniorityLevel: "string",
+      },
+      jobDescription: "Build reliable systems.",
+    });
     assert.deepEqual(
       await adapter.generate(generateRequest(providerCase.provider)),
       { type: "resume", content: "A tailored resume" },
