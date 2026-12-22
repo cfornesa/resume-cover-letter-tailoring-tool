@@ -207,7 +207,7 @@ export class GeminiAdapter implements ProviderAdapter {
         options: request.options,
       }, request.type),
     });
-    return parseGeneratedContent("gemini", request.type, content);
+    return parseGeneratedContent("gemini", request.type, content, request.resumeText);
   }
 
   async checkAts(request: AtsCheckRequest): Promise<AtsCheckResponse> {

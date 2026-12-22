@@ -1,6 +1,35 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { operationInstruction, operationPrompt } from "./provider-common";
+import {
+  operationInstruction,
+  operationPrompt,
+  parseGeneratedContent,
+} from "./provider-common";
+
+const SOURCE_RESUME =
+  "Ava Carter\nEmail: ava@example.com\nPhone: (212) 555-0148";
+
+function parseDraft(
+  type: "resume" | "coverLetter",
+  content: string,
+  sourceResumeText = SOURCE_RESUME,
+) {
+  return parseGeneratedContent(
+    "openai",
+    type,
+    JSON.stringify({ type, content }),
+    sourceResumeText,
+  );
+}
+
+function assertMalformedDraft(action: () => unknown) {
+  assert.throws(action, (error: unknown) => {
+    if (typeof error !== "object" || error === null) return false;
+    assert.equal((error as { code?: unknown }).code, "malformed_response");
+    assert.equal((error as { retryable?: unknown }).retryable, false);
+    return true;
+  });
+}
 
 test("generation instructions require structured Markdown resumes", () => {
   const instruction = operationInstruction("tailored content generator", "resume");
@@ -52,4 +81,35 @@ test("non-generation instructions remain JSON-only", () => {
 
   assert.match(instruction, /Return only a JSON object/);
   assert.match(instruction, /Do not include markdown outside JSON string values/);
+});
+
+test("generated drafts reject email addresses absent from the source resume", () => {
+  assertMalformedDraft(() =>
+    parseDraft("resume", "Email: fabricated@example.com"),
+  );
+});
+
+test("generated drafts reject phone numbers absent from the source resume", () => {
+  assertMalformedDraft(() => parseDraft("resume", "Phone: (312) 555-0199"));
+});
+
+test("generated drafts accept a source phone with different punctuation", () => {
+  const result = parseDraft("resume", "Phone: 212.555 0148");
+
+  assert.equal(result.content, "Phone: 212.555 0148");
+});
+
+test("cover letters reject bracketed placeholders", () => {
+  assertMalformedDraft(() =>
+    parseDraft("coverLetter", "Dear [Company Name],"),
+  );
+});
+
+test("generated drafts accept contact details found in the source resume", () => {
+  const result = parseDraft(
+    "resume",
+    "Email: ava@example.com\nPhone: 212-555-0148",
+  );
+
+  assert.equal(result.type, "resume");
 });

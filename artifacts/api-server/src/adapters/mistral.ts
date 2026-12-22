@@ -118,7 +118,7 @@ export class MistralAdapter implements ProviderAdapter {
         options: request.options,
       }, request.type),
     });
-    return parseGeneratedContent("mistral", request.type, content);
+    return parseGeneratedContent("mistral", request.type, content, request.resumeText);
   }
 
   async checkAts(request: AtsCheckRequest): Promise<AtsCheckResponse> {

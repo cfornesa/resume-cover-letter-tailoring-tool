@@ -396,6 +396,50 @@ function generatedTextFromValue(
   return undefined;
 }
 
+const EMAIL_PATTERN = /\b[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}\b/gi;
+const PHONE_PATTERN =
+  /(?<!\d)(?:\+\d{1,3}[ .-]?)?(?:\(\d{2,4}\)|\d{2,4})[ .-]?\d{3,4}[ .-]?\d{3,4}(?!\d)|(?<!\d)\d{3}[ .-]?\d{4}(?!\d)/g;
+const BRACKETED_PLACEHOLDER_PATTERN = /\[[^\]\r\n]+\]/;
+
+function extractMatches(value: string, pattern: RegExp): string[] {
+  return Array.from(value.matchAll(pattern), ([match]) => match);
+}
+
+function guardGeneratedResponse(
+  provider: Provider,
+  type: GenerationType,
+  response: GenerateResponse,
+  sourceResumeText: string,
+): GenerateResponse {
+  const sourceEmails = new Set(
+    extractMatches(sourceResumeText, EMAIL_PATTERN).map((email) =>
+      email.toLowerCase(),
+    ),
+  );
+  const sourcePhones = new Set(
+    extractMatches(sourceResumeText, PHONE_PATTERN).map((phone) =>
+      phone.replace(/\D/g, ""),
+    ),
+  );
+  const hasUnmatchedEmail = extractMatches(
+    response.content,
+    EMAIL_PATTERN,
+  ).some((email) => !sourceEmails.has(email.toLowerCase()));
+  const hasUnmatchedPhone = extractMatches(
+    response.content,
+    PHONE_PATTERN,
+  ).some((phone) => !sourcePhones.has(phone.replace(/\D/g, "")));
+  const hasCoverLetterPlaceholder =
+    type === "coverLetter" &&
+    BRACKETED_PLACEHOLDER_PATTERN.test(response.content);
+
+  if (hasUnmatchedEmail || hasUnmatchedPhone || hasCoverLetterPlaceholder) {
+    throw providerError(provider, "malformed_response", false);
+  }
+
+  return response;
+}
+
 /**
  * Generated drafts are user-facing prose, so providers may return useful
  * content without honoring the requested JSON envelope. Prefer the envelope
@@ -407,15 +451,23 @@ export function parseGeneratedContent(
   provider: Provider,
   type: GenerationType,
   content: string,
+  sourceResumeText: string,
 ): GenerateResponse {
   const trimmed = content.trim();
   const structured = parseJsonCandidate(trimmed);
   if (structured.kind === "parsed") {
     const parsed = GenerateResponseSchema.safeParse(structured.value);
-    if (parsed.success) return parsed.data;
+    if (parsed.success) {
+      return guardGeneratedResponse(provider, type, parsed.data, sourceResumeText);
+    }
     const generatedText = generatedTextFromValue(structured.value, type);
     if (generatedText) {
-      return { type, content: generatedText };
+      return guardGeneratedResponse(
+        provider,
+        type,
+        { type, content: generatedText },
+        sourceResumeText,
+      );
     }
     throw providerError(provider, "malformed_response", false);
   }
@@ -424,7 +476,9 @@ export function parseGeneratedContent(
       type,
       content: structured.content,
     });
-    if (parsed.success) return parsed.data;
+    if (parsed.success) {
+      return guardGeneratedResponse(provider, type, parsed.data, sourceResumeText);
+    }
     throw providerError(provider, "malformed_response", false);
   }
   if (structured.kind !== "none") {
@@ -442,7 +496,7 @@ export function parseGeneratedContent(
   if (!parsed.success) {
     throw providerError(provider, "malformed_response", false);
   }
-  return parsed.data;
+  return guardGeneratedResponse(provider, type, parsed.data, sourceResumeText);
 }
 
 export function operationInstruction(
