@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
+import type { ParsedJobDescription } from "@workspace/api-zod";
 import {
   operationInstruction,
   operationPrompt,
@@ -8,7 +9,7 @@ import {
 
 const SOURCE_RESUME =
   "Ava Carter\nEmail: ava@example.com\nPhone: (212) 555-0148";
-const SOURCE_PARSED_JD = {
+const SOURCE_PARSED_JD: ParsedJobDescription = {
   requiredKeywords: [],
   preferredKeywords: [],
   industry: "Technology",
@@ -19,7 +20,7 @@ function parseDraft(
   type: "resume" | "coverLetter",
   content: string,
   sourceResumeText = SOURCE_RESUME,
-  parsedJD = SOURCE_PARSED_JD,
+  parsedJD: ParsedJobDescription = SOURCE_PARSED_JD,
 ) {
   return parseGeneratedContent(
     "openai",
