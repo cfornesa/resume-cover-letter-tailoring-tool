@@ -463,8 +463,19 @@ export function operationInstruction(
       "inside the JSON string. Use ## headings for major sections and ### " +
       "headings for each experience, project, or education entry. Put one " +
       "accomplishment per `-` bullet on its own line, separate every block " +
-      "with a blank line, and keep the contact header readable. Keep the " +
-      "candidate's facts and order; do not invent, delete, or reorder content. " +
+      "with a blank line, and keep the contact header readable. Use only facts " +
+      "present in the source resume input; the job description is targeting " +
+      "context only, never a source of candidate facts. Never add contact " +
+      "details (email, phone, address, or links), skills or tools named only in " +
+      "the job description, education entries of any kind when the source has " +
+      "none, or employers, job titles, dates, credentials, certifications, or " +
+      "metrics that are not in the source. A section absent from the source " +
+      "stays absent. Anything the posting wants that the source lacks is a gap " +
+      "for ATS analysis; never fill that gap. Keep the candidate's source facts " +
+      "and order; do not invent, delete, or reorder content. A role whose end " +
+      "date is in the past is a former role: refer to it in the past tense, " +
+      "never as the candidate's current role. Only a role the source marks as " +
+      "Present or current may be described as current. " +
       "Do not use tables, HTML, or a Markdown code fence around the JSON or content."
     );
   }
@@ -473,7 +484,20 @@ export function operationInstruction(
     `${prefix} The content value must be a readable cover letter in Markdown ` +
     "with distinct paragraphs separated by blank lines. Do not use resume " +
     "section headings, tables, HTML, or a Markdown code fence around the JSON " +
-    "or content."
+    "or content. Use only facts present in the source resume input; the job " +
+    "description is targeting context only, never a source of candidate facts. " +
+    "Never add contact details (email, phone, address, or links), skills or " +
+    "tools named only in the job description, education entries of any kind " +
+    "when the source has none, or employers, job titles, dates, credentials, " +
+    "certifications, or metrics that are not in the source. A section absent " +
+    "from the source stays absent. Anything the posting wants that the source " +
+    "lacks is a gap for ATS analysis; never fill that gap. Use the employer " +
+    "name and role title from the parsed posting data in the input. Never " +
+    "include a bracketed placeholder; if either value is absent, write the " +
+    "sentence without it. A role whose end date is in the past is a former " +
+    "role: refer to it in the past tense, never as the candidate's current " +
+    "role. Only a role the source marks as Present or current may be described " +
+    "as current."
   );
 }
 
