@@ -1434,7 +1434,18 @@ function Home() {
       )
         return;
 
-      const normalizedResult = ParsedJobDescriptionSchema.parse(response);
+      const parsedResponse = ParsedJobDescriptionSchema.safeParse(response);
+      if (!parsedResponse.success) {
+        const validationIssues = parsedResponse.error.issues.map(
+          ({ path, message, code }) => ({ path, message, code }),
+        );
+        console.warn("Job description parse response failed client validation", {
+          operation: "parse-jd",
+          validationIssues,
+        });
+        throw parsedResponse.error;
+      }
+      const normalizedResult = parsedResponse.data;
       let savedJobDescription:
         | Awaited<ReturnType<typeof createJobDescription>>
         | undefined;

@@ -216,8 +216,9 @@ export const ParsedJobDescriptionProviderResponseSchema = {
       ...(raw.roleTitle == null ? {} : { roleTitle: raw.roleTitle }),
       requiredKeywords: raw.requiredKeywords,
       preferredKeywords: raw.preferredKeywords,
-      industry: raw.industry,
-      seniorityLevel: raw.seniorityLevel,
+      industry: raw.industry === "" ? "Not specified" : raw.industry,
+      seniorityLevel:
+        raw.seniorityLevel === "" ? "Not specified" : raw.seniorityLevel,
     });
   },
 };
@@ -708,8 +709,11 @@ export function operationInstruction(
       return (
         `${prefix} Include company as the hiring organization, exactly as ` +
         "the posting names it, and roleTitle as the role title, exactly as " +
-        "the posting names it. Use an empty string for either field when the " +
-        "posting does not name it. Do not include markdown outside JSON string values."
+        "the posting names it. No returned field may be an empty string except " +
+        "company and roleTitle, which may be empty when the posting does not " +
+        "name them. Industry and seniorityLevel are required classifications: " +
+        "give your best classification from the posting text for each. Do not " +
+        "include markdown outside JSON string values."
       );
     }
     return `${prefix} Do not include markdown outside JSON string values.`;

@@ -126,7 +126,10 @@ test("non-generation instructions remain JSON-only", () => {
   assert.match(instruction, /Return only a JSON object/);
   assert.match(instruction, /Include company as the hiring organization/);
   assert.match(instruction, /roleTitle as the role title/);
-  assert.match(instruction, /Use an empty string for either field when the posting does not name it/);
+  assert.match(instruction, /No returned field may be an empty string except/);
+  assert.match(instruction, /company and roleTitle, which may be empty when the posting does not name them/);
+  assert.match(instruction, /Industry and seniorityLevel are required classifications/);
+  assert.match(instruction, /give your best classification from the posting text for each/);
   assert.match(instruction, /Do not include markdown outside JSON string values/);
 });
 
@@ -284,6 +287,95 @@ test("parse boundary normalizes a null roleTitle to absent", () => {
     company: "Northwind Health",
   });
   assert.equal("roleTitle" in result, false);
+});
+
+test("parse boundary labels an empty industry without changing other fields", () => {
+  const result = parseProviderJobDescription({
+    ...PARSE_SCHEMA_FIXTURE,
+    company: "Northwind Health",
+    roleTitle: "Data Analyst",
+    industry: "",
+  });
+
+  assert.deepEqual(result, {
+    ...PARSE_SCHEMA_FIXTURE,
+    company: "Northwind Health",
+    roleTitle: "Data Analyst",
+    industry: "Not specified",
+  });
+});
+
+test("parse boundary labels an empty seniorityLevel", () => {
+  const result = parseProviderJobDescription({
+    ...PARSE_SCHEMA_FIXTURE,
+    seniorityLevel: "",
+  });
+
+  assert.deepEqual(result, {
+    ...PARSE_SCHEMA_FIXTURE,
+    seniorityLevel: "Not specified",
+  });
+});
+
+test("parse boundary labels both empty required classifications", () => {
+  const result = parseProviderJobDescription({
+    ...PARSE_SCHEMA_FIXTURE,
+    industry: "",
+    seniorityLevel: "",
+  });
+
+  assert.deepEqual(result, {
+    ...PARSE_SCHEMA_FIXTURE,
+    industry: "Not specified",
+    seniorityLevel: "Not specified",
+  });
+});
+
+test("parse boundary still rejects a wrong-typed industry", () => {
+  const testLogger = {
+    warn(_fields: ProviderFailureDiagnosticEvent, _message: string) {},
+  };
+
+  assert.throws(
+    () =>
+      parseProviderJobDescription(
+        {
+          ...PARSE_SCHEMA_FIXTURE,
+          industry: 42,
+        },
+        testLogger,
+      ),
+    (error: unknown) => {
+      if (typeof error !== "object" || error === null) return false;
+      assert.equal((error as { code?: unknown }).code, "malformed_response");
+      assert.equal((error as { retryable?: unknown }).retryable, false);
+      return true;
+    },
+  );
+});
+
+test("parse boundary still rejects a missing required industry", () => {
+  const testLogger = {
+    warn(_fields: ProviderFailureDiagnosticEvent, _message: string) {},
+  };
+
+  assert.throws(
+    () =>
+      parseProviderJobDescription(
+        {
+          requiredKeywords: ["SQL"],
+          preferredKeywords: [],
+          seniorityLevel: "Mid-level",
+        },
+        testLogger,
+      ),
+    (error: unknown) => {
+      if (typeof error !== "object" || error === null) return false;
+      assert.equal((error as { code?: unknown }).code, "malformed_response");
+      assert.equal((error as { retryable?: unknown }).retryable, false);
+      return true;
+    },
+  );
 });
 
 test("parse boundary strips extra fields before returning the canonical shape", () => {
