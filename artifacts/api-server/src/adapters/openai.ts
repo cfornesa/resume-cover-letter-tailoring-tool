@@ -16,8 +16,8 @@ import {
 } from "./index";
 import {
   MAX_PROVIDER_RETRIES,
+  generateWithGuardRetry,
   operationInstruction,
-  parseGeneratedContent,
   ParsedJobDescriptionProviderResponseSchema,
   parseStructured,
 } from "./provider-common";
@@ -294,11 +294,12 @@ function operationMessages(
   operation: string,
   input: string,
   generationType?: GenerateRequest["type"],
+  retryFeedback?: string,
 ): OpenAIMessage[] {
   return [
     {
       role: "system",
-      content: operationInstruction(operation, generationType),
+      content: operationInstruction(operation, generationType, retryFeedback),
     },
     { role: "user", content: input },
   ];
@@ -349,33 +350,32 @@ export class OpenAIAdapter implements ProviderAdapter {
   }
 
   async generate(request: GenerateRequest): Promise<GenerateResponse> {
-    const content = await this.transport.complete({
-      apiKey: request.apiKey,
-      baseUrl: request.baseUrl,
-      model: request.model,
-      organization: request.organization,
-      messages: operationMessages(
-        "tailored content generator",
-        JSON.stringify({
-          task:
-            request.type === "resume"
-              ? "Write a tailored resume."
-              : "Write a tailored cover letter.",
-          schema: { type: request.type, content: "string" },
-          profile: request.profile ?? null,
-          resumeText: request.resumeText,
-          parsedJobDescription: request.parsedJD,
-          options: request.options,
-        }),
-        request.type,
-      ),
-    });
-    return parseGeneratedContent(
+    return generateWithGuardRetry(
       "openai",
-      request.type,
-      content,
-      request.resumeText,
-      request.parsedJD,
+      request,
+      (retryFeedback) =>
+        this.transport.complete({
+          apiKey: request.apiKey,
+          baseUrl: request.baseUrl,
+          model: request.model,
+          organization: request.organization,
+          messages: operationMessages(
+            "tailored content generator",
+            JSON.stringify({
+              task:
+                request.type === "resume"
+                  ? "Write a tailored resume."
+                  : "Write a tailored cover letter.",
+              schema: { type: request.type, content: "string" },
+              profile: request.profile ?? null,
+              resumeText: request.resumeText,
+              parsedJobDescription: request.parsedJD,
+              options: request.options,
+            }),
+            request.type,
+            retryFeedback,
+          ),
+        }),
     );
   }
 

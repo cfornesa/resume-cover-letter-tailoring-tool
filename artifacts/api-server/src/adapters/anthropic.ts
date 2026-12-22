@@ -14,8 +14,8 @@ import {
   configuredNumber,
   endpointFor,
   MAX_PROVIDER_RETRIES,
+  generateWithGuardRetry,
   operationInstruction,
-  parseGeneratedContent,
   ParsedJobDescriptionProviderResponseSchema,
   parseStructured,
   requestJson,
@@ -152,9 +152,10 @@ function parseOperation(
   operation: string,
   input: unknown,
   generationType?: GenerateRequest["type"],
+  retryFeedback?: string,
 ): { system: string; messages: AnthropicMessage[] } {
   return {
-    system: operationInstruction(operation, generationType),
+    system: operationInstruction(operation, generationType, retryFeedback),
     messages: [{ role: "user", content: JSON.stringify(input) }],
   };
 }
@@ -201,29 +202,32 @@ export class AnthropicAdapter implements ProviderAdapter {
   }
 
   async generate(request: GenerateRequest): Promise<GenerateResponse> {
-    const content = await this.transport.complete({
-      apiKey: request.apiKey,
-      baseUrl: request.baseUrl,
-      model: request.model,
-      organization: request.organization,
-      ...parseOperation("tailored content generator", {
-        task:
-          request.type === "resume"
-            ? "Write a tailored resume."
-            : "Write a tailored cover letter.",
-        schema: { type: request.type, content: "string" },
-        profile: request.profile ?? null,
-        resumeText: request.resumeText,
-        parsedJobDescription: request.parsedJD,
-        options: request.options,
-      }, request.type),
-    });
-    return parseGeneratedContent(
+    return generateWithGuardRetry(
       "anthropic",
-      request.type,
-      content,
-      request.resumeText,
-      request.parsedJD,
+      request,
+      (retryFeedback) =>
+        this.transport.complete({
+          apiKey: request.apiKey,
+          baseUrl: request.baseUrl,
+          model: request.model,
+          organization: request.organization,
+          ...parseOperation(
+            "tailored content generator",
+            {
+              task:
+                request.type === "resume"
+                  ? "Write a tailored resume."
+                  : "Write a tailored cover letter.",
+              schema: { type: request.type, content: "string" },
+              profile: request.profile ?? null,
+              resumeText: request.resumeText,
+              parsedJobDescription: request.parsedJD,
+              options: request.options,
+            },
+            request.type,
+            retryFeedback,
+          ),
+        }),
     );
   }
 

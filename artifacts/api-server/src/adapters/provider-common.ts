@@ -661,10 +661,9 @@ function guardGeneratedResponse(
         statusCode: 502,
       },
     );
-    throw {
-      ...providerError(provider, "malformed_response", false),
-      guardReason: reason,
-    };
+    const error = providerError(provider, "malformed_response", false);
+    generatedGuardRejectionReasons.set(error, reason);
+    throw error;
   }
 
   return response;
@@ -774,27 +773,21 @@ const GUARD_RETRY_FEEDBACK: Record<GeneratedResponseGuardReason, string> = {
     "A previous resume was rejected because it omitted a skill from the source resume. Include every source Skills item exactly as written.",
 };
 
+const generatedGuardRejectionReasons = new WeakMap<
+  object,
+  GeneratedResponseGuardReason
+>();
+
 function guardReasonFromError(
   error: unknown,
   provider: Provider,
 ): GeneratedResponseGuardReason | undefined {
+  if (typeof error !== "object" || error === null) return undefined;
   const parsed = ProviderErrorSchema.safeParse(error);
-  if (
-    !parsed.success ||
-    parsed.data.provider !== provider ||
-    parsed.data.code !== "malformed_response" ||
-    typeof error !== "object" ||
-    error === null ||
-    !("guardReason" in error)
-  ) {
+  if (!parsed.success || parsed.data.provider !== provider) {
     return undefined;
   }
-
-  const reason = (error as { guardReason?: unknown }).guardReason;
-  return typeof reason === "string" &&
-    Object.hasOwn(GUARD_RETRY_FEEDBACK, reason)
-    ? (reason as GeneratedResponseGuardReason)
-    : undefined;
+  return generatedGuardRejectionReasons.get(error);
 }
 
 export async function generateWithGuardRetry(

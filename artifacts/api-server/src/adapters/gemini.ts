@@ -13,8 +13,8 @@ import {
   configuredNumber,
   endpointFor,
   MAX_PROVIDER_RETRIES,
+  generateWithGuardRetry,
   operationPrompt,
-  parseGeneratedContent,
   ParsedJobDescriptionProviderResponseSchema,
   parseStructured,
   requestJson,
@@ -198,28 +198,31 @@ export class GeminiAdapter implements ProviderAdapter {
   }
 
   async generate(request: GenerateRequest): Promise<GenerateResponse> {
-    const content = await this.transport.complete({
-      apiKey: request.apiKey,
-      baseUrl: request.baseUrl,
-      model: request.model,
-      prompt: operationPrompt("tailored content generator", {
-        task:
-          request.type === "resume"
-            ? "Write a tailored resume."
-            : "Write a tailored cover letter.",
-        schema: { type: request.type, content: "string" },
-        profile: request.profile ?? null,
-        resumeText: request.resumeText,
-        parsedJobDescription: request.parsedJD,
-        options: request.options,
-      }, request.type),
-    });
-    return parseGeneratedContent(
+    return generateWithGuardRetry(
       "gemini",
-      request.type,
-      content,
-      request.resumeText,
-      request.parsedJD,
+      request,
+      (retryFeedback) =>
+        this.transport.complete({
+          apiKey: request.apiKey,
+          baseUrl: request.baseUrl,
+          model: request.model,
+          prompt: operationPrompt(
+            "tailored content generator",
+            {
+              task:
+                request.type === "resume"
+                  ? "Write a tailored resume."
+                  : "Write a tailored cover letter.",
+              schema: { type: request.type, content: "string" },
+              profile: request.profile ?? null,
+              resumeText: request.resumeText,
+              parsedJobDescription: request.parsedJD,
+              options: request.options,
+            },
+            request.type,
+            retryFeedback,
+          ),
+        }),
     );
   }
 
