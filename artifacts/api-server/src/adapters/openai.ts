@@ -367,7 +367,13 @@ export class OpenAIAdapter implements ProviderAdapter {
         request.type,
       ),
     });
-    return parseGeneratedContent("openai", request.type, content, request.resumeText);
+    return parseGeneratedContent(
+      "openai",
+      request.type,
+      content,
+      request.resumeText,
+      request.parsedJD,
+    );
   }
 
   async checkAts(request: AtsCheckRequest): Promise<AtsCheckResponse> {

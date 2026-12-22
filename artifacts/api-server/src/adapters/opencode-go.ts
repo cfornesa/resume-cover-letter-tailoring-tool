@@ -125,7 +125,13 @@ export class OpenCodeGoAdapter implements ProviderAdapter {
         options: request.options,
       }, request.type),
     });
-    return parseGeneratedContent("opencode-go", request.type, content, request.resumeText);
+    return parseGeneratedContent(
+      "opencode-go",
+      request.type,
+      content,
+      request.resumeText,
+      request.parsedJD,
+    );
   }
 
   async checkAts(request: AtsCheckRequest): Promise<AtsCheckResponse> {

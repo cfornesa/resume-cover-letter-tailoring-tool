@@ -215,7 +215,13 @@ export class AnthropicAdapter implements ProviderAdapter {
         options: request.options,
       }, request.type),
     });
-    return parseGeneratedContent("anthropic", request.type, content, request.resumeText);
+    return parseGeneratedContent(
+      "anthropic",
+      request.type,
+      content,
+      request.resumeText,
+      request.parsedJD,
+    );
   }
 
   async checkAts(request: AtsCheckRequest): Promise<AtsCheckResponse> {

@@ -5,6 +5,7 @@ import {
   type ProviderError,
   type GenerationType,
   type GenerateResponse,
+  type ParsedJobDescription,
 } from "@workspace/api-zod";
 import { providerError } from "./errors";
 
@@ -400,9 +401,66 @@ const EMAIL_PATTERN = /\b[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}\b/gi;
 const PHONE_PATTERN =
   /(?<!\d)(?:\+\d{1,3}[ .-]?)?(?:\(\d{2,4}\)|\d{2,4})[ .-]?\d{3,4}[ .-]?\d{3,4}(?!\d)|(?<!\d)\d{3}[ .-]?\d{4}(?!\d)/g;
 const BRACKETED_PLACEHOLDER_PATTERN = /\[[^\]\r\n]+\]/;
+const YEAR_PATTERN = /\b(?:19|20)\d{2}\b/g;
+const SKILLS_HEADING_PATTERN = /^\s*#{0,6}\s*skills\s*:?\s*$/i;
+const RESUME_SECTION_HEADINGS = new Set([
+  "experience",
+  "work experience",
+  "professional experience",
+  "employment",
+  "education",
+  "projects",
+  "certifications",
+  "summary",
+  "professional summary",
+  "profile",
+  "contact",
+  "awards",
+  "publications",
+  "volunteer experience",
+  "languages",
+  "additional information",
+]);
 
 function extractMatches(value: string, pattern: RegExp): string[] {
   return Array.from(value.matchAll(pattern), ([match]) => match);
+}
+
+function normalizeWhitespace(value: string): string {
+  return value.trim().replace(/\s+/g, " ");
+}
+
+function extractSkills(sourceResumeText: string): string[] {
+  const lines = sourceResumeText.split(/\r?\n/);
+  const skillsHeadingIndex = lines.findIndex((line) =>
+    SKILLS_HEADING_PATTERN.test(line),
+  );
+  if (skillsHeadingIndex === -1) return [];
+
+  const skillsLines: string[] = [];
+  for (const line of lines.slice(skillsHeadingIndex + 1)) {
+    const heading = line
+      .trim()
+      .replace(/^#{1,6}\s*/, "")
+      .replace(/:$/, "")
+      .trim()
+      .toLowerCase();
+    if (
+      /^#{1,6}\s+\S/.test(line) ||
+      RESUME_SECTION_HEADINGS.has(heading)
+    ) {
+      break;
+    }
+    skillsLines.push(line);
+  }
+
+  return skillsLines
+    .join("\n")
+    .replace(/(^|\n)\s*[-*+•●▪◦]\s*/g, "$1")
+    .replace(/\s+[-*+•●▪◦]\s+/g, "\n")
+    .split(/[,\n]/)
+    .map((skill) => normalizeWhitespace(skill))
+    .filter((skill) => skill.length >= 2);
 }
 
 function guardGeneratedResponse(
@@ -410,14 +468,25 @@ function guardGeneratedResponse(
   type: GenerationType,
   response: GenerateResponse,
   sourceResumeText: string,
+  parsedJD: ParsedJobDescription,
 ): GenerateResponse {
   const sourceEmails = new Set(
     extractMatches(sourceResumeText, EMAIL_PATTERN).map((email) =>
       email.toLowerCase(),
     ),
   );
+  const generatedEmails = new Set(
+    extractMatches(response.content, EMAIL_PATTERN).map((email) =>
+      email.toLowerCase(),
+    ),
+  );
   const sourcePhones = new Set(
     extractMatches(sourceResumeText, PHONE_PATTERN).map((phone) =>
+      phone.replace(/\D/g, ""),
+    ),
+  );
+  const generatedPhones = new Set(
+    extractMatches(response.content, PHONE_PATTERN).map((phone) =>
       phone.replace(/\D/g, ""),
     ),
   );
@@ -429,11 +498,39 @@ function guardGeneratedResponse(
     response.content,
     PHONE_PATTERN,
   ).some((phone) => !sourcePhones.has(phone.replace(/\D/g, "")));
+  const sourceYears = new Set(extractMatches(sourceResumeText, YEAR_PATTERN));
+  const generatedYears = new Set(extractMatches(response.content, YEAR_PATTERN));
+  const hasMissingResumeYear =
+    type === "resume" &&
+    [...sourceYears].some((year) => !generatedYears.has(year));
+  const hasMissingResumeContact =
+    type === "resume" &&
+    ([...sourceEmails].some((email) => !generatedEmails.has(email)) ||
+      [...sourcePhones].some((phone) => !generatedPhones.has(phone)));
+  const generatedText = normalizeWhitespace(response.content).toLowerCase();
+  const hasMissingSkill =
+    type === "resume" &&
+    extractSkills(sourceResumeText).some(
+      (skill) => !generatedText.includes(normalizeWhitespace(skill).toLowerCase()),
+    );
+  const company = normalizeWhitespace(parsedJD.company ?? "").toLowerCase();
+  const hasMissingCompany =
+    type === "coverLetter" &&
+    company.length > 0 &&
+    !generatedText.includes(company);
   const hasCoverLetterPlaceholder =
     type === "coverLetter" &&
     BRACKETED_PLACEHOLDER_PATTERN.test(response.content);
 
-  if (hasUnmatchedEmail || hasUnmatchedPhone || hasCoverLetterPlaceholder) {
+  if (
+    hasUnmatchedEmail ||
+    hasUnmatchedPhone ||
+    hasMissingResumeYear ||
+    hasMissingResumeContact ||
+    hasMissingSkill ||
+    hasMissingCompany ||
+    hasCoverLetterPlaceholder
+  ) {
     throw providerError(provider, "malformed_response", false);
   }
 
@@ -452,13 +549,20 @@ export function parseGeneratedContent(
   type: GenerationType,
   content: string,
   sourceResumeText: string,
+  parsedJD: ParsedJobDescription,
 ): GenerateResponse {
   const trimmed = content.trim();
   const structured = parseJsonCandidate(trimmed);
   if (structured.kind === "parsed") {
     const parsed = GenerateResponseSchema.safeParse(structured.value);
     if (parsed.success) {
-      return guardGeneratedResponse(provider, type, parsed.data, sourceResumeText);
+      return guardGeneratedResponse(
+        provider,
+        type,
+        parsed.data,
+        sourceResumeText,
+        parsedJD,
+      );
     }
     const generatedText = generatedTextFromValue(structured.value, type);
     if (generatedText) {
@@ -467,6 +571,7 @@ export function parseGeneratedContent(
         type,
         { type, content: generatedText },
         sourceResumeText,
+        parsedJD,
       );
     }
     throw providerError(provider, "malformed_response", false);
@@ -477,7 +582,13 @@ export function parseGeneratedContent(
       content: structured.content,
     });
     if (parsed.success) {
-      return guardGeneratedResponse(provider, type, parsed.data, sourceResumeText);
+      return guardGeneratedResponse(
+        provider,
+        type,
+        parsed.data,
+        sourceResumeText,
+        parsedJD,
+      );
     }
     throw providerError(provider, "malformed_response", false);
   }
@@ -496,7 +607,13 @@ export function parseGeneratedContent(
   if (!parsed.success) {
     throw providerError(provider, "malformed_response", false);
   }
-  return guardGeneratedResponse(provider, type, parsed.data, sourceResumeText);
+  return guardGeneratedResponse(
+    provider,
+    type,
+    parsed.data,
+    sourceResumeText,
+    parsedJD,
+  );
 }
 
 export function operationInstruction(
@@ -508,6 +625,14 @@ export function operationInstruction(
     "Return only a JSON object matching the requested schema.";
 
   if (operation !== "tailored content generator") {
+    if (operation === "job description parser") {
+      return (
+        `${prefix} Include company as the hiring organization, exactly as ` +
+        "the posting names it, and roleTitle as the role title, exactly as " +
+        "the posting names it. Use an empty string for either field when the " +
+        "posting does not name it. Do not include markdown outside JSON string values."
+      );
+    }
     return `${prefix} Do not include markdown outside JSON string values.`;
   }
 
@@ -526,7 +651,8 @@ export function operationInstruction(
       "metrics that are not in the source. A section absent from the source " +
       "stays absent. Anything the posting wants that the source lacks is a gap " +
       "for ATS analysis; never fill that gap. Keep the candidate's source facts " +
-      "and order; do not invent, delete, or reorder content. A role whose end " +
+      "and order; do not invent, delete, or reorder content. Every date, year, " +
+      "contact line, and skill in the source resume must stay in the draft. A role whose end " +
       "date is in the past is a former role: refer to it in the past tense, " +
       "never as the candidate's current role. Only a role the source marks as " +
       "Present or current may be described as current. " +
@@ -545,8 +671,12 @@ export function operationInstruction(
     "when the source has none, or employers, job titles, dates, credentials, " +
     "certifications, or metrics that are not in the source. A section absent " +
     "from the source stays absent. Anything the posting wants that the source " +
-    "lacks is a gap for ATS analysis; never fill that gap. Use the employer " +
-    "name and role title from the parsed posting data in the input. Never " +
+      "lacks is a gap for ATS analysis; never fill that gap. Use `parsedJD.company` " +
+      "and `parsedJD.roleTitle` as the only application target. Companies in " +
+      "the source resume are the candidate's past employers and must never be " +
+      "the letter's target. If `parsedJD.company` is absent or empty, name no " +
+      "company as the target; if `parsedJD.roleTitle` is absent or empty, do not " +
+      "invent a role title. Never " +
     "include a bracketed placeholder; if either value is absent, write the " +
     "sentence without it. A role whose end date is in the past is a former " +
     "role: refer to it in the past tense, never as the candidate's current " +
