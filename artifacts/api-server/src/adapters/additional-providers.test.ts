@@ -419,6 +419,23 @@ function generationPrompt(
   return JSON.parse(prompt) as Record<string, unknown>;
 }
 
+function generationInstruction(
+  provider: (typeof cases)[number]["provider"],
+  request: RequestInit,
+): string {
+  const body = JSON.parse(String(request.body)) as Record<string, unknown>;
+  if (provider === "anthropic") return String(body.system ?? "");
+  if (provider === "gemini") {
+    const contents = body.contents as Array<{
+      parts: Array<{ text: string }>;
+    }>;
+    const prompt = contents[0]?.parts[0]?.text ?? "";
+    return prompt.slice(0, prompt.indexOf("\n"));
+  }
+  const messages = body.messages as Array<{ content: string }>;
+  return messages[0]?.content ?? "";
+}
+
 function generationResponseContent(
   type: "resume" | "coverLetter",
   shape: "fenced" | "surrounding" | "whitespace",
@@ -438,6 +455,51 @@ function generationResponseContent(
   }
   return `Here is the requested draft:\n${response}\n`;
 }
+
+test("additional providers retry a guard rejection once with reason feedback", async () => {
+  for (const providerCase of cases) {
+    const requests: RequestInit[] = [];
+    const responses = [
+      providerResponse(
+        providerCase.provider,
+        JSON.stringify({ type: "resume", content: "Candidate" }),
+      ),
+      providerResponse(
+        providerCase.provider,
+        JSON.stringify({
+          type: "resume",
+          content: "Candidate\nEmail: candidate@example.com",
+        }),
+      ),
+    ];
+    const adapter = providerCase.createAdapter(
+      () => responses.shift()!,
+      undefined,
+      requests,
+    );
+
+    const result = await adapter.generate({
+      ...generateRequest(providerCase.provider),
+      resumeText: "Candidate\nEmail: candidate@example.com",
+    });
+
+    assert.deepEqual(result, {
+      type: "resume",
+      content: "Candidate\nEmail: candidate@example.com",
+    });
+    assert.equal(requests.length, 2, providerCase.provider);
+    assert.match(
+      generationInstruction(providerCase.provider, requests[1]!),
+      /previous resume was rejected because it omitted the source email/,
+      providerCase.provider,
+    );
+    assert.match(
+      JSON.stringify(generationPrompt(providerCase.provider, requests[1]!)),
+      /candidate@example\.com/,
+      providerCase.provider,
+    );
+  }
+});
 
 for (const providerCase of cases) {
   test(`${providerCase.provider} normalizes parse, generation, and ATS results`, async () => {

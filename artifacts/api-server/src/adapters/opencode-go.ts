@@ -16,7 +16,7 @@ import {
   type OpenAICompatibleTransportOptions,
 } from "./openai-compatible";
 import {
-  parseGeneratedContent,
+  generateWithGuardRetry,
   ParsedJobDescriptionProviderResponseSchema,
   parseStructured,
   operationInstruction,
@@ -63,11 +63,12 @@ function messages(
   operation: string,
   input: unknown,
   generationType?: GenerateRequest["type"],
+  retryFeedback?: string,
 ): CompatibleMessage[] {
   return [
     {
       role: "system",
-      content: operationInstruction(operation, generationType),
+      content: operationInstruction(operation, generationType, retryFeedback),
     },
     { role: "user", content: JSON.stringify(input) },
   ];
@@ -111,29 +112,32 @@ export class OpenCodeGoAdapter implements ProviderAdapter {
   }
 
   async generate(request: GenerateRequest): Promise<GenerateResponse> {
-    const content = await this.transport.complete({
-      apiKey: request.apiKey,
-      baseUrl: request.baseUrl,
-      model: request.model,
-      organization: request.organization,
-      messages: messages("tailored content generator", {
-        task:
-          request.type === "resume"
-            ? "Write a tailored resume."
-            : "Write a tailored cover letter.",
-        schema: { type: request.type, content: "string" },
-        profile: request.profile ?? null,
-        resumeText: request.resumeText,
-        parsedJobDescription: request.parsedJD,
-        options: request.options,
-      }, request.type),
-    });
-    return parseGeneratedContent(
+    return generateWithGuardRetry(
       "opencode-go",
-      request.type,
-      content,
-      request.resumeText,
-      request.parsedJD,
+      request,
+      (retryFeedback) =>
+        this.transport.complete({
+          apiKey: request.apiKey,
+          baseUrl: request.baseUrl,
+          model: request.model,
+          organization: request.organization,
+          messages: messages(
+            "tailored content generator",
+            {
+              task:
+                request.type === "resume"
+                  ? "Write a tailored resume."
+                  : "Write a tailored cover letter.",
+              schema: { type: request.type, content: "string" },
+              profile: request.profile ?? null,
+              resumeText: request.resumeText,
+              parsedJobDescription: request.parsedJD,
+              options: request.options,
+            },
+            request.type,
+            retryFeedback,
+          ),
+        }),
     );
   }
 

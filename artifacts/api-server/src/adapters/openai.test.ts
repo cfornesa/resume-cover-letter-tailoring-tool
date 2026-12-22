@@ -184,6 +184,45 @@ test("normalizes parse, generation, and ATS operations", async () => {
   );
 });
 
+test("OpenAI retries a guard rejection once with reason feedback", async () => {
+  const requests: RequestInit[] = [];
+  const responses = [
+    completion('{"type":"resume","content":"Candidate"}'),
+    completion(
+      '{"type":"resume","content":"Candidate\\nEmail: candidate@example.com"}',
+    ),
+  ];
+  const adapter = new OpenAIAdapter({
+    transport: transportFor(() => responses.shift()!, requests),
+  });
+
+  assert.deepEqual(
+    await adapter.generate({
+      type: "resume",
+      resumeText: "Candidate\nEmail: candidate@example.com",
+      parsedJD,
+      provider: "openai",
+      apiKey: "private-provider-key",
+    }),
+    {
+      type: "resume",
+      content: "Candidate\nEmail: candidate@example.com",
+    },
+  );
+  assert.equal(requests.length, 2);
+  const retryBody = JSON.parse(String(requests[1]?.body)) as {
+    messages: Array<{ content: string }>;
+  };
+  assert.match(
+    retryBody.messages[0]?.content ?? "",
+    /previous resume was rejected because it omitted the source email/,
+  );
+  assert.match(
+    retryBody.messages[1]?.content ?? "",
+    /candidate@example\.com/,
+  );
+});
+
 test("normalizes null and omitted profiles in generation prompts", async () => {
   for (const profileValue of [null, undefined] as const) {
     const requests: RequestInit[] = [];
