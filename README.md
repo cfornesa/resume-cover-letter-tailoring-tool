@@ -1,4 +1,5 @@
 # Resume & Cover Letter Tailoring Tool
+<img src="assets/logo-draftline.jpg" alt="Draftline logo" width="185">
 
 A client-heavy web app for tailoring resumes and cover letters to job
 descriptions with pluggable LLM providers and local browser storage.
