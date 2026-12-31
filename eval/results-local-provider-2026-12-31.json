@@ -1,0 +1,39 @@
+{
+  "schemaVersion": 1,
+  "provider": "Local",
+  "liveModelScore": {
+    "status": "NOT_CHECKED",
+    "reason": "No live Local endpoint was available in this environment; the localhost:11434 preflight could not connect."
+  },
+  "guardFixReferenceTotals": {
+    "inventedFactsPlanted": 10,
+    "inventedFactsCaught": 10,
+    "inventedFactsMissed": 0,
+    "sourceFactsDropped": 0,
+    "lettersMissingCompany": 0
+  },
+  "mockPipeline": {
+    "endpoint": "ephemeral OpenAI-compatible mock server",
+    "response": "fixed sample text; not a model response",
+    "evalCaseCount": 20,
+    "flowCount": 40,
+    "prepareRequests": 40,
+    "localCompletionRequests": 40,
+    "validationRequests": 40,
+    "acceptedResponses": 0,
+    "rejectedResponses": 40
+  },
+  "mockScore": {
+    "label": "mock-only score; not a live-model evaluation",
+    "caseCount": 20,
+    "totals": {
+      "inventedFactsPlanted": 0,
+      "inventedFactsCaught": 0,
+      "inventedFactsMissed": 0,
+      "sourceFactsDropped": 0,
+      "sourceFactsMissingInDraft": 100,
+      "letterDraftMissingCompany": 20,
+      "lettersMissingCompany": 0
+    }
+  }
+}

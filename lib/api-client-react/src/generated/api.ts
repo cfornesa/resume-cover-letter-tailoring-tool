@@ -25,6 +25,9 @@ import type {
   GenerateRequest,
   GeneratedContent,
   HealthStatus,
+  LocalGeneratePrepareRequest,
+  LocalGeneratePrepareResponse,
+  LocalGenerateValidateRequest,
   ParseJobDescriptionRequest,
   ParsedJobDescription,
   ProviderCredentialCreate,
@@ -611,6 +614,148 @@ export const useGenerateContent = <TError = ErrorType<SafeErrorResponse>,
         TContext
       > => {
       return useMutation(getGenerateContentMutationOptions(options));
+    }
+
+export const getPrepareLocalGenerationUrl = () => {
+
+
+
+
+  return `/api/local-provider/prepare`
+}
+
+/**
+ * @summary Build the shared prompt for local draft generation
+ */
+export const prepareLocalGeneration = async (localGeneratePrepareRequest: LocalGeneratePrepareRequest, options?: Parameters<typeof customFetch>[1]): Promise<LocalGeneratePrepareResponse> => {
+
+  return customFetch<LocalGeneratePrepareResponse>(getPrepareLocalGenerationUrl(),
+  {
+    ...options,
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', ...options?.headers },
+    body: JSON.stringify(localGeneratePrepareRequest)
+  }
+);}
+
+
+
+
+
+export const getPrepareLocalGenerationMutationOptions = <TError = ErrorType<SafeErrorResponse>,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof prepareLocalGeneration>>, TError,{data: BodyType<LocalGeneratePrepareRequest>}, TContext>, request?: SecondParameter<typeof customFetch>}
+): UseMutationOptions<Awaited<ReturnType<typeof prepareLocalGeneration>>, TError,{data: BodyType<LocalGeneratePrepareRequest>}, TContext> => {
+
+const mutationKey = ['prepareLocalGeneration'];
+const {mutation: mutationOptions, request: requestOptions} = options ?
+      options.mutation && 'mutationKey' in options.mutation && options.mutation.mutationKey ?
+      options
+      : {...options, mutation: {...options.mutation, mutationKey}}
+      : {mutation: { mutationKey, }, request: undefined};
+
+
+
+
+      const mutationFn: MutationFunction<Awaited<ReturnType<typeof prepareLocalGeneration>>, {data: BodyType<LocalGeneratePrepareRequest>}> = (props) => {
+          const {data} = props ?? {};
+
+          return  prepareLocalGeneration(data,requestOptions)
+        }
+
+
+
+
+
+
+  return  { mutationFn, ...mutationOptions }}
+
+    export type PrepareLocalGenerationMutationResult = NonNullable<Awaited<ReturnType<typeof prepareLocalGeneration>>>
+    export type PrepareLocalGenerationMutationBody = BodyType<LocalGeneratePrepareRequest>
+    export type PrepareLocalGenerationMutationError = ErrorType<SafeErrorResponse>
+
+    /**
+ * @summary Build the shared prompt for local draft generation
+ */
+export const usePrepareLocalGeneration = <TError = ErrorType<SafeErrorResponse>,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof prepareLocalGeneration>>, TError,{data: BodyType<LocalGeneratePrepareRequest>}, TContext>, request?: SecondParameter<typeof customFetch>}
+ ): UseMutationResult<
+        Awaited<ReturnType<typeof prepareLocalGeneration>>,
+        TError,
+        {data: BodyType<LocalGeneratePrepareRequest>},
+        TContext
+      > => {
+      return useMutation(getPrepareLocalGenerationMutationOptions(options));
+    }
+
+export const getValidateLocalGenerationUrl = () => {
+
+
+
+
+  return `/api/local-provider/validate`
+}
+
+/**
+ * @summary Parse and guard a local provider completion
+ */
+export const validateLocalGeneration = async (localGenerateValidateRequest: LocalGenerateValidateRequest, options?: Parameters<typeof customFetch>[1]): Promise<GeneratedContent> => {
+
+  return customFetch<GeneratedContent>(getValidateLocalGenerationUrl(),
+  {
+    ...options,
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', ...options?.headers },
+    body: JSON.stringify(localGenerateValidateRequest)
+  }
+);}
+
+
+
+
+
+export const getValidateLocalGenerationMutationOptions = <TError = ErrorType<SafeErrorResponse>,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof validateLocalGeneration>>, TError,{data: BodyType<LocalGenerateValidateRequest>}, TContext>, request?: SecondParameter<typeof customFetch>}
+): UseMutationOptions<Awaited<ReturnType<typeof validateLocalGeneration>>, TError,{data: BodyType<LocalGenerateValidateRequest>}, TContext> => {
+
+const mutationKey = ['validateLocalGeneration'];
+const {mutation: mutationOptions, request: requestOptions} = options ?
+      options.mutation && 'mutationKey' in options.mutation && options.mutation.mutationKey ?
+      options
+      : {...options, mutation: {...options.mutation, mutationKey}}
+      : {mutation: { mutationKey, }, request: undefined};
+
+
+
+
+      const mutationFn: MutationFunction<Awaited<ReturnType<typeof validateLocalGeneration>>, {data: BodyType<LocalGenerateValidateRequest>}> = (props) => {
+          const {data} = props ?? {};
+
+          return  validateLocalGeneration(data,requestOptions)
+        }
+
+
+
+
+
+
+  return  { mutationFn, ...mutationOptions }}
+
+    export type ValidateLocalGenerationMutationResult = NonNullable<Awaited<ReturnType<typeof validateLocalGeneration>>>
+    export type ValidateLocalGenerationMutationBody = BodyType<LocalGenerateValidateRequest>
+    export type ValidateLocalGenerationMutationError = ErrorType<SafeErrorResponse>
+
+    /**
+ * @summary Parse and guard a local provider completion
+ */
+export const useValidateLocalGeneration = <TError = ErrorType<SafeErrorResponse>,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof validateLocalGeneration>>, TError,{data: BodyType<LocalGenerateValidateRequest>}, TContext>, request?: SecondParameter<typeof customFetch>}
+ ): UseMutationResult<
+        Awaited<ReturnType<typeof validateLocalGeneration>>,
+        TError,
+        {data: BodyType<LocalGenerateValidateRequest>},
+        TContext
+      > => {
+      return useMutation(getValidateLocalGenerationMutationOptions(options));
     }
 
 export const getCheckAtsUrl = () => {

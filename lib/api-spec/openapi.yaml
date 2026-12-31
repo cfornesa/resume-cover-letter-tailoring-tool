@@ -148,6 +148,60 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/SafeErrorResponse"
+  /local-provider/prepare:
+    post:
+      operationId: prepareLocalGeneration
+      tags: [generation]
+      summary: Build the shared prompt for local draft generation
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/LocalGeneratePrepareRequest"
+      responses:
+        "200":
+          description: OpenAI-compatible messages for the browser-local provider
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/LocalGeneratePrepareResponse"
+        "400":
+          description: Invalid local generation request
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/SafeErrorResponse"
+  /local-provider/validate:
+    post:
+      operationId: validateLocalGeneration
+      tags: [generation]
+      summary: Parse and guard a local provider completion
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/LocalGenerateValidateRequest"
+      responses:
+        "200":
+          description: Normalized and source-guarded local generated content
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/GeneratedContent"
+        "400":
+          description: Invalid local generation response
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/SafeErrorResponse"
+        "502":
+          description: Invalid or unsupported local provider response
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/SafeErrorResponse"
   /ats-check:
     post:
       operationId: checkAts
@@ -581,6 +635,60 @@ components:
           minLength: 1
           maxLength: 200
       required: [type, resumeText, parsedJD, provider, apiKey]
+    LocalGeneratePrepareRequest:
+      type: object
+      additionalProperties: false
+      properties:
+        type:
+          $ref: "#/components/schemas/GenerationType"
+        profile:
+          $ref: "#/components/schemas/Profile"
+          nullable: true
+        resumeText:
+          type: string
+          minLength: 1
+          maxLength: 100000
+        parsedJD:
+          $ref: "#/components/schemas/ParsedJobDescription"
+        options:
+          $ref: "#/components/schemas/GenerationOptions"
+      required: [type, resumeText, parsedJD]
+    LocalGeneratePrepareResponse:
+      type: object
+      additionalProperties: false
+      properties:
+        messages:
+          type: array
+          minItems: 2
+          maxItems: 2
+          items:
+            type: object
+            additionalProperties: false
+            properties:
+              role:
+                type: string
+                enum: [system, user]
+              content:
+                type: string
+                minLength: 1
+            required: [role, content]
+      required: [messages]
+    LocalGenerateValidateRequest:
+      type: object
+      additionalProperties: false
+      properties:
+        type:
+          $ref: "#/components/schemas/GenerationType"
+        resumeText:
+          type: string
+          minLength: 1
+          maxLength: 100000
+        parsedJD:
+          $ref: "#/components/schemas/ParsedJobDescription"
+        completion:
+          type: object
+          additionalProperties: true
+      required: [type, resumeText, parsedJD, completion]
     AtsCheckRequest:
       type: object
       additionalProperties: false

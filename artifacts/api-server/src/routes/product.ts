@@ -4,6 +4,9 @@ import {
   AtsCheckResponseSchema,
   GenerateRequestSchema,
   GenerateResponseSchema,
+  LocalGeneratePrepareRequestSchema,
+  LocalGeneratePrepareResponseSchema,
+  LocalGenerateValidateRequestSchema,
   ParseJobDescriptionRequestSchema,
   ParseJobDescriptionResponseSchema,
   PROVIDER_ERROR_MESSAGES,
@@ -16,6 +19,11 @@ import {
   ProviderAdapterRegistry,
   type ProviderAdapters,
 } from "../adapters";
+import {
+  buildOpenAIGenerationMessages,
+  extractOpenAICompatibleCompletionContent,
+} from "../adapters/openai";
+import { parseGeneratedContent } from "../adapters/provider-common";
 import {
   logProviderFailure,
   type ProviderFailureClassification,
@@ -246,6 +254,79 @@ async function handleAtsCheck(
   }
 }
 
+function handleLocalGeneratePrepare(
+  request: Request,
+  response: Response,
+): void {
+  const requestId = requestIdFor(request);
+  const parsedRequest = LocalGeneratePrepareRequestSchema.safeParse(
+    request.body,
+  );
+
+  if (!parsedRequest.success) {
+    sendSafeError(
+      response,
+      400,
+      "validation_error",
+      SAFE_MESSAGES.invalidRequest,
+      requestId,
+    );
+    return;
+  }
+
+  const messages = buildOpenAIGenerationMessages(
+    parsedRequest.data,
+  );
+  const parsedResponse = LocalGeneratePrepareResponseSchema.safeParse({
+    messages,
+  });
+  if (!parsedResponse.success) {
+    sendInvalidProviderResponse("generate", request, response, requestId);
+    return;
+  }
+
+  response.json(parsedResponse.data);
+}
+
+function handleLocalGenerateValidate(
+  request: Request,
+  response: Response,
+): void {
+  const requestId = requestIdFor(request);
+  const parsedRequest = LocalGenerateValidateRequestSchema.safeParse(
+    request.body,
+  );
+
+  if (!parsedRequest.success) {
+    sendSafeError(
+      response,
+      400,
+      "validation_error",
+      SAFE_MESSAGES.invalidRequest,
+      requestId,
+    );
+    return;
+  }
+
+  const localRequest = parsedRequest.data;
+  try {
+    const content = extractOpenAICompatibleCompletionContent(
+      localRequest.completion,
+    );
+    const guarded = parseGeneratedContent(
+      "openai",
+      localRequest.type,
+      content,
+      localRequest.resumeText,
+      localRequest.parsedJD,
+      { logger: request.log },
+    );
+    response.json(guarded);
+  } catch (error: unknown) {
+    sendProviderError("generate", request, response, error, requestId);
+  }
+}
+
 export function createProductRouter(
   adapters: ProviderAdapters = new ProviderAdapterRegistry(),
 ): IRouter {
@@ -259,6 +340,20 @@ export function createProductRouter(
   });
   router.post("/ats-check", (request, response, next) => {
     void handleAtsCheck(request, response, adapters).catch(next);
+  });
+  router.post("/local-provider/prepare", (request, response, next) => {
+    try {
+      handleLocalGeneratePrepare(request, response);
+    } catch (error: unknown) {
+      next(error);
+    }
+  });
+  router.post("/local-provider/validate", (request, response, next) => {
+    try {
+      handleLocalGenerateValidate(request, response);
+    } catch (error: unknown) {
+      next(error);
+    }
   });
 
   return router;

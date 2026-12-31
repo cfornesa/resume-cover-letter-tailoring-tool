@@ -3,6 +3,7 @@ import {
   useEffect,
   useRef,
   useState,
+  type FormEvent,
   type ReactNode,
 } from 'react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
@@ -22,6 +23,7 @@ import {
   AtsReportSchema,
   GeneratedContentSchema,
   GenerateRequestSchema,
+  LocalGeneratePrepareRequestSchema,
   ParsedJobDescriptionSchema,
   ProviderFixtureAtsCheckRequestSchema,
   ProviderFixtureGenerateRequestSchema,
@@ -33,6 +35,7 @@ import {
   type Generation,
   type GenerationType,
   type GenerateRequest,
+  type LocalGeneratePrepareRequest,
   type AtsCheckRequest,
   type ParseJobDescriptionRequest,
   type ParsedJobDescription,
@@ -108,6 +111,12 @@ import {
   type ProviderSettingsForm,
 } from '@/lib/provider-settings';
 import { providerCredentials } from '@/lib/provider-credentials';
+import {
+  getProviderOptions,
+  localProviderAvailable,
+  localProviderSettingsStore,
+  requestLocalProviderGeneration,
+} from '@/lib/local-provider';
 import {
   getProviderFixtureMode,
   getProviderFixtureSettings,
@@ -285,10 +294,17 @@ function Home() {
   >({});
   const [providerAccess, setProviderAccess] = useState(() => {
     const settings = providerSettingsStore.load();
+    const localSettings = localProviderSettingsStore.load();
     return {
       activeProfileId: settings.activeProfileId,
       hasApiKey: settings.hasApiKey,
       fixtureEnabled: Boolean(getProviderFixtureSettings()),
+      localProviderEnabled: localSettings.enabled,
+      localProviderReady: Boolean(
+        localProviderAvailable &&
+          localSettings.enabled &&
+          localSettings.model.trim(),
+      ),
     };
   });
   const draftHydratedRef = useRef(false);
@@ -298,6 +314,9 @@ function Home() {
   const parseAbortControllerRef = useRef<AbortController | undefined>(undefined);
   const providerReadyRef = useRef(false);
   const providerProfileIdRef = useRef<string | undefined>(undefined);
+  const localProviderSettingsRef = useRef(
+    localProviderSettingsStore.load(),
+  );
   const providerRequestEpochRef = useRef(0);
   const generationAttemptRef = useRef<Record<GenerationType, number>>({
     resume: 0,
@@ -367,6 +386,8 @@ function Home() {
   const health = useHealthCheck();
   const providerReady =
     providerAccess.hasApiKey || providerAccess.fixtureEnabled;
+  const generationProviderReady =
+    providerReady || providerAccess.localProviderReady;
 
   latestDraftRef.current = {
     profileId: activeProfileId,
@@ -443,14 +464,21 @@ function Home() {
 
     const refreshProviderAccess = () => {
       const settings = providerSettingsStore.load();
+      const localSettings = localProviderSettingsStore.load();
       const fixtureEnabled = Boolean(getProviderFixtureSettings());
       const nextProviderReady = settings.hasApiKey || fixtureEnabled;
       const providerProfileChanged =
         providerProfileIdRef.current !== undefined &&
         providerProfileIdRef.current !== settings.activeProfileId;
+      const previousLocalSettings = localProviderSettingsRef.current;
+      const localProviderChanged =
+        previousLocalSettings.enabled !== localSettings.enabled ||
+        previousLocalSettings.baseUrl !== localSettings.baseUrl ||
+        previousLocalSettings.model !== localSettings.model;
       if (
         (providerReadyRef.current && !nextProviderReady) ||
-        providerProfileChanged
+        providerProfileChanged ||
+        localProviderChanged
       ) {
         // Revoke synchronously at the storage-event boundary. A late provider
         // response can otherwise settle before React runs the next effect.
@@ -458,10 +486,17 @@ function Home() {
       }
       providerReadyRef.current = nextProviderReady;
       providerProfileIdRef.current = settings.activeProfileId;
+      localProviderSettingsRef.current = localSettings;
       setProviderAccess({
         activeProfileId: settings.activeProfileId,
         hasApiKey: settings.hasApiKey,
         fixtureEnabled,
+        localProviderEnabled: localSettings.enabled,
+        localProviderReady: Boolean(
+          localProviderAvailable &&
+            localSettings.enabled &&
+            localSettings.model.trim(),
+        ),
       });
     };
     refreshProviderAccess();
@@ -469,10 +504,13 @@ function Home() {
       refreshProviderAccess,
     );
     const unsubscribeFixture = subscribeProviderFixture(refreshProviderAccess);
+    const unsubscribeLocalProvider =
+      localProviderSettingsStore.subscribe(refreshProviderAccess);
     return () => {
       cancelled = true;
       unsubscribeSettings();
       unsubscribeFixture();
+      unsubscribeLocalProvider();
     };
   }, []);
 
@@ -1600,16 +1638,29 @@ function Home() {
 
   const generate = async (type: GenerationType) => {
     const fixtureSettings = getProviderFixtureSettings();
+    const localSettings = localProviderSettingsStore.load();
+    const useLocalProvider =
+      localProviderAvailable && localSettings.enabled;
     const providerSettings =
       providerSettingsStore.getTransientProviderRequestSettings();
     const profile = profiles.find((item) => item.id === activeProfileId);
-    if (!providerReady) {
+    if (!providerReady && !useLocalProvider) {
       setGenerationFeedback((current) => ({
         ...current,
         [type]: {
           kind: 'error',
           message:
             'Add a provider API key in Settings before generating this draft.',
+        },
+      }));
+      return;
+    }
+    if (useLocalProvider && !localSettings.model.trim()) {
+      setGenerationFeedback((current) => ({
+        ...current,
+        [type]: {
+          kind: 'error',
+          message: 'Enter the installed Local model name in Settings before generating.',
         },
       }));
       return;
@@ -1648,14 +1699,21 @@ function Home() {
     const parsedRequest = fixtureSettings
       ? ProviderFixtureGenerateRequestSchema.safeParse({
           type,
-            profile: profile ?? null,
+          profile: profile ?? null,
           resumeText: resume,
           parsedJD: parsedJobDescription,
           ...fixtureSettings,
         })
+      : useLocalProvider
+        ? LocalGeneratePrepareRequestSchema.safeParse({
+            type,
+            profile: profile ?? null,
+            resumeText: resume,
+            parsedJD: parsedJobDescription,
+          })
       : GenerateRequestSchema.safeParse({
           type,
-           profile: profile ?? null,
+          profile: profile ?? null,
           resumeText: resume,
           parsedJD: parsedJobDescription,
           ...providerSettings,
@@ -1681,9 +1739,11 @@ function Home() {
     const providerRequestStillCurrent = () =>
       requestEpoch === providerRequestEpochRef.current &&
       (Boolean(fixtureSettings) ||
-        providerSettingsStore.hasTransientProviderRequestAccess(
-          requestProviderProfileId,
-        ));
+        (useLocalProvider
+          ? localProviderSettingsStore.hasRequestAccess(localSettings)
+          : providerSettingsStore.hasTransientProviderRequestAccess(
+              requestProviderProfileId,
+            )));
     setGenerationFeedback((current) => {
       const next = { ...current };
       delete next[type];
@@ -1691,9 +1751,9 @@ function Home() {
     });
     setFixtureGenerationPending((current) => ({
       ...current,
-      [type]: Boolean(fixtureSettings),
+      [type]: Boolean(fixtureSettings || useLocalProvider),
     }));
-    const generationAbortController = fixtureSettings
+    const generationAbortController = fixtureSettings || useLocalProvider
       ? new AbortController()
       : undefined;
     if (generationAbortController) {
@@ -1715,9 +1775,15 @@ function Home() {
             parsedRequest.data,
             generationAbortController?.signal,
           )
-        : await mutation.mutateAsync({
-            data: parsedRequest.data as GenerateRequest,
-          });
+        : useLocalProvider
+          ? await requestLocalProviderGeneration(
+              localSettings,
+              parsedRequest.data as LocalGeneratePrepareRequest,
+              generationAbortController?.signal,
+            )
+          : await mutation.mutateAsync({
+              data: parsedRequest.data as GenerateRequest,
+            });
       if (
         generationAttemptRef.current[type] !== attempt ||
         !providerRequestStillCurrent()
@@ -3019,8 +3085,9 @@ function Home() {
               className="mt-4 flex flex-wrap items-center justify-between gap-3 rounded-xl border border-accent/30 bg-accent/10 px-4 py-3 text-sm text-foreground"
             >
               <span>
-                Provider setup is required before parsing a role, generating
-                drafts, or checking ATS fit.
+                {generationProviderReady
+                  ? 'Local can generate drafts. Connect a saved provider to parse roles or check ATS fit.'
+                  : 'Provider setup is required before parsing a role, generating drafts, or checking ATS fit.'}
               </span>
               <Link
                 href="/settings"
@@ -3473,6 +3540,7 @@ function Home() {
                 resumePresent={resume.trim().length > 0}
                 jobPresent={Boolean(jobDescriptionId && parsedJobDescription)}
                 providerReady={providerReady}
+                generationProviderReady={generationProviderReady}
                 resumeResult={generatedDrafts.resume}
                 coverLetterResult={generatedDrafts.coverLetter}
                 richEditorDirtyType={richEditorDirtyType}
@@ -3833,6 +3901,7 @@ function OutputCard({
   resumePresent,
   jobPresent,
   providerReady,
+  generationProviderReady,
   resumeResult,
   coverLetterResult,
   richEditorDirtyType,
@@ -3867,6 +3936,7 @@ function OutputCard({
   resumePresent: boolean;
   jobPresent: boolean;
   providerReady: boolean;
+  generationProviderReady: boolean;
   resumeResult?: string;
   coverLetterResult?: string;
   richEditorDirtyType?: GenerationType;
@@ -4167,7 +4237,7 @@ function OutputCard({
         <div className="mt-4">
           <p className="text-xs leading-5 text-primary-foreground/65">
             {foundationReady
-              ? providerReady
+              ? generationProviderReady
                 ? `Use your saved inputs to create a ${type === 'resume' ? 'role-focused resume' : 'role-specific letter'}.`
                 : 'Open Settings to connect a provider before starting this draft.'
               : 'Add a resume and parsed job description first. A Persona is optional.'}
@@ -4175,7 +4245,7 @@ function OutputCard({
           <button
             type="button"
             onClick={() => void onGenerate(type)}
-            disabled={!foundationReady || !providerReady || loading}
+            disabled={!foundationReady || !generationProviderReady || loading}
             aria-busy={loading}
             data-testid={`button-generate-${type}`}
             className="mt-4 inline-flex items-center gap-2 rounded-lg bg-primary-foreground px-3 py-2.5 text-xs font-bold text-primary transition hover:bg-primary-foreground/90 disabled:cursor-not-allowed disabled:opacity-45"
@@ -4969,6 +5039,16 @@ function SettingsPageV2() {
   const [mobileNavOpen, setMobileNavOpen] = useState(false);
   const health = useHealthCheck();
   const [savedSettings, setSavedSettings] = useState(() => providerSettingsStore.load());
+  const [localSettings, setLocalSettings] = useState(() =>
+    localProviderSettingsStore.load(),
+  );
+  const [localSelected, setLocalSelected] = useState(
+    () => localProviderAvailable && localProviderSettingsStore.load().enabled,
+  );
+  const [localForm, setLocalForm] = useState(() => ({
+    baseUrl: localProviderSettingsStore.load().baseUrl,
+    model: localProviderSettingsStore.load().model,
+  }));
   const [editingId, setEditingId] = useState<string | undefined>(
     () => providerSettingsStore.getActiveProfileId(),
   );
@@ -4984,6 +5064,7 @@ function SettingsPageV2() {
   const savedSettingsRef = useRef(savedSettings);
   const editingIdRef = useRef(editingId);
   const formDirtyRef = useRef(false);
+  const localFormDirtyRef = useRef(false);
   const suppressRemoteChangeRef = useRef(false);
 
   const replaceForm = (profileId: string | undefined, nextSettings: typeof savedSettings) => {
@@ -5059,6 +5140,84 @@ function SettingsPageV2() {
     }
   };
 
+  useEffect(
+    () =>
+      localProviderSettingsStore.subscribe((next) => {
+        setLocalSettings(next);
+        setLocalSelected(localProviderAvailable && next.enabled);
+        if (!localFormDirtyRef.current) {
+          setLocalForm({
+            baseUrl: next.baseUrl,
+            model: next.model,
+          });
+        }
+      }),
+    [],
+  );
+
+  const disableLocalProvider = () => {
+    const current = localProviderSettingsStore.load();
+    const next = current.enabled
+      ? localProviderSettingsStore.save({ ...current, enabled: false })
+      : current;
+    setLocalSettings(next);
+    setLocalSelected(false);
+  };
+
+  const selectProviderOption = (value: Provider | 'local') => {
+    if (value === 'local') {
+      setLocalSelected(true);
+      setFeedback(undefined);
+      return;
+    }
+    disableLocalProvider();
+    updateField('provider', value);
+  };
+
+  const saveLocalProvider = (event: FormEvent<HTMLFormElement>) => {
+    event.preventDefault();
+    try {
+      if (!localForm.model.trim()) {
+        throw new Error('Enter the installed Local model name.');
+      }
+      const next = localProviderSettingsStore.save({
+        ...localForm,
+        enabled: true,
+      });
+      setLocalSettings(next);
+      setLocalSelected(true);
+      localFormDirtyRef.current = false;
+      setFeedback({
+        kind: 'success',
+        message: 'Local provider settings saved in this browser.',
+      });
+    } catch (error) {
+      setFeedback({
+        kind: 'error',
+        message:
+          error instanceof Error
+            ? error.message
+            : 'Check the Local provider settings and try again.',
+      });
+    }
+  };
+
+  const resetLocalProvider = () => {
+    const next = localProviderSettingsStore.save({
+      enabled: false,
+      baseUrl: 'http://localhost:11434',
+      model: '',
+    });
+    setLocalSettings(next);
+    setLocalForm({ baseUrl: next.baseUrl, model: next.model });
+    localFormDirtyRef.current = false;
+    setLocalSelected(false);
+    setFeedback({
+      kind: 'success',
+      message: 'Local provider settings reset in this browser.',
+    });
+  };
+
   const rehydrateProfiles = async () => {
     try {
       const credentials = await providerCredentials.list();
@@ -5127,6 +5286,7 @@ function SettingsPageV2() {
       });
       return;
     }
+    disableLocalProvider();
     savedSettingsRef.current = next;
     setSavedSettings(next);
     replaceForm(profileId, next);
@@ -5135,6 +5295,7 @@ function SettingsPageV2() {
   };
 
   const startNewProfile = () => {
+    disableLocalProvider();
     formDirtyRef.current = false;
     editingIdRef.current = undefined;
     setEditingId(undefined);
@@ -5325,7 +5486,82 @@ function SettingsPageV2() {
               </div>
             ))}
           </div>
-          <form className="mt-7 border-t border-border/70 pt-6" onSubmit={(event) => { event.preventDefault(); saveProfile(); }}>
+          {localProviderAvailable && (
+            <div className="mt-7 border-t border-border/70 pt-6">
+              <label htmlFor="provider-v2" className="mb-2 block text-xs font-bold uppercase tracking-[0.12em] text-muted-foreground">Provider</label>
+              <select
+                id="provider-v2"
+                data-testid="select-provider-v2"
+                value={localSelected ? 'local' : form.provider}
+                onChange={(event) =>
+                  selectProviderOption(event.target.value as Provider | 'local')
+                }
+                className="h-11 w-full rounded-xl border border-input bg-background px-3 text-sm text-foreground outline-none focus:border-primary focus:ring-4 focus:ring-primary/10"
+              >
+                {getProviderOptions(localProviderAvailable).map((option) => (
+                  <option key={option.value} value={option.value}>{option.label}</option>
+                ))}
+              </select>
+            </div>
+          )}
+          {localSelected ? (
+            <form className="mt-4" onSubmit={saveLocalProvider}>
+              <div className="grid gap-5">
+                <p className="text-sm leading-6 text-muted-foreground">
+                  Local sends draft requests from this browser to your own
+                  OpenAI-compatible endpoint. Job description parsing and ATS
+                  checks continue to use a saved provider.
+                </p>
+                <div>
+                  <label htmlFor="local-base-url" className="mb-2 block text-xs font-bold uppercase tracking-[0.12em] text-muted-foreground">Base URL</label>
+                  <input
+                    id="local-base-url"
+                    data-testid="input-local-base-url"
+                    type="url"
+                    required
+                    value={localForm.baseUrl}
+                    onChange={(event) => {
+                      localFormDirtyRef.current = true;
+                      setLocalForm((current) => ({ ...current, baseUrl: event.target.value }));
+                    }}
+                    placeholder="http://localhost:11434"
+                    className="h-11 w-full rounded-xl border border-input bg-background px-3 text-sm text-foreground outline-none focus:border-primary focus:ring-4 focus:ring-primary/10"
+                  />
+                </div>
+                <div>
+                  <label htmlFor="local-model" className="mb-2 block text-xs font-bold uppercase tracking-[0.12em] text-muted-foreground">Model name</label>
+                  <input
+                    id="local-model"
+                    data-testid="input-local-model"
+                    required
+                    value={localForm.model}
+                    onChange={(event) => {
+                      localFormDirtyRef.current = true;
+                      setLocalForm((current) => ({ ...current, model: event.target.value }));
+                    }}
+                    placeholder="Installed local model"
+                    className="h-11 w-full rounded-xl border border-input bg-background px-3 text-sm text-foreground outline-none focus:border-primary focus:ring-4 focus:ring-primary/10"
+                  />
+                </div>
+                <p className="text-xs leading-5 text-muted-foreground">
+                  The request goes directly from this browser to Local, then
+                  returns to Draftline for the existing source guard. Drafts
+                  are saved only in this browser.
+                </p>
+              <p role="status" className="text-xs font-semibold text-muted-foreground">
+                {localSettings.enabled
+                  ? 'Local is enabled for draft generation.'
+                  : 'Save these settings to enable Local draft generation.'}
+              </p>
+              </div>
+              {feedback && <p role="status" aria-live="polite" className={`mt-5 rounded-xl px-4 py-3 text-sm ${feedback.kind === 'error' ? 'bg-destructive/10 text-destructive' : 'bg-primary/10 text-primary'}`}>{feedback.message}</p>}
+              <div className="mt-6 flex flex-col-reverse gap-2 border-t border-border/70 pt-5 sm:flex-row sm:justify-end">
+                <button type="button" data-testid="button-reset-local-provider" onClick={resetLocalProvider} className="rounded-lg border border-border px-4 py-2.5 text-sm font-semibold text-muted-foreground transition hover:border-destructive/30 hover:text-destructive">Reset Local</button>
+                <button type="submit" data-testid="button-save-local-provider" className="rounded-lg bg-primary px-4 py-2.5 text-sm font-bold text-primary-foreground transition hover:bg-primary/90">Save Local settings</button>
+              </div>
+            </form>
+          ) : (
+          <form className="mt-4 border-t border-border/70 pt-6" onSubmit={(event) => { event.preventDefault(); saveProfile(); }}>
             <div className="sr-only" aria-hidden="true">
               <select data-testid="select-provider" value={form.provider} onChange={(event) => updateField('provider', event.target.value as Provider)} tabIndex={-1}><option value="openai">OpenAI</option><option value="anthropic">Anthropic</option><option value="gemini">Google Gemini</option><option value="mistral">Mistral</option><option value="opencode-go">OpenCode Go</option></select>
               <input data-testid="input-api-key" type="password" value={form.apiKey} onChange={(event) => updateField('apiKey', event.target.value)} tabIndex={-1} />
@@ -5337,12 +5573,6 @@ function SettingsPageV2() {
               <div>
                 <label htmlFor="provider-profile-name" className="mb-2 block text-xs font-bold uppercase tracking-[0.12em] text-muted-foreground">Profile name</label>
                 <input id="provider-profile-name" data-testid="input-provider-profile-name" value={form.name ?? ''} onChange={(event) => updateField('name', event.target.value)} placeholder="e.g. Work OpenAI key" className="h-11 w-full rounded-xl border border-input bg-background px-3 text-sm text-foreground outline-none focus:border-primary focus:ring-4 focus:ring-primary/10" />
-              </div>
-              <div>
-                <label htmlFor="provider-v2" className="mb-2 block text-xs font-bold uppercase tracking-[0.12em] text-muted-foreground">Provider</label>
-                <select id="provider-v2" data-testid="select-provider-v2" value={form.provider} onChange={(event) => updateField('provider', event.target.value as Provider)} className="h-11 w-full rounded-xl border border-input bg-background px-3 text-sm text-foreground outline-none focus:border-primary focus:ring-4 focus:ring-primary/10">
-                  <option value="openai">OpenAI</option><option value="anthropic">Anthropic</option><option value="gemini">Google Gemini</option><option value="mistral">Mistral</option><option value="opencode-go">OpenCode Go</option>
-                </select>
               </div>
               <div>
                 <label htmlFor="api-key-v2" className="mb-2 block text-xs font-bold uppercase tracking-[0.12em] text-muted-foreground">API key</label>
@@ -5362,6 +5592,7 @@ function SettingsPageV2() {
               <button type="submit" data-testid="button-save-settings" className="rounded-lg bg-primary px-4 py-2.5 text-sm font-bold text-primary-foreground transition hover:bg-primary/90">{editingId ? 'Save changes' : 'Save AI profile'}</button>
             </div>
           </form>
+          )}
         </section>
         <WorkspaceBackupSection />
         <div className="mt-5 rounded-2xl border border-dashed border-border bg-background/45 p-5"><div className="flex items-start gap-3"><LockKeyhole className="mt-0.5 h-4 w-4 shrink-0 text-primary" /><div><h2 className="text-sm font-bold">Encrypted credential cache</h2><p className="mt-1 text-xs leading-5 text-muted-foreground">Keys are masked in the interface and excluded from logs, history, URLs, and metadata responses. They are encrypted at rest in the provider cache and restored only for the active request.</p></div></div></div>

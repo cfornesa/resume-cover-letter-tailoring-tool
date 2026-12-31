@@ -215,7 +215,7 @@ export class OpenAITransport {
           } catch {
             throw providerError("openai", "malformed_response", false);
           }
-          return extractContent(responseBody);
+          return extractOpenAICompatibleCompletionContent(responseBody);
         }
 
         try {
@@ -267,7 +267,9 @@ export class OpenAITransport {
   }
 }
 
-function extractContent(body: unknown): string {
+export function extractOpenAICompatibleCompletionContent(
+  body: unknown,
+): string {
   if (typeof body !== "object" || body === null) {
     throw providerError("openai", "malformed_response", false);
   }
@@ -303,6 +305,31 @@ function operationMessages(
     },
     { role: "user", content: input },
   ];
+}
+
+export function buildOpenAIGenerationMessages(
+  request: Pick<
+    GenerateRequest,
+    "type" | "profile" | "resumeText" | "parsedJD" | "options"
+  >,
+  retryFeedback?: string,
+): OpenAIMessage[] {
+  return operationMessages(
+    "tailored content generator",
+    JSON.stringify({
+      task:
+        request.type === "resume"
+          ? "Write a tailored resume."
+          : "Write a tailored cover letter.",
+      schema: { type: request.type, content: "string" },
+      profile: request.profile ?? null,
+      resumeText: request.resumeText,
+      parsedJobDescription: request.parsedJD,
+      options: request.options,
+    }),
+    request.type,
+    retryFeedback,
+  );
 }
 
 export interface OpenAIAdapterOptions extends OpenAITransportOptions {
@@ -359,22 +386,7 @@ export class OpenAIAdapter implements ProviderAdapter {
           baseUrl: request.baseUrl,
           model: request.model,
           organization: request.organization,
-          messages: operationMessages(
-            "tailored content generator",
-            JSON.stringify({
-              task:
-                request.type === "resume"
-                  ? "Write a tailored resume."
-                  : "Write a tailored cover letter.",
-              schema: { type: request.type, content: "string" },
-              profile: request.profile ?? null,
-              resumeText: request.resumeText,
-              parsedJobDescription: request.parsedJD,
-              options: request.options,
-            }),
-            request.type,
-            retryFeedback,
-          ),
+          messages: buildOpenAIGenerationMessages(request, retryFeedback),
         }),
     );
   }

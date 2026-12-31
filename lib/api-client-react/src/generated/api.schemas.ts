@@ -369,6 +369,53 @@ export interface GenerateRequest {
   organization?: string;
 }
 
+export interface LocalGeneratePrepareRequest {
+  type: GenerationType;
+  profile?: Profile | null;
+  /**
+     * @minLength 1
+     * @maxLength 100000
+     */
+  resumeText: string;
+  parsedJD: ParsedJobDescription;
+  options?: GenerationOptions;
+}
+
+export type LocalGeneratePrepareResponseMessagesItemRole = typeof LocalGeneratePrepareResponseMessagesItemRole[keyof typeof LocalGeneratePrepareResponseMessagesItemRole];
+
+
+export const LocalGeneratePrepareResponseMessagesItemRole = {
+  system: 'system',
+  user: 'user',
+} as const;
+
+export type LocalGeneratePrepareResponseMessagesItem = {
+  role: LocalGeneratePrepareResponseMessagesItemRole;
+  /** @minLength 1 */
+  content: string;
+};
+
+export interface LocalGeneratePrepareResponse {
+  /**
+     * @minItems 2
+     * @maxItems 2
+     */
+  messages: LocalGeneratePrepareResponseMessagesItem[];
+}
+
+export type LocalGenerateValidateRequestCompletion = { [key: string]: unknown };
+
+export interface LocalGenerateValidateRequest {
+  type: GenerationType;
+  /**
+     * @minLength 1
+     * @maxLength 100000
+     */
+  resumeText: string;
+  parsedJD: ParsedJobDescription;
+  completion: LocalGenerateValidateRequestCompletion;
+}
+
 export interface AtsCheckRequest {
   /**
      * @minLength 1
