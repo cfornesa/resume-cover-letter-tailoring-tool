@@ -626,6 +626,77 @@ test("validates and dispatches tailored generation requests", async () => {
   );
 });
 
+test("Local generation uses the OpenAI prompt builder and existing source guard", async () => {
+  const request = {
+    type: "resume",
+    resumeText: "Alex Rivera\nalex@example.test",
+    parsedJD: {
+      company: "Lumen Harbor",
+      roleTitle: "Data Coordinator",
+      requiredKeywords: ["organization"],
+      preferredKeywords: [],
+      industry: "Technology",
+      seniorityLevel: "Entry-level",
+    },
+  };
+
+  await withServer(
+    createServer(createApp(createProductRouter())),
+    async (baseUrl) => {
+      const prepared = await post(
+        baseUrl,
+        "/api/local-provider/prepare",
+        JSON.stringify(request),
+      );
+      assert.equal(prepared.status, 200);
+      const messages = JSON.parse(prepared.body).messages;
+      assert.equal(messages[0].role, "system");
+      assert.match(messages[0].content, /Use only facts present in the source resume/);
+      assert.equal(messages[1].role, "user");
+      assert.equal(JSON.parse(messages[1].content).resumeText, request.resumeText);
+
+      const validCompletion = {
+        choices: [
+          {
+            message: {
+              content: "Alex Rivera\nalex@example.test",
+            },
+          },
+        ],
+      };
+      const accepted = await post(
+        baseUrl,
+        "/api/local-provider/validate",
+        JSON.stringify({ ...request, completion: validCompletion }),
+      );
+      assert.equal(accepted.status, 200);
+      assert.deepEqual(JSON.parse(accepted.body), {
+        type: "resume",
+        content: "Alex Rivera\nalex@example.test",
+      });
+
+      const fabricatedCompletion = {
+        choices: [
+          {
+            message: {
+              content:
+                "Alex Rivera\nalex@example.test\nnew@example.test",
+            },
+          },
+        ],
+      };
+      const rejected = await post(
+        baseUrl,
+        "/api/local-provider/validate",
+        JSON.stringify({ ...request, completion: fabricatedCompletion }),
+      );
+      assert.equal(rejected.status, 502);
+      assert.doesNotMatch(rejected.body, /new@example\.test/);
+      assert.match(rejected.body, /invalid response/i);
+    },
+  );
+});
+
 test("normalizes provider generation response shapes through the public API", async () => {
   const parsedJD = {
     requiredKeywords: ["TypeScript"],

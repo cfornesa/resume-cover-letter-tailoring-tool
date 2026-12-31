@@ -251,6 +251,49 @@ export const GenerateRequestSchema = z
   .strict();
 export type GenerateRequest = z.infer<typeof GenerateRequestSchema>;
 
+export const LocalGeneratePrepareRequestSchema = z
+  .object({
+    type: GenerationTypeSchema,
+    profile: ProfileSchema.nullable().optional(),
+    resumeText: NonEmptyTextSchema.max(100_000),
+    parsedJD: ParsedJobDescriptionSchema,
+    options: GenerationOptionsSchema.optional(),
+  })
+  .strict();
+export type LocalGeneratePrepareRequest = z.infer<
+  typeof LocalGeneratePrepareRequestSchema
+>;
+
+export const LocalGeneratePrepareResponseSchema = z
+  .object({
+    messages: z
+      .array(
+        z
+          .object({
+            role: z.enum(["system", "user"]),
+            content: NonEmptyTextSchema,
+          })
+          .strict(),
+      )
+      .length(2),
+  })
+  .strict();
+export type LocalGeneratePrepareResponse = z.infer<
+  typeof LocalGeneratePrepareResponseSchema
+>;
+
+export const LocalGenerateValidateRequestSchema = z
+  .object({
+    type: GenerationTypeSchema,
+    resumeText: NonEmptyTextSchema.max(100_000),
+    parsedJD: ParsedJobDescriptionSchema,
+    completion: z.record(z.string(), z.unknown()),
+  })
+  .strict();
+export type LocalGenerateValidateRequest = z.infer<
+  typeof LocalGenerateValidateRequestSchema
+>;
+
 export const AtsCheckRequestSchema = z
   .object({
     generatedContent: NonEmptyTextSchema.max(100_000),

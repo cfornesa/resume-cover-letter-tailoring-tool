@@ -331,6 +331,176 @@ export const GenerateContentResponse = zod.object({
 
 
 /**
+ * @summary Build the shared prompt for local draft generation
+ */
+export const prepareLocalGenerationBodyProfileIdMax = 200;
+
+export const prepareLocalGenerationBodyProfileNameMax = 200;
+
+export const prepareLocalGenerationBodyProfileSkillsItemMax = 200;
+
+export const prepareLocalGenerationBodyProfileSkillsMax = 200;
+
+export const prepareLocalGenerationBodyProfileWorkHistoryItemCompanyMax = 200;
+
+export const prepareLocalGenerationBodyProfileWorkHistoryItemTitleMax = 200;
+
+export const prepareLocalGenerationBodyProfileWorkHistoryItemStartDateMax = 40;
+
+export const prepareLocalGenerationBodyProfileWorkHistoryItemEndDateMax = 40;
+
+export const prepareLocalGenerationBodyProfileWorkHistoryItemDescriptionMax = 5000;
+
+export const prepareLocalGenerationBodyProfileWorkHistoryItemBulletsItemMax = 1000;
+
+export const prepareLocalGenerationBodyProfileWorkHistoryItemBulletsMax = 50;
+
+export const prepareLocalGenerationBodyProfileWorkHistoryMax = 100;
+
+export const prepareLocalGenerationBodyProfileAchievementsItemMax = 1000;
+
+export const prepareLocalGenerationBodyProfileAchievementsMax = 100;
+
+export const prepareLocalGenerationBodyProfileEducationItemInstitutionMax = 200;
+
+export const prepareLocalGenerationBodyProfileEducationItemDegreeMax = 200;
+
+export const prepareLocalGenerationBodyProfileEducationItemFieldMax = 200;
+
+export const prepareLocalGenerationBodyProfileEducationItemStartDateMax = 40;
+
+export const prepareLocalGenerationBodyProfileEducationItemEndDateMax = 40;
+
+export const prepareLocalGenerationBodyProfileEducationItemDetailsMax = 3000;
+
+export const prepareLocalGenerationBodyProfileEducationMax = 50;
+
+export const prepareLocalGenerationBodyResumeTextMax = 100000;
+
+export const prepareLocalGenerationBodyParsedJDCompanyMax = 200;
+
+export const prepareLocalGenerationBodyParsedJDRoleTitleMax = 200;
+
+export const prepareLocalGenerationBodyParsedJDRequiredKeywordsItemMax = 200;
+
+export const prepareLocalGenerationBodyParsedJDRequiredKeywordsMax = 500;
+
+export const prepareLocalGenerationBodyParsedJDPreferredKeywordsItemMax = 200;
+
+export const prepareLocalGenerationBodyParsedJDPreferredKeywordsMax = 500;
+
+export const prepareLocalGenerationBodyParsedJDIndustryMax = 200;
+
+export const prepareLocalGenerationBodyParsedJDSeniorityLevelMax = 100;
+
+export const prepareLocalGenerationBodyOptionsToneMax = 100;
+
+
+
+export const PrepareLocalGenerationBody = zod.object({
+  "type": zod.enum(['resume', 'coverLetter']),
+  "profile": zod.object({
+  "id": zod.string().min(1).max(prepareLocalGenerationBodyProfileIdMax),
+  "name": zod.string().min(1).max(prepareLocalGenerationBodyProfileNameMax),
+  "skills": zod.array(zod.string().min(1).max(prepareLocalGenerationBodyProfileSkillsItemMax)).max(prepareLocalGenerationBodyProfileSkillsMax),
+  "workHistory": zod.array(zod.object({
+  "company": zod.string().min(1).max(prepareLocalGenerationBodyProfileWorkHistoryItemCompanyMax),
+  "title": zod.string().min(1).max(prepareLocalGenerationBodyProfileWorkHistoryItemTitleMax),
+  "startDate": zod.string().max(prepareLocalGenerationBodyProfileWorkHistoryItemStartDateMax).optional(),
+  "endDate": zod.string().max(prepareLocalGenerationBodyProfileWorkHistoryItemEndDateMax).nullish(),
+  "current": zod.boolean().optional(),
+  "description": zod.string().max(prepareLocalGenerationBodyProfileWorkHistoryItemDescriptionMax).optional(),
+  "bullets": zod.array(zod.string().min(1).max(prepareLocalGenerationBodyProfileWorkHistoryItemBulletsItemMax)).max(prepareLocalGenerationBodyProfileWorkHistoryItemBulletsMax)
+})).max(prepareLocalGenerationBodyProfileWorkHistoryMax),
+  "achievements": zod.array(zod.string().min(1).max(prepareLocalGenerationBodyProfileAchievementsItemMax)).max(prepareLocalGenerationBodyProfileAchievementsMax),
+  "education": zod.array(zod.object({
+  "institution": zod.string().min(1).max(prepareLocalGenerationBodyProfileEducationItemInstitutionMax),
+  "degree": zod.string().min(1).max(prepareLocalGenerationBodyProfileEducationItemDegreeMax),
+  "field": zod.string().max(prepareLocalGenerationBodyProfileEducationItemFieldMax).optional(),
+  "startDate": zod.string().max(prepareLocalGenerationBodyProfileEducationItemStartDateMax).optional(),
+  "endDate": zod.string().max(prepareLocalGenerationBodyProfileEducationItemEndDateMax).optional(),
+  "details": zod.string().max(prepareLocalGenerationBodyProfileEducationItemDetailsMax).optional()
+})).max(prepareLocalGenerationBodyProfileEducationMax),
+  "createdAt": zod.coerce.date(),
+  "updatedAt": zod.coerce.date()
+}).nullish(),
+  "resumeText": zod.string().min(1).max(prepareLocalGenerationBodyResumeTextMax),
+  "parsedJD": zod.object({
+  "company": zod.string().max(prepareLocalGenerationBodyParsedJDCompanyMax).optional(),
+  "roleTitle": zod.string().max(prepareLocalGenerationBodyParsedJDRoleTitleMax).optional(),
+  "requiredKeywords": zod.array(zod.string().min(1).max(prepareLocalGenerationBodyParsedJDRequiredKeywordsItemMax)).max(prepareLocalGenerationBodyParsedJDRequiredKeywordsMax),
+  "preferredKeywords": zod.array(zod.string().min(1).max(prepareLocalGenerationBodyParsedJDPreferredKeywordsItemMax)).max(prepareLocalGenerationBodyParsedJDPreferredKeywordsMax),
+  "industry": zod.string().min(1).max(prepareLocalGenerationBodyParsedJDIndustryMax),
+  "seniorityLevel": zod.string().min(1).max(prepareLocalGenerationBodyParsedJDSeniorityLevelMax)
+}),
+  "options": zod.object({
+  "tone": zod.string().min(1).max(prepareLocalGenerationBodyOptionsToneMax).optional(),
+  "format": zod.enum(['markdown', 'plainText']).optional()
+}).optional()
+})
+
+
+export const prepareLocalGenerationResponseMessagesMin = 2;
+export const prepareLocalGenerationResponseMessagesMax = 2;
+
+
+
+export const PrepareLocalGenerationResponse = zod.object({
+  "messages": zod.array(zod.object({
+  "role": zod.enum(['system', 'user']),
+  "content": zod.string().min(1)
+})).min(prepareLocalGenerationResponseMessagesMin).max(prepareLocalGenerationResponseMessagesMax)
+})
+
+
+/**
+ * @summary Parse and guard a local provider completion
+ */
+export const validateLocalGenerationBodyResumeTextMax = 100000;
+
+export const validateLocalGenerationBodyParsedJDCompanyMax = 200;
+
+export const validateLocalGenerationBodyParsedJDRoleTitleMax = 200;
+
+export const validateLocalGenerationBodyParsedJDRequiredKeywordsItemMax = 200;
+
+export const validateLocalGenerationBodyParsedJDRequiredKeywordsMax = 500;
+
+export const validateLocalGenerationBodyParsedJDPreferredKeywordsItemMax = 200;
+
+export const validateLocalGenerationBodyParsedJDPreferredKeywordsMax = 500;
+
+export const validateLocalGenerationBodyParsedJDIndustryMax = 200;
+
+export const validateLocalGenerationBodyParsedJDSeniorityLevelMax = 100;
+
+
+
+export const ValidateLocalGenerationBody = zod.object({
+  "type": zod.enum(['resume', 'coverLetter']),
+  "resumeText": zod.string().min(1).max(validateLocalGenerationBodyResumeTextMax),
+  "parsedJD": zod.object({
+  "company": zod.string().max(validateLocalGenerationBodyParsedJDCompanyMax).optional(),
+  "roleTitle": zod.string().max(validateLocalGenerationBodyParsedJDRoleTitleMax).optional(),
+  "requiredKeywords": zod.array(zod.string().min(1).max(validateLocalGenerationBodyParsedJDRequiredKeywordsItemMax)).max(validateLocalGenerationBodyParsedJDRequiredKeywordsMax),
+  "preferredKeywords": zod.array(zod.string().min(1).max(validateLocalGenerationBodyParsedJDPreferredKeywordsItemMax)).max(validateLocalGenerationBodyParsedJDPreferredKeywordsMax),
+  "industry": zod.string().min(1).max(validateLocalGenerationBodyParsedJDIndustryMax),
+  "seniorityLevel": zod.string().min(1).max(validateLocalGenerationBodyParsedJDSeniorityLevelMax)
+}),
+  "completion": zod.record(zod.string(), zod.unknown())
+})
+
+export const validateLocalGenerationResponseContentMax = 100000;
+
+
+
+export const ValidateLocalGenerationResponse = zod.object({
+  "type": zod.enum(['resume', 'coverLetter']),
+  "content": zod.string().min(1).max(validateLocalGenerationResponseContentMax)
+})
+
+
+/**
  * @summary Analyze generated content for ATS gaps
  */
 export const checkAtsBodyGeneratedContentMax = 100000;
