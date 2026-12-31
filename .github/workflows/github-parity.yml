@@ -151,6 +151,128 @@ jobs:
                 done
           } >> "$GITHUB_STEP_SUMMARY"
 
+  api-tests:
+    name: API tests
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Check out the revision being validated
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+
+      - name: Set up pnpm
+        uses: pnpm/action-setup@v4
+        with:
+          version: 10
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: pnpm
+
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+
+      - name: Run API tests
+        run: pnpm --filter @workspace/api-server run test
+
+  frontend-tests:
+    name: Frontend tests
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Check out the revision being validated
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+
+      - name: Set up pnpm
+        uses: pnpm/action-setup@v4
+        with:
+          version: 10
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: pnpm
+
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+
+      - name: Run frontend tests
+        run: pnpm --filter @workspace/resume-tailoring run test
+
+  eval-scorer:
+    name: Eval scorer
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Check out the revision being validated
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+
+      - name: Set up pnpm
+        uses: pnpm/action-setup@v4
+        with:
+          version: 10
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: pnpm
+
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+
+      - name: Score frozen eval twice and verify totals
+        run: |
+          set -euo pipefail
+          first="$(mktemp "$RUNNER_TEMP/step0b-eval-first.XXXXXX")"
+          second="$(mktemp "$RUNNER_TEMP/step0b-eval-second.XXXXXX")"
+          trap 'rm -f "$first" "$second"' EXIT
+
+          pnpm --filter @workspace/api-server exec tsx ../../eval/score.ts --output "$first"
+          pnpm --filter @workspace/api-server exec tsx ../../eval/score.ts --output "$second"
+
+          if ! cmp -s "$first" "$second"; then
+            echo "The two eval result files are not byte-identical." >&2
+            exit 1
+          fi
+
+          node - "$first" <<'NODE'
+          const { readFileSync } = require("node:fs");
+
+          const actual = JSON.parse(readFileSync(process.argv[2], "utf8"));
+          const reference = JSON.parse(
+            readFileSync("eval/results-guard-fix-2026-12-30.json", "utf8"),
+          );
+          const expected = {
+            inventedFactsPlanted: 10,
+            inventedFactsCaught: 10,
+            inventedFactsMissed: 0,
+            sourceFactsDropped: 0,
+            lettersMissingCompany: 0,
+          };
+
+          for (const [key, value] of Object.entries(expected)) {
+            if (reference.totals?.[key] !== value) {
+              throw new Error(
+                `Checked-in eval reference has unexpected ${key}: expected ${value}, found ${reference.totals?.[key]}`,
+              );
+            }
+            if (actual.totals?.[key] !== reference.totals[key]) {
+              throw new Error(
+                `Eval scorer total ${key} differs from the checked-in reference.`,
+              );
+            }
+          }
+          NODE
+
   parity:
     name: GitHub parity
     runs-on: ubuntu-latest
