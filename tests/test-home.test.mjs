@@ -24893,7 +24893,7 @@ test("keeps mounted routes and every production asset working after a refresh", 
         await waitForPageText(
           browserSession.client,
           browserSession.sessionId,
-          "Keep the connection in your hands.",
+          "Keep your connections in your hands.",
         );
 
         const mountedRoute = await evaluate(
@@ -24902,7 +24902,7 @@ test("keeps mounted routes and every production asset working after a refresh", 
           `(async () => ({
             pathname: window.location.pathname,
             settingsVisible: document.body.textContent.includes(
-              "Keep the connection in your hands.",
+              "Keep your connections in your hands.",
             ),
             backendReadyVisible: (() => {
               const element = document.querySelector(
@@ -24946,7 +24946,7 @@ test("keeps mounted routes and every production asset working after a refresh", 
         await waitForPageText(
           browserSession.client,
           browserSession.sessionId,
-          "Keep the connection in your hands.",
+          "Keep your connections in your hands.",
         );
 
         const refreshedRoute = await evaluate(
@@ -24955,7 +24955,7 @@ test("keeps mounted routes and every production asset working after a refresh", 
           `(() => ({
             pathname: window.location.pathname,
             settingsVisible: document.body.textContent.includes(
-              "Keep the connection in your hands.",
+              "Keep your connections in your hands.",
             ),
             backendReadyVisible: (() => {
               const element = document.querySelector(
@@ -25182,7 +25182,7 @@ test("keeps mounted routes and every production asset working after a refresh", 
         await waitForPageText(
           browserSession.client,
           browserSession.sessionId,
-          "Keep the connection in your hands.",
+          "Keep your connections in your hands.",
         );
         const linkedSettings = await evaluate(
           browserSession.client,
@@ -25190,7 +25190,7 @@ test("keeps mounted routes and every production asset working after a refresh", 
           `(() => ({
             pathname: window.location.pathname,
             settingsVisible: document.body.textContent.includes(
-              "Keep the connection in your hands.",
+              "Keep your connections in your hands.",
             ),
             backendReadyVisible: (() => {
               const element = document.querySelector(
@@ -25266,7 +25266,7 @@ test("keeps mounted routes and every production asset working after a refresh", 
         await waitForPageText(
           browserSession.client,
           browserSession.sessionId,
-          "Keep the connection in your hands.",
+          "Keep your connections in your hands.",
         );
         const historyForwardSettings = await evaluate(
           browserSession.client,
@@ -25274,7 +25274,7 @@ test("keeps mounted routes and every production asset working after a refresh", 
           `(() => ({
             pathname: window.location.pathname,
             settingsVisible: document.body.textContent.includes(
-              "Keep the connection in your hands.",
+              "Keep your connections in your hands.",
             ),
             backendReadyVisible: (() => {
               const element = document.querySelector(
