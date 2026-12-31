@@ -8,6 +8,7 @@ import {
 import {
   createLocalProviderSettingsStore,
   getProviderOptions,
+  localProviderAvailable,
   LOCAL_PROVIDER_DEFAULT_BASE_URL,
   LOCAL_PROVIDER_SETTINGS_STORAGE_KEY,
   requestLocalProviderGeneration,
@@ -56,6 +57,15 @@ function readRequestBody(request: import("node:http").IncomingMessage) {
 }
 
 test("Local stays out of the provider list when its flag is off", () => {
+  const expectedRemoteOptions = [
+    { value: "openai", label: "OpenAI" },
+    { value: "anthropic", label: "Anthropic" },
+    { value: "gemini", label: "Google Gemini" },
+    { value: "mistral", label: "Mistral" },
+    { value: "opencode-go", label: "OpenCode Go" },
+  ];
+  assert.equal(localProviderAvailable, false);
+  assert.deepEqual(getProviderOptions(false), expectedRemoteOptions);
   assert.deepEqual(
     getProviderOptions(false).map((option) => option.value),
     ProviderSchema.options,

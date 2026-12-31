@@ -4,8 +4,7 @@ import { unlink, readFile, writeFile } from "node:fs/promises";
 import { dirname, join, resolve } from "node:path";
 import { tmpdir } from "node:os";
 import { fileURLToPath } from "node:url";
-import pino from "pino";
-import type { LocalGeneratePrepareRequest } from "@workspace/api-zod";
+import type { LocalGeneratePrepareRequest } from "../lib/api-zod/src/domain.ts";
 import { createApp } from "../artifacts/api-server/src/app.ts";
 import { createProductRouter } from "../artifacts/api-server/src/routes/product.ts";
 import {
@@ -122,6 +121,8 @@ async function main(): Promise<void> {
   let acceptedResponses = 0;
   let rejectedResponses = 0;
   let currentSource: string | undefined;
+  let currentCompany: string | undefined;
+  let currentRoleTitle: string | undefined;
 
   const mockLocalServer = createServer(async (request, response) => {
     try {
@@ -142,8 +143,8 @@ async function main(): Promise<void> {
         parsedJobDescription?: { company?: unknown; roleTitle?: unknown };
       };
       assert.equal(input.resumeText, currentSource);
-      assert.ok(typeof input.parsedJobDescription?.company === "string");
-      assert.ok(typeof input.parsedJobDescription?.roleTitle === "string");
+      assert.equal(input.parsedJobDescription?.company, currentCompany);
+      assert.equal(input.parsedJobDescription?.roleTitle, currentRoleTitle);
       sourceInputsSeen.add(input.resumeText as string);
       localCompletionRequests += 1;
       response.writeHead(200, { "content-type": "application/json" });
@@ -154,9 +155,7 @@ async function main(): Promise<void> {
     }
   });
 
-  const apiApp = createApp(createProductRouter(), {
-    logger: pino({ level: "silent" }),
-  });
+  const apiApp = createApp(createProductRouter());
   const apiServer = createServer(apiApp);
 
   const mockDrafts: ProviderDraft[] = [];
@@ -195,6 +194,8 @@ async function main(): Promise<void> {
           },
         };
         currentSource = item.sourceResume;
+        currentCompany = item.companyName;
+        currentRoleTitle = item.roleTitle;
         try {
           await requestLocalProviderGeneration(
             settings,
@@ -283,8 +284,10 @@ main().catch((error: unknown) => {
           .find((line) => line.includes("local-provider-smoke.ts"))
           ?.trim()
       : undefined;
+  const diagnostic =
+    error instanceof Error ? error.message.split("\n")[0] : undefined;
   console.error(
-    `Local provider mock smoke test failed${location ? ` (${location})` : ""}.`,
+    `Local provider mock smoke test failed${diagnostic ? `: ${diagnostic}` : ""}${location ? ` (${location})` : ""}.`,
   );
   process.exitCode = 1;
 });

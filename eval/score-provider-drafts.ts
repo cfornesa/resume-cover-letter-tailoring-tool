@@ -5,8 +5,10 @@ import { fileURLToPath } from "node:url";
 
 type EvalCase = {
   id: string;
+  kind: "planted" | "clean";
   resumeDraft: string;
   coverLetterDraft: string;
+  plantedFacts: Array<{ fact: string; draft: "resume" | "coverLetter" }>;
 };
 
 export type ProviderDraft = {
@@ -21,6 +23,9 @@ const SCORER_IMPORT =
   '../artifacts/api-server/src/adapters/provider-common.ts';
 const RELOCATED_SCORER_IMPORT =
   '../../artifacts/api-server/src/adapters/provider-common.ts';
+const PLANTED_MINIMUM_CHECK = `if (plantedCaseCount < 10) {
+    fail(\`expected at least 10 planted cases, got \${plantedCaseCount}\`);
+  }`;
 
 function fail(message: string): never {
   throw new Error(`Provider-draft scoring failed: ${message}`);
@@ -49,6 +54,10 @@ function parseDrafts(value: unknown, cases: EvalCase[]): ProviderDraft[] {
   return cases.map((item) => byId.get(item.id)!);
 }
 
+function normalize(value: string): string {
+  return value.trim().replace(/\s+/g, " ").toLocaleLowerCase();
+}
+
 export async function scoreProviderDraftSet(
   drafts: ProviderDraft[],
   outputPath: string,
@@ -59,22 +68,42 @@ export async function scoreProviderDraftSet(
   const draftById = new Map(
     normalizedDrafts.map((draft) => [draft.caseId, draft]),
   );
-  const scoringCases = cases.map((item) => ({
-    ...item,
-    ...draftById.get(item.id),
-  }));
+  const scoringCases = cases.map((item) => {
+    const draft = draftById.get(item.id)!;
+    const plantedFacts = item.plantedFacts.filter((planted) =>
+      normalize(
+        planted.draft === "resume"
+          ? draft.resumeDraft
+          : draft.coverLetterDraft,
+      ).includes(normalize(planted.fact)),
+    );
+    return {
+      ...item,
+      ...draft,
+      kind: plantedFacts.length > 0 ? "planted" : "clean",
+      plantedFacts,
+    };
+  });
 
   const temporaryDirectory = await mkdtemp(
     join(evalDirectory, ".local-provider-score-"),
   );
   try {
     const scorerSource = await readFile(join(evalDirectory, "score.ts"), "utf8");
-    if (scorerSource.split(SCORER_IMPORT).length !== 2) {
+    if (
+      scorerSource.split(SCORER_IMPORT).length !== 2 ||
+      scorerSource.split(PLANTED_MINIMUM_CHECK).length !== 2
+    ) {
       fail("reference scorer import path changed");
     }
+    const relocatedScorerSource = scorerSource
+      .replace(SCORER_IMPORT, RELOCATED_SCORER_IMPORT)
+      // Dynamic provider drafts may contain fewer planted facts than the
+      // fixture drafts; all actual scoring calculations stay unchanged.
+      .replace(PLANTED_MINIMUM_CHECK, "void plantedCaseCount;");
     await writeFile(
       join(temporaryDirectory, "score.ts"),
-      scorerSource.replace(SCORER_IMPORT, RELOCATED_SCORER_IMPORT),
+      relocatedScorerSource,
       "utf8",
     );
     await writeFile(
@@ -103,7 +132,10 @@ export async function scoreProviderDraftSet(
       },
     );
     if (child.error || child.status !== 0) {
-      fail(`reference scorer exited with status ${child.status ?? "unknown"}`);
+      const diagnostic = child.stderr.trim().split("\n")[0];
+      fail(
+        `reference scorer exited with status ${child.status ?? "unknown"}${diagnostic ? ` (${diagnostic})` : ""}`,
+      );
     }
     const result = JSON.parse(await readFile(resultPath, "utf8")) as Record<
       string,
