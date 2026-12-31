@@ -83,7 +83,13 @@ jobs:
       - name: Install dependencies
         run: pnpm install --frozen-lockfile
 
+      - name: Set up Chrome
+        id: setup-chrome
+        uses: browser-actions/setup-chrome@v2
+
       - name: Verify production guard ${{ matrix.suite }}
+        env:
+          CHROMIUM_PATH: ${{ steps.setup-chrome.outputs.chrome-path }}
         run: pnpm --filter @workspace/resume-tailoring exec tsx --test --test-reporter=spec --test-name-pattern="${{ matrix.pattern }}" ../../tests/test-home.test.mjs
 
       # Keep this eligible after checkout, setup, install, verification, or
