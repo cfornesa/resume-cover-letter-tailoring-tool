@@ -34,3 +34,12 @@ The API fixture isolation suite passed. This control does not require a browser 
 ## Scope note
 
 The mounted-routes failure is recorded only; it was not fixed in this run. The browser setup allowed all four browser-dependent suites to run, and this report records their first deciding run.
+
+## Addendum: stale settings-heading expectation fixed
+
+- Map: all eight singular strings at `tests/test-home.test.mjs` lines 24896, 24905, 24949, 24958, 25185, 25193, 25269, and 25277 belonged to `production guard stages keeps mounted routes and every production asset working after a refresh`. The singular heading at `App.tsx:4830` belongs to the older `SettingsPage`; `/settings` renders `SettingsPageV2`, whose plural heading is at `App.tsx:5305`.
+- Edit: changed only those eight test strings to `Keep your connections in your hands.`. The app and other singular expectations were left unchanged.
+- Pull request: [#54](https://github.com/cfornesa/resume-cover-letter-tailoring-tool/pull/54).
+- Workflow run: [#22](https://github.com/cfornesa/resume-cover-letter-tailoring-tool/actions/runs/52918246326).
+- Mounted routes and assets result: PASS; 1 test, 1 suite, 1 passed, 0 failed. Every assertion in the test ran to completion, including the remaining asset checks.
+- Production-guard matrix: all five suites passed, including the other four suites that were already green.
