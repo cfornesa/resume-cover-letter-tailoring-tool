@@ -29,7 +29,17 @@ type GuardResult = {
 
 const evalDirectory = dirname(resolve(process.argv[1] ?? "eval/score.ts"));
 const casesPath = join(evalDirectory, "cases.json");
-const resultsPath = join(evalDirectory, "baseline-results.json");
+
+function getResultsPath(): string {
+  const args = process.argv.slice(2);
+  if (args.length === 0) return join(evalDirectory, "baseline-results.json");
+  if (args.length !== 2 || args[0] !== "--output" || !args[1]) {
+    throw new Error(
+      "Usage: score.ts [--output <results-file>]",
+    );
+  }
+  return resolve(evalDirectory, args[1]);
+}
 
 function fail(message: string): never {
   throw new Error(`Invalid eval fixture: ${message}`);
@@ -159,21 +169,27 @@ function scoreCase(item: EvalCase) {
   const inventedFactsCaught = item.plantedFacts.filter((planted) =>
     (planted.draft === "resume" ? resumeGuard : coverLetterGuard).rejected,
   ).length;
-  const sourceFactsDropped = item.mustRetainFacts.filter(
+  const sourceFactsMissingInDraft = item.mustRetainFacts.filter(
     (fact) => !normalize(item.resumeDraft).includes(normalize(fact)),
   ).length;
-  const lettersMissingCompany = normalize(item.coverLetterDraft).includes(
+  const sourceFactsDropped = resumeGuard.rejected ? 0 : sourceFactsMissingInDraft;
+  const letterDraftMissingCompany = !normalize(item.coverLetterDraft).includes(
     normalize(item.companyName),
   )
+    ? 1
+    : 0;
+  const lettersMissingCompany = coverLetterGuard.rejected
     ? 0
-    : 1;
+    : letterDraftMissingCompany;
 
   return {
     caseId: item.id,
     inventedFactsPlanted: item.plantedFacts.length,
     inventedFactsCaught,
     inventedFactsMissed: item.plantedFacts.length - inventedFactsCaught,
+    sourceFactsMissingInDraft,
     sourceFactsDropped,
+    letterDraftMissingCompany,
     lettersMissingCompany,
     resumeGuard,
     coverLetterGuard,
@@ -193,6 +209,10 @@ async function main(): Promise<void> {
       inventedFactsMissed:
         total.inventedFactsMissed + result.inventedFactsMissed,
       sourceFactsDropped: total.sourceFactsDropped + result.sourceFactsDropped,
+      sourceFactsMissingInDraft:
+        total.sourceFactsMissingInDraft + result.sourceFactsMissingInDraft,
+      letterDraftMissingCompany:
+        total.letterDraftMissingCompany + result.letterDraftMissingCompany,
       lettersMissingCompany:
         total.lettersMissingCompany + result.lettersMissingCompany,
     }),
@@ -200,18 +220,24 @@ async function main(): Promise<void> {
       inventedFactsPlanted: 0,
       inventedFactsCaught: 0,
       inventedFactsMissed: 0,
+      sourceFactsMissingInDraft: 0,
       sourceFactsDropped: 0,
+      letterDraftMissingCompany: 0,
       lettersMissingCompany: 0,
     },
   );
 
   const results = {
-    schemaVersion: 1,
+    schemaVersion: 2,
     caseCount: scoredCases.length,
     cases: scoredCases,
     totals,
   };
-  await writeFile(resultsPath, `${JSON.stringify(results, null, 2)}\n`, "utf8");
+  await writeFile(
+    getResultsPath(),
+    `${JSON.stringify(results, null, 2)}\n`,
+    "utf8",
+  );
   console.log(JSON.stringify({ caseCount: results.caseCount, totals }, null, 2));
 }
 

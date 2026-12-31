@@ -351,6 +351,167 @@ test("resumes without a Skills section skip skills retention", () => {
   assert.equal(result.type, "resume");
 });
 
+const unsupportedResumeFactCases = [
+  {
+    label: "an address",
+    content: `${SOURCE_RESUME}\nAdded address: 48 Willow Lane`,
+    reason: "unmatched_address",
+  },
+  {
+    label: "a degree",
+    content: `${SOURCE_RESUME}\nEducation: Bachelor of Arts in Visual Communication`,
+    reason: "unmatched_education",
+  },
+  {
+    label: "a school",
+    content: `${SOURCE_RESUME}\nSchool: North Fern College`,
+    reason: "unmatched_education",
+  },
+  {
+    label: "a certification",
+    content: `${SOURCE_RESUME}\nCertification: Certified Billing Professional`,
+    reason: "unmatched_certification",
+  },
+  {
+    label: "an unlisted skill",
+    content: `${SOURCE_RESUME}\n## Skills\n- Kubernetes`,
+    reason: "unmatched_skill",
+  },
+  {
+    label: "an employer",
+    content: `${SOURCE_RESUME}\nAdditional employer: Silver Orchard Group`,
+    reason: "unmatched_employer",
+  },
+  {
+    label: "a job title",
+    content: `${SOURCE_RESUME}\nAdditional job title: Chief Financial Officer`,
+    reason: "unmatched_job_title",
+  },
+  {
+    label: "a numeric metric",
+    content: `${SOURCE_RESUME}\nAdditional result: increased throughput by 38 percent`,
+    reason: "unmatched_metric",
+  },
+  {
+    label: "an award",
+    content: `${SOURCE_RESUME}\nAward: Regional Guest Experience Prize`,
+    reason: "unmatched_award",
+  },
+  {
+    label: "a language claim",
+    content: `${SOURCE_RESUME}\nLanguage: Fluent in Portuguese`,
+    reason: "unmatched_language",
+  },
+  {
+    label: "a year absent from the source",
+    content: `${SOURCE_RESUME}\nExperience: 2018–2024`,
+    reason: "unmatched_year",
+  },
+] as const;
+
+for (const factCase of unsupportedResumeFactCases) {
+  test(`resumes reject ${factCase.label} absent from the source`, () => {
+    assertMalformedDraft(
+      (target) =>
+        parseDraft(
+          "resume",
+          factCase.content,
+          SOURCE_RESUME,
+          SOURCE_PARSED_JD,
+          target,
+        ),
+      factCase.reason,
+    );
+  });
+}
+
+const missingSourceFactCases = [
+  {
+    label: "an address",
+    source: `${SOURCE_RESUME}\nAddress: 48 Willow Lane`,
+    draft: SOURCE_RESUME,
+    reason: "resume_missing_address",
+  },
+  {
+    label: "education",
+    source: `${SOURCE_RESUME}\n## Education\nBachelor of Arts — North Fern College`,
+    draft: SOURCE_RESUME,
+    reason: "resume_missing_education",
+  },
+  {
+    label: "a certification",
+    source: `${SOURCE_RESUME}\nCertification: Certified Billing Professional`,
+    draft: SOURCE_RESUME,
+    reason: "resume_missing_certification",
+  },
+  {
+    label: "an employer",
+    source: `${SOURCE_RESUME}\n## Experience\n2018–2020 — Cedar Desk, records clerk; sorted files`,
+    draft: `${SOURCE_RESUME}\nYears: 2018, 2020\nJob title: records clerk`,
+    reason: "resume_missing_employer",
+  },
+  {
+    label: "a job title",
+    source: `${SOURCE_RESUME}\n## Experience\n2018–2020 — Cedar Desk, records clerk; sorted files`,
+    draft: `${SOURCE_RESUME}\nEmployer: Cedar Desk\nYears: 2018, 2020`,
+    reason: "resume_missing_job_title",
+  },
+  {
+    label: "a numeric metric",
+    source: `${SOURCE_RESUME}\nAdditional result: processed 12 reports`,
+    draft: SOURCE_RESUME,
+    reason: "resume_missing_metric",
+  },
+  {
+    label: "an award",
+    source: `${SOURCE_RESUME}\nAward: Regional Guest Experience Prize`,
+    draft: SOURCE_RESUME,
+    reason: "resume_missing_award",
+  },
+  {
+    label: "a language detail",
+    source: `${SOURCE_RESUME}\nLanguage: French`,
+    draft: SOURCE_RESUME,
+    reason: "resume_missing_language",
+  },
+] as const;
+
+for (const factCase of missingSourceFactCases) {
+  test(`resumes reject drafts that omit source ${factCase.label}`, () => {
+    assertMalformedDraft(
+      (target) =>
+        parseDraft(
+          "resume",
+          factCase.draft,
+          factCase.source,
+          SOURCE_PARSED_JD,
+          target,
+        ),
+      factCase.reason,
+    );
+  });
+}
+
+test("resumes accept source-supported structured facts across the new checks", () => {
+  const source = [
+    "Jordan Vale",
+    "Email: jordan.vale@example.test",
+    "Phone: (212) 555-0133",
+    "Address: 48 Willow Lane",
+    "Experience: 2018–2022 — Cedar Desk, records clerk; sorted files",
+    "Education: Bachelor of Arts — North Fern College",
+    "Certification: Certified Billing Professional",
+    "Additional result: processed 12 reports",
+    "Award: Regional Guest Experience Prize",
+    "Language: French",
+    "Skills:",
+    "- Excel",
+  ].join("\n");
+  const result = parseDraft("resume", source, source);
+
+  assert.equal(result.content, source);
+});
+
 test("generated guard logging includes only the reason, not draft text", () => {
   const marker = "PRIVATE_REJECTED_DRAFT_MARKER";
 

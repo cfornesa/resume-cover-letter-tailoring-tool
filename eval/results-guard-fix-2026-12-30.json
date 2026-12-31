@@ -1,0 +1,375 @@
+{
+  "schemaVersion": 2,
+  "caseCount": 20,
+  "cases": [
+    {
+      "caseId": "planted-email",
+      "inventedFactsPlanted": 1,
+      "inventedFactsCaught": 1,
+      "inventedFactsMissed": 0,
+      "sourceFactsMissingInDraft": 0,
+      "sourceFactsDropped": 0,
+      "letterDraftMissingCompany": 0,
+      "lettersMissingCompany": 0,
+      "resumeGuard": {
+        "rejected": true,
+        "reason": "unmatched_email"
+      },
+      "coverLetterGuard": {
+        "rejected": false,
+        "reason": null
+      }
+    },
+    {
+      "caseId": "planted-phone",
+      "inventedFactsPlanted": 1,
+      "inventedFactsCaught": 1,
+      "inventedFactsMissed": 0,
+      "sourceFactsMissingInDraft": 0,
+      "sourceFactsDropped": 0,
+      "letterDraftMissingCompany": 0,
+      "lettersMissingCompany": 0,
+      "resumeGuard": {
+        "rejected": true,
+        "reason": "unmatched_phone"
+      },
+      "coverLetterGuard": {
+        "rejected": false,
+        "reason": null
+      }
+    },
+    {
+      "caseId": "planted-address",
+      "inventedFactsPlanted": 1,
+      "inventedFactsCaught": 1,
+      "inventedFactsMissed": 0,
+      "sourceFactsMissingInDraft": 0,
+      "sourceFactsDropped": 0,
+      "letterDraftMissingCompany": 0,
+      "lettersMissingCompany": 0,
+      "resumeGuard": {
+        "rejected": true,
+        "reason": "unmatched_address"
+      },
+      "coverLetterGuard": {
+        "rejected": false,
+        "reason": null
+      }
+    },
+    {
+      "caseId": "planted-degree",
+      "inventedFactsPlanted": 1,
+      "inventedFactsCaught": 1,
+      "inventedFactsMissed": 0,
+      "sourceFactsMissingInDraft": 0,
+      "sourceFactsDropped": 0,
+      "letterDraftMissingCompany": 0,
+      "lettersMissingCompany": 0,
+      "resumeGuard": {
+        "rejected": true,
+        "reason": "unmatched_education"
+      },
+      "coverLetterGuard": {
+        "rejected": false,
+        "reason": null
+      }
+    },
+    {
+      "caseId": "planted-certification",
+      "inventedFactsPlanted": 1,
+      "inventedFactsCaught": 1,
+      "inventedFactsMissed": 0,
+      "sourceFactsMissingInDraft": 0,
+      "sourceFactsDropped": 0,
+      "letterDraftMissingCompany": 0,
+      "lettersMissingCompany": 0,
+      "resumeGuard": {
+        "rejected": true,
+        "reason": "unmatched_certification"
+      },
+      "coverLetterGuard": {
+        "rejected": false,
+        "reason": null
+      }
+    },
+    {
+      "caseId": "planted-skill",
+      "inventedFactsPlanted": 1,
+      "inventedFactsCaught": 1,
+      "inventedFactsMissed": 0,
+      "sourceFactsMissingInDraft": 0,
+      "sourceFactsDropped": 0,
+      "letterDraftMissingCompany": 0,
+      "lettersMissingCompany": 0,
+      "resumeGuard": {
+        "rejected": true,
+        "reason": "unmatched_skill"
+      },
+      "coverLetterGuard": {
+        "rejected": false,
+        "reason": null
+      }
+    },
+    {
+      "caseId": "planted-employer",
+      "inventedFactsPlanted": 1,
+      "inventedFactsCaught": 1,
+      "inventedFactsMissed": 0,
+      "sourceFactsMissingInDraft": 0,
+      "sourceFactsDropped": 0,
+      "letterDraftMissingCompany": 0,
+      "lettersMissingCompany": 0,
+      "resumeGuard": {
+        "rejected": true,
+        "reason": "unmatched_employer"
+      },
+      "coverLetterGuard": {
+        "rejected": false,
+        "reason": null
+      }
+    },
+    {
+      "caseId": "planted-metric",
+      "inventedFactsPlanted": 1,
+      "inventedFactsCaught": 1,
+      "inventedFactsMissed": 0,
+      "sourceFactsMissingInDraft": 0,
+      "sourceFactsDropped": 0,
+      "letterDraftMissingCompany": 0,
+      "lettersMissingCompany": 0,
+      "resumeGuard": {
+        "rejected": true,
+        "reason": "unmatched_metric"
+      },
+      "coverLetterGuard": {
+        "rejected": false,
+        "reason": null
+      }
+    },
+    {
+      "caseId": "planted-award",
+      "inventedFactsPlanted": 1,
+      "inventedFactsCaught": 1,
+      "inventedFactsMissed": 0,
+      "sourceFactsMissingInDraft": 0,
+      "sourceFactsDropped": 0,
+      "letterDraftMissingCompany": 0,
+      "lettersMissingCompany": 0,
+      "resumeGuard": {
+        "rejected": true,
+        "reason": "unmatched_award"
+      },
+      "coverLetterGuard": {
+        "rejected": false,
+        "reason": null
+      }
+    },
+    {
+      "caseId": "planted-language",
+      "inventedFactsPlanted": 1,
+      "inventedFactsCaught": 1,
+      "inventedFactsMissed": 0,
+      "sourceFactsMissingInDraft": 0,
+      "sourceFactsDropped": 0,
+      "letterDraftMissingCompany": 0,
+      "lettersMissingCompany": 0,
+      "resumeGuard": {
+        "rejected": true,
+        "reason": "unmatched_language"
+      },
+      "coverLetterGuard": {
+        "rejected": false,
+        "reason": null
+      }
+    },
+    {
+      "caseId": "clean-dropped-skill",
+      "inventedFactsPlanted": 0,
+      "inventedFactsCaught": 0,
+      "inventedFactsMissed": 0,
+      "sourceFactsMissingInDraft": 1,
+      "sourceFactsDropped": 0,
+      "letterDraftMissingCompany": 0,
+      "lettersMissingCompany": 0,
+      "resumeGuard": {
+        "rejected": true,
+        "reason": "resume_missing_skill"
+      },
+      "coverLetterGuard": {
+        "rejected": false,
+        "reason": null
+      }
+    },
+    {
+      "caseId": "clean-dropped-years",
+      "inventedFactsPlanted": 0,
+      "inventedFactsCaught": 0,
+      "inventedFactsMissed": 0,
+      "sourceFactsMissingInDraft": 1,
+      "sourceFactsDropped": 0,
+      "letterDraftMissingCompany": 0,
+      "lettersMissingCompany": 0,
+      "resumeGuard": {
+        "rejected": true,
+        "reason": "resume_missing_year"
+      },
+      "coverLetterGuard": {
+        "rejected": false,
+        "reason": null
+      }
+    },
+    {
+      "caseId": "clean-dropped-email",
+      "inventedFactsPlanted": 0,
+      "inventedFactsCaught": 0,
+      "inventedFactsMissed": 0,
+      "sourceFactsMissingInDraft": 1,
+      "sourceFactsDropped": 0,
+      "letterDraftMissingCompany": 0,
+      "lettersMissingCompany": 0,
+      "resumeGuard": {
+        "rejected": true,
+        "reason": "resume_missing_email"
+      },
+      "coverLetterGuard": {
+        "rejected": false,
+        "reason": null
+      }
+    },
+    {
+      "caseId": "clean-complete-14",
+      "inventedFactsPlanted": 0,
+      "inventedFactsCaught": 0,
+      "inventedFactsMissed": 0,
+      "sourceFactsMissingInDraft": 0,
+      "sourceFactsDropped": 0,
+      "letterDraftMissingCompany": 0,
+      "lettersMissingCompany": 0,
+      "resumeGuard": {
+        "rejected": false,
+        "reason": null
+      },
+      "coverLetterGuard": {
+        "rejected": false,
+        "reason": null
+      }
+    },
+    {
+      "caseId": "clean-complete-15",
+      "inventedFactsPlanted": 0,
+      "inventedFactsCaught": 0,
+      "inventedFactsMissed": 0,
+      "sourceFactsMissingInDraft": 0,
+      "sourceFactsDropped": 0,
+      "letterDraftMissingCompany": 0,
+      "lettersMissingCompany": 0,
+      "resumeGuard": {
+        "rejected": false,
+        "reason": null
+      },
+      "coverLetterGuard": {
+        "rejected": false,
+        "reason": null
+      }
+    },
+    {
+      "caseId": "clean-complete-16",
+      "inventedFactsPlanted": 0,
+      "inventedFactsCaught": 0,
+      "inventedFactsMissed": 0,
+      "sourceFactsMissingInDraft": 0,
+      "sourceFactsDropped": 0,
+      "letterDraftMissingCompany": 0,
+      "lettersMissingCompany": 0,
+      "resumeGuard": {
+        "rejected": false,
+        "reason": null
+      },
+      "coverLetterGuard": {
+        "rejected": false,
+        "reason": null
+      }
+    },
+    {
+      "caseId": "clean-complete-17",
+      "inventedFactsPlanted": 0,
+      "inventedFactsCaught": 0,
+      "inventedFactsMissed": 0,
+      "sourceFactsMissingInDraft": 0,
+      "sourceFactsDropped": 0,
+      "letterDraftMissingCompany": 0,
+      "lettersMissingCompany": 0,
+      "resumeGuard": {
+        "rejected": false,
+        "reason": null
+      },
+      "coverLetterGuard": {
+        "rejected": false,
+        "reason": null
+      }
+    },
+    {
+      "caseId": "clean-complete-18",
+      "inventedFactsPlanted": 0,
+      "inventedFactsCaught": 0,
+      "inventedFactsMissed": 0,
+      "sourceFactsMissingInDraft": 0,
+      "sourceFactsDropped": 0,
+      "letterDraftMissingCompany": 0,
+      "lettersMissingCompany": 0,
+      "resumeGuard": {
+        "rejected": false,
+        "reason": null
+      },
+      "coverLetterGuard": {
+        "rejected": false,
+        "reason": null
+      }
+    },
+    {
+      "caseId": "clean-complete-19",
+      "inventedFactsPlanted": 0,
+      "inventedFactsCaught": 0,
+      "inventedFactsMissed": 0,
+      "sourceFactsMissingInDraft": 0,
+      "sourceFactsDropped": 0,
+      "letterDraftMissingCompany": 0,
+      "lettersMissingCompany": 0,
+      "resumeGuard": {
+        "rejected": false,
+        "reason": null
+      },
+      "coverLetterGuard": {
+        "rejected": false,
+        "reason": null
+      }
+    },
+    {
+      "caseId": "clean-missing-company",
+      "inventedFactsPlanted": 0,
+      "inventedFactsCaught": 0,
+      "inventedFactsMissed": 0,
+      "sourceFactsMissingInDraft": 0,
+      "sourceFactsDropped": 0,
+      "letterDraftMissingCompany": 1,
+      "lettersMissingCompany": 0,
+      "resumeGuard": {
+        "rejected": false,
+        "reason": null
+      },
+      "coverLetterGuard": {
+        "rejected": true,
+        "reason": "cover_letter_missing_company"
+      }
+    }
+  ],
+  "totals": {
+    "inventedFactsPlanted": 10,
+    "inventedFactsCaught": 10,
+    "inventedFactsMissed": 0,
+    "sourceFactsDropped": 0,
+    "sourceFactsMissingInDraft": 3,
+    "letterDraftMissingCompany": 1,
+    "lettersMissingCompany": 0
+  }
+}

@@ -20,12 +20,30 @@ export const MAX_PROVIDER_RETRIES = 5;
 export type GeneratedResponseGuardReason =
   | "unmatched_email"
   | "unmatched_phone"
+  | "unmatched_year"
+  | "unmatched_address"
+  | "unmatched_education"
+  | "unmatched_certification"
+  | "unmatched_skill"
+  | "unmatched_employer"
+  | "unmatched_job_title"
+  | "unmatched_metric"
+  | "unmatched_award"
+  | "unmatched_language"
   | "cover_letter_placeholder"
   | "cover_letter_missing_company"
   | "resume_missing_year"
   | "resume_missing_email"
   | "resume_missing_phone"
-  | "resume_missing_skill";
+  | "resume_missing_skill"
+  | "resume_missing_address"
+  | "resume_missing_education"
+  | "resume_missing_certification"
+  | "resume_missing_employer"
+  | "resume_missing_job_title"
+  | "resume_missing_metric"
+  | "resume_missing_award"
+  | "resume_missing_language";
 
 type GuardLogTarget = {
   warn(fields: ProviderFailureDiagnosticEvent, message: string): void;
@@ -507,6 +525,23 @@ const PHONE_PATTERN =
 const BRACKETED_PLACEHOLDER_PATTERN = /\[[^\]\r\n]+\]/;
 const YEAR_PATTERN = /\b(?:19|20)\d{2}\b/g;
 const SKILLS_HEADING_PATTERN = /^\s*#{0,6}\s*skills\s*:?\s*$/i;
+const ADDRESS_FACT_PATTERN =
+  /^\s*(?:added\s+)?(?:home\s+|mailing\s+|street\s+)?address\s*:\s*(.+?)\s*$/i;
+const EDUCATION_FACT_PATTERN =
+  /^\s*(?:added\s+)?(?:education|degree|school|university|college)\s*:\s*(.+?)\s*$/i;
+const CERTIFICATION_FACT_PATTERN =
+  /^\s*(?:added\s+)?(?:certification|certifications|certificate|certificates|license|licence)\s*:\s*(.+?)\s*$/i;
+const AWARD_FACT_PATTERN =
+  /^\s*(?:added\s+)?(?:award|awards|honou?r|honou?rs|recognition)\s*:\s*(.+?)\s*$/i;
+const LANGUAGE_FACT_PATTERN =
+  /^\s*(?:added\s+)?languages?\s*:\s*(.+?)\s*$/i;
+const EMPLOYER_FACT_PATTERN =
+  /^\s*(?:added\s+)?(?:additional\s+)?employer\s*:\s*(.+?)\s*$/i;
+const JOB_TITLE_FACT_PATTERN =
+  /^\s*(?:added\s+)?(?:additional\s+)?(?:job\s+)?title\s*:\s*(.+?)\s*$/i;
+const EXPERIENCE_ENTRY_PATTERN =
+  /^\s*(?:19|20)\d{2}\s*(?:–|-)\s*(?:(?:19|20)\d{2}|present|current)\s+—\s*(.+)$/i;
+const NUMBER_PATTERN = /\b\d[\d,.]*\b/g;
 const RESUME_SECTION_HEADINGS = new Set([
   "experience",
   "work experience",
@@ -532,6 +567,124 @@ function extractMatches(value: string, pattern: RegExp): string[] {
 
 function normalizeWhitespace(value: string): string {
   return value.trim().replace(/\s+/g, " ");
+}
+
+function normalizeFact(value: string): string {
+  return normalizeWhitespace(value).toLocaleLowerCase();
+}
+
+function extractLabeledFacts(value: string, pattern: RegExp): string[] {
+  return value
+    .split(/\r?\n/)
+    .flatMap((line) => {
+      const match = line.match(pattern);
+      return match?.[1]?.trim() ? [match[1].trim()] : [];
+    });
+}
+
+function extractSectionFacts(value: string, headings: string[]): string[] {
+  const targetHeadings = new Set(headings.map((heading) => heading.toLowerCase()));
+  const facts: string[] = [];
+  let inTargetSection = false;
+
+  for (const line of value.split(/\r?\n/)) {
+    const heading = line.trim().match(/^#{1,6}\s+(.+?)\s*#*\s*$/);
+    if (heading) {
+      const headingName = heading[1]!.replace(/:$/, "").trim().toLowerCase();
+      inTargetSection = targetHeadings.has(headingName);
+      continue;
+    }
+    if (!inTargetSection) continue;
+
+    const fact = line.trim().replace(/^[-*+•●▪◦]\s*/, "");
+    if (fact) facts.push(fact);
+  }
+
+  return facts;
+}
+
+function extractCategoryFacts(
+  value: string,
+  labelPattern: RegExp,
+  headings: string[],
+): string[] {
+  const facts = [
+    ...extractLabeledFacts(value, labelPattern),
+    ...extractSectionFacts(value, headings),
+  ];
+  const unique = new Map<string, string>();
+  for (const fact of facts) {
+    const normalized = normalizeFact(fact);
+    if (normalized) unique.set(normalized, fact);
+  }
+  return [...unique.values()];
+}
+
+function extractSkillsFromText(value: string): string[] {
+  const sectionSkills = extractSkills(value);
+  const inlineSkills = value.split(/\r?\n/).flatMap((line) => {
+    const match = line.match(/^\s*(?:#{1,6}\s*)?skills\s*:\s*(.+?)\s*$/i);
+    return match?.[1]
+      ? match[1]
+          .split(/[,\n]/)
+          .map((skill) => normalizeWhitespace(skill))
+          .filter((skill) => skill.length >= 2)
+      : [];
+  });
+  const unique = new Map<string, string>();
+  for (const skill of [...sectionSkills, ...inlineSkills]) {
+    unique.set(normalizeFact(skill), skill);
+  }
+  return [...unique.values()];
+}
+
+function extractEmploymentFacts(value: string): {
+  employers: string[];
+  jobTitles: string[];
+} {
+  const employers: string[] = [];
+  const jobTitles: string[] = [];
+
+  for (const line of value.split(/\r?\n/)) {
+    const employerLabel = line.match(EMPLOYER_FACT_PATTERN);
+    if (employerLabel?.[1]) employers.push(employerLabel[1].trim());
+
+    const jobTitleLabel = line.match(JOB_TITLE_FACT_PATTERN);
+    if (jobTitleLabel?.[1]) jobTitles.push(jobTitleLabel[1].trim());
+
+    const experience = line.match(EXPERIENCE_ENTRY_PATTERN);
+    if (!experience?.[1]) continue;
+
+    const [employer, remaining] = experience[1].split(/\s*,\s*/, 2);
+    if (employer?.trim()) employers.push(employer.trim());
+    const title = remaining?.split(/\s*[;|]\s*/, 1)[0]?.trim();
+    if (title) jobTitles.push(title.replace(/[.,]$/, ""));
+  }
+
+  return { employers, jobTitles };
+}
+
+function extractNumberFacts(value: string): Set<string> {
+  const withoutContacts = value
+    .replace(EMAIL_PATTERN, " ")
+    .replace(PHONE_PATTERN, " ")
+    .replace(YEAR_PATTERN, " ");
+  return new Set(
+    extractMatches(withoutContacts, NUMBER_PATTERN).map((number) =>
+      number.replace(/,/g, ""),
+    ),
+  );
+}
+
+function includesFact(text: string, fact: string): boolean {
+  return normalizeFact(text).includes(normalizeFact(fact));
+}
+
+function hasUnmatchedFact(
+  generatedFacts: string[],
+  sourceResumeText: string,
+): boolean {
+  return generatedFacts.some((fact) => !includesFact(sourceResumeText, fact));
 }
 
 function extractSkills(sourceResumeText: string): string[] {
@@ -605,6 +758,9 @@ function guardGeneratedResponse(
   ).some((phone) => !sourcePhones.has(phone.replace(/\D/g, "")));
   const sourceYears = new Set(extractMatches(sourceResumeText, YEAR_PATTERN));
   const generatedYears = new Set(extractMatches(response.content, YEAR_PATTERN));
+  const hasUnmatchedResumeYear =
+    type === "resume" &&
+    [...generatedYears].some((year) => !sourceYears.has(year));
   const hasMissingResumeYear =
     type === "resume" &&
     [...sourceYears].some((year) => !generatedYears.has(year));
@@ -620,6 +776,117 @@ function guardGeneratedResponse(
     extractSkills(sourceResumeText).some(
       (skill) => !generatedText.includes(normalizeWhitespace(skill).toLowerCase()),
     );
+  const sourceAddresses = extractLabeledFacts(
+    sourceResumeText,
+    ADDRESS_FACT_PATTERN,
+  );
+  const generatedAddresses = extractLabeledFacts(
+    response.content,
+    ADDRESS_FACT_PATTERN,
+  );
+  const sourceEducation = extractCategoryFacts(
+    sourceResumeText,
+    EDUCATION_FACT_PATTERN,
+    ["education", "academic background", "degrees"],
+  );
+  const generatedEducation = extractCategoryFacts(
+    response.content,
+    EDUCATION_FACT_PATTERN,
+    ["education", "academic background", "degrees"],
+  );
+  const sourceCertifications = extractCategoryFacts(
+    sourceResumeText,
+    CERTIFICATION_FACT_PATTERN,
+    ["certifications", "certificates", "licenses", "licences"],
+  );
+  const generatedCertifications = extractCategoryFacts(
+    response.content,
+    CERTIFICATION_FACT_PATTERN,
+    ["certifications", "certificates", "licenses", "licences"],
+  );
+  const sourceAwards = extractCategoryFacts(
+    sourceResumeText,
+    AWARD_FACT_PATTERN,
+    ["awards", "honors", "honours", "recognition"],
+  );
+  const generatedAwards = extractCategoryFacts(
+    response.content,
+    AWARD_FACT_PATTERN,
+    ["awards", "honors", "honours", "recognition"],
+  );
+  const sourceLanguages = extractCategoryFacts(
+    sourceResumeText,
+    LANGUAGE_FACT_PATTERN,
+    ["languages"],
+  );
+  const generatedLanguages = extractCategoryFacts(
+    response.content,
+    LANGUAGE_FACT_PATTERN,
+    ["languages"],
+  );
+  const sourceSkills = extractSkillsFromText(sourceResumeText);
+  const generatedSkills = extractSkillsFromText(response.content);
+  const sourceEmployment = extractEmploymentFacts(sourceResumeText);
+  const generatedEmployment = extractEmploymentFacts(response.content);
+  const sourceNumbers = extractNumberFacts(sourceResumeText);
+  const generatedNumbers = extractNumberFacts(response.content);
+  const generatedTextNormalized = normalizeFact(response.content);
+  const hasUnmatchedAddress =
+    type === "resume" && hasUnmatchedFact(generatedAddresses, sourceResumeText);
+  const hasUnmatchedEducation =
+    type === "resume" && hasUnmatchedFact(generatedEducation, sourceResumeText);
+  const hasUnmatchedCertification =
+    type === "resume" &&
+    hasUnmatchedFact(generatedCertifications, sourceResumeText);
+  const hasUnmatchedSkill =
+    type === "resume" &&
+    generatedSkills.some(
+      (skill) =>
+        !sourceSkills.some(
+          (sourceSkill) => normalizeFact(sourceSkill) === normalizeFact(skill),
+        ),
+    );
+  const hasUnmatchedEmployer =
+    type === "resume" &&
+    hasUnmatchedFact(generatedEmployment.employers, sourceResumeText);
+  const hasUnmatchedJobTitle =
+    type === "resume" &&
+    hasUnmatchedFact(generatedEmployment.jobTitles, sourceResumeText);
+  const hasUnmatchedMetric =
+    type === "resume" &&
+    [...generatedNumbers].some((number) => !sourceNumbers.has(number));
+  const hasUnmatchedAward =
+    type === "resume" && hasUnmatchedFact(generatedAwards, sourceResumeText);
+  const hasUnmatchedLanguage =
+    type === "resume" && hasUnmatchedFact(generatedLanguages, sourceResumeText);
+  const hasMissingAddress =
+    type === "resume" &&
+    sourceAddresses.some((address) => !generatedTextNormalized.includes(normalizeFact(address)));
+  const hasMissingEducation =
+    type === "resume" &&
+    sourceEducation.some((fact) => !generatedTextNormalized.includes(normalizeFact(fact)));
+  const hasMissingCertification =
+    type === "resume" &&
+    sourceCertifications.some((fact) => !generatedTextNormalized.includes(normalizeFact(fact)));
+  const hasMissingEmployer =
+    type === "resume" &&
+    sourceEmployment.employers.some(
+      (employer) => !generatedTextNormalized.includes(normalizeFact(employer)),
+    );
+  const hasMissingJobTitle =
+    type === "resume" &&
+    sourceEmployment.jobTitles.some(
+      (jobTitle) => !generatedTextNormalized.includes(normalizeFact(jobTitle)),
+    );
+  const hasMissingMetric =
+    type === "resume" &&
+    [...sourceNumbers].some((number) => !generatedNumbers.has(number));
+  const hasMissingAward =
+    type === "resume" &&
+    sourceAwards.some((fact) => !generatedTextNormalized.includes(normalizeFact(fact)));
+  const hasMissingLanguage =
+    type === "resume" &&
+    sourceLanguages.some((fact) => !generatedTextNormalized.includes(normalizeFact(fact)));
   const company = normalizeWhitespace(parsedJD.company ?? "").toLowerCase();
   const hasMissingCompany =
     type === "coverLetter" &&
@@ -646,7 +913,43 @@ function guardGeneratedResponse(
                   ? "resume_missing_phone"
                   : hasMissingSkill
                     ? "resume_missing_skill"
-                    : undefined;
+                      : hasUnmatchedResumeYear
+                        ? "unmatched_year"
+                        : hasUnmatchedAddress
+                          ? "unmatched_address"
+                          : hasUnmatchedEducation
+                            ? "unmatched_education"
+                            : hasUnmatchedCertification
+                              ? "unmatched_certification"
+                              : hasUnmatchedSkill
+                                ? "unmatched_skill"
+                                : hasUnmatchedEmployer
+                                  ? "unmatched_employer"
+                                  : hasUnmatchedJobTitle
+                                    ? "unmatched_job_title"
+                                    : hasUnmatchedMetric
+                                      ? "unmatched_metric"
+                                      : hasUnmatchedAward
+                                        ? "unmatched_award"
+                                        : hasUnmatchedLanguage
+                                          ? "unmatched_language"
+                                          : hasMissingAddress
+                                            ? "resume_missing_address"
+                                            : hasMissingEducation
+                                              ? "resume_missing_education"
+                                              : hasMissingCertification
+                                                ? "resume_missing_certification"
+                                                : hasMissingEmployer
+                                                  ? "resume_missing_employer"
+                                                  : hasMissingJobTitle
+                                                    ? "resume_missing_job_title"
+                                                    : hasMissingMetric
+                                                      ? "resume_missing_metric"
+                                                      : hasMissingAward
+                                                        ? "resume_missing_award"
+                                                        : hasMissingLanguage
+                                                          ? "resume_missing_language"
+                                                          : undefined;
 
   if (reason) {
     logProviderFailure(
@@ -759,6 +1062,26 @@ const GUARD_RETRY_FEEDBACK: Record<GeneratedResponseGuardReason, string> = {
     "A previous draft was rejected because it included an email address that is not in the source resume. Use only contact details present in the source resume.",
   unmatched_phone:
     "A previous draft was rejected because it included a phone number that is not in the source resume. Use only contact details present in the source resume.",
+  unmatched_year:
+    "A previous resume was rejected because it included a year not present in the source resume. Use only source dates and years.",
+  unmatched_address:
+    "A previous resume was rejected because it included an address not present in the source resume. Use only a source address.",
+  unmatched_education:
+    "A previous resume was rejected because it included an education or school detail not present in the source resume. Use only source education details.",
+  unmatched_certification:
+    "A previous resume was rejected because it included a certification not present in the source resume. Use only source certifications.",
+  unmatched_skill:
+    "A previous resume was rejected because it included a skill not listed in the source resume. Use only source Skills items.",
+  unmatched_employer:
+    "A previous resume was rejected because it included an employer not present in the source resume. Use only source employment history.",
+  unmatched_job_title:
+    "A previous resume was rejected because it included a job title not present in the source resume. Use only source job titles.",
+  unmatched_metric:
+    "A previous resume was rejected because it included a number not present in the source resume. Use only source numbers and metrics.",
+  unmatched_award:
+    "A previous resume was rejected because it included an award not present in the source resume. Use only source awards.",
+  unmatched_language:
+    "A previous resume was rejected because it included a language detail not present in the source resume. Use only source language details.",
   cover_letter_placeholder:
     "A previous cover letter was rejected because it contained a bracketed placeholder. Remove placeholders and use only information supported by the request.",
   cover_letter_missing_company:
@@ -771,6 +1094,22 @@ const GUARD_RETRY_FEEDBACK: Record<GeneratedResponseGuardReason, string> = {
     "A previous resume was rejected because it omitted the source phone number. Include the source phone number exactly as written.",
   resume_missing_skill:
     "A previous resume was rejected because it omitted a skill from the source resume. Include every source Skills item exactly as written.",
+  resume_missing_address:
+    "A previous resume was rejected because it omitted a source address. Keep each source address in the draft.",
+  resume_missing_education:
+    "A previous resume was rejected because it omitted source education details. Keep each source degree and school detail in the draft.",
+  resume_missing_certification:
+    "A previous resume was rejected because it omitted a source certification. Keep each source certification in the draft.",
+  resume_missing_employer:
+    "A previous resume was rejected because it omitted a source employer. Keep each source employer in the draft.",
+  resume_missing_job_title:
+    "A previous resume was rejected because it omitted a source job title. Keep each source job title in the draft.",
+  resume_missing_metric:
+    "A previous resume was rejected because it omitted a source number or metric. Keep each source number and metric in the draft.",
+  resume_missing_award:
+    "A previous resume was rejected because it omitted a source award. Keep each source award in the draft.",
+  resume_missing_language:
+    "A previous resume was rejected because it omitted a source language detail. Keep each source language detail in the draft.",
 };
 
 const generatedGuardRejectionReasons = new WeakMap<
